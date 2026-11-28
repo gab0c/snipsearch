@@ -128,7 +128,7 @@ internal fun OverlayScreen(
     val source = crop?.bitmap ?: screenshot
     val originalSize = crop?.originalSize ?: screenshot?.let { IntSize(it.width, it.height) }
 
-    Box(modifier.fillMaxSize().background(Color.Black)) {
+    Box(modifier.fillMaxSize().background(if (source != null) Color.Black else Color.Transparent)) {
         if (source != null && originalSize != null) {
             val fullImage = PixelRegion(0, 0, originalSize.width, originalSize.height)
             val activeRegion = crop?.region ?: fullImage
@@ -522,38 +522,41 @@ private fun ImageViewport(
     val image = remember(bitmap) { bitmap.asImageBitmap() }
     var size by remember { mutableStateOf(IntSize.Zero) }
     Box(modifier.clipToBounds().onSizeChanged { size = it }) {
-        if (size.width > 0 && size.height > 0) {
-            val viewport = remember(imageSize, size) { CropViewport(imageSize, size) }
+        // Draw from the Canvas dimensions on the first frame. onSizeChanged state
+        // reaches composition later and must not gate the captured background.
+        Canvas(Modifier.fillMaxSize()) {
+            if (bitmap.isRecycled || this.size.width <= 0f || this.size.height <= 0f) return@Canvas
+            val viewport = CropViewport(imageSize, IntSize(this.size.width.roundToInt(), this.size.height.roundToInt()))
             val destination = viewport.toCanvas(imageRegion)
-            Canvas(Modifier.fillMaxSize()) {
-                if (bitmap.isRecycled) return@Canvas
-                drawImage(
-                    image,
-                    dstOffset = IntOffset(destination.left.roundToInt(), destination.top.roundToInt()),
-                    dstSize = IntSize(
-                        destination.width.roundToInt().coerceAtLeast(1),
-                        destination.height.roundToInt().coerceAtLeast(1),
-                    ),
+            drawImage(
+                image,
+                dstOffset = IntOffset(destination.left.roundToInt(), destination.top.roundToInt()),
+                dstSize = IntSize(
+                    destination.width.roundToInt().coerceAtLeast(1),
+                    destination.height.roundToInt().coerceAtLeast(1),
+                ),
+            )
+            val minDim = minOf(this.size.width, this.size.height)
+            if (minDim > 0f) {
+                val scaleX = if (this.size.width >= this.size.height) this.size.width / minDim else 1f
+                val scaleY = if (this.size.height > this.size.width) this.size.height / minDim else 1f
+                val brush = Brush.radialGradient(
+                    0.00f to Color.Black.copy(alpha = DIM_CENTER_ALPHA),
+                    0.45f to Color.Black.copy(alpha = DIM_MID_ALPHA),
+                    0.72f to Color.Black.copy(alpha = DIM_EDGE_ALPHA),
+                    1.00f to Color.Black.copy(alpha = DIM_CORNER_ALPHA),
+                    center = center,
+                    radius = minDim * 0.72f,
                 )
-                val minDim = minOf(this.size.width, this.size.height)
-                if (minDim > 0f) {
-                    val scaleX = if (this.size.width >= this.size.height) this.size.width / minDim else 1f
-                    val scaleY = if (this.size.height > this.size.width) this.size.height / minDim else 1f
-                    val brush = Brush.radialGradient(
-                        0.00f to Color.Black.copy(alpha = DIM_CENTER_ALPHA),
-                        0.45f to Color.Black.copy(alpha = DIM_MID_ALPHA),
-                        0.72f to Color.Black.copy(alpha = DIM_EDGE_ALPHA),
-                        1.00f to Color.Black.copy(alpha = DIM_CORNER_ALPHA),
-                        center = center,
-                        radius = minDim * 0.72f,
-                    )
-                    clipRect {
-                        scale(scaleX = scaleX, scaleY = scaleY, pivot = center) {
-                            drawRect(brush)
-                        }
+                clipRect {
+                    scale(scaleX = scaleX, scaleY = scaleY, pivot = center) {
+                        drawRect(brush)
                     }
                 }
             }
+        }
+        if (size.width > 0 && size.height > 0) {
+            val viewport = remember(imageSize, size) { CropViewport(imageSize, size) }
             content(viewport)
         }
     }

@@ -81,7 +81,7 @@ class SnipVoiceInteractionSession(
         stateRegistry.performAttach()
         stateRegistry.performRestore(null)
         lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
-        setTheme(android.R.style.Theme_DeviceDefault_NoActionBar)
+        setTheme(R.style.Theme_SnipSearch_Session)
     }
 
     override fun onCreateContentView(): View {
@@ -252,7 +252,7 @@ class SnipVoiceInteractionSession(
     private fun showWaiting() {
         clearOverlay()
         noticeView?.visibility = View.GONE
-        titleView?.visibility = View.VISIBLE
+        titleView?.visibility = View.GONE
     }
 
     private fun showOverlay() {
