@@ -12,6 +12,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -119,6 +120,8 @@ internal fun selectedText(
     }
 }
 
+private data class PendingStroke(val points: List<Offset>, val density: Float)
+
 @Composable
 internal fun SelectableTextLayer(
     words: List<SelectableWord>,
@@ -127,6 +130,7 @@ internal fun SelectableTextLayer(
     selection: IntRange?,
     onSelect: (IntRange?) -> Unit,
     modifier: Modifier = Modifier,
+    pending: Boolean = false,
     onActiveHandle: (SelectionHandle) -> Unit = {},
     onSuggestCrop: ((PixelRegion) -> Unit)? = null,
 ) {
@@ -138,8 +142,49 @@ internal fun SelectableTextLayer(
     val update by rememberUpdatedState(onSelect)
     val updateHandle by rememberUpdatedState(onActiveHandle)
     val suggestCrop by rememberUpdatedState(onSuggestCrop)
+    val pendingState by rememberUpdatedState(pending)
     var livePreview by remember(viewport, screen) { mutableStateOf<GesturePreview>(GesturePreview.None) }
+    var pendingStroke by remember(viewport, screen) { mutableStateOf<PendingStroke?>(null) }
+    val pendingOutline = rememberPendingOutline(pendingStroke?.points)
+    val pendingAge = rememberPendingStrokeAge(pendingStroke?.points)
     val highlight = SnipColors.SnipBlueGlow
+
+    fun applyIntent(intent: GestureIntent?, density: Float) {
+        when (intent) {
+            is GestureIntent.TextSelection -> {
+                val liveWords = wordsState
+                if (intent.range.first in liveWords.indices && intent.range.last in liveWords.indices) {
+                    updateHandle(intent.activeHandle)
+                    update(intent.range)
+                }
+            }
+            is GestureIntent.ImageCrop -> {
+                val clamped = intent.bounds.clampedTo(viewport.frame)
+                val region = viewport.selection(
+                    clamped,
+                    CROP_LASSO_PADDING_DP * density,
+                    CROP_LASSO_MIN_DP * density,
+                )
+                suggestCrop?.invoke(region)
+            }
+            GestureIntent.ClearSelection -> update(null)
+            GestureIntent.Ambiguous, null -> Unit
+        }
+    }
+
+    LaunchedEffect(pending, pendingStroke) {
+        val stroke = pendingStroke ?: return@LaunchedEffect
+        if (pending) return@LaunchedEffect
+        val intent = resolveReleasedGesture(
+            released = true,
+            rawPoints = stroke.points,
+            wordRects = rectsState,
+            density = stroke.density,
+            allowImageCrop = suggestCrop != null,
+        )
+        applyIntent(intent, stroke.density)
+        pendingStroke = null
+    }
 
     Canvas(modifier.pointerInput(viewport, screen) {
         awaitEachGesture {
@@ -152,6 +197,7 @@ internal fun SelectableTextLayer(
                 downWords, downRects, previous, p, TEXT_HANDLE_RADIUS_DP.dp.toPx(),
             )
             if (handle != null && previous != null) {
+                pendingStroke = null
                 updateHandle(handle)
                 val fixed = if (handle == SelectionHandle.START) previous.last else previous.first
                 down.consume()
@@ -175,13 +221,16 @@ internal fun SelectableTextLayer(
                 } finally {
                     trail.clear()
                 }
-            } else if (suggestCrop == null) {
+            } else if (suggestCrop == null && !pendingState) {
+                pendingStroke = null
                 updateHandle(SelectionHandle.END)
                 var fixed = nearestWord(downRects, p, TAP_WORD_TOLERANCE_DP.dp.toPx())
                 down.consume()
                 trail.start(p, down.uptimeMillis)
                 try {
-                    update(if (fixed >= 0) fixed..fixed else null)
+                    update(null)
+                    var range = if (fixed >= 0) fixed..fixed else null
+                    var endpoint = SelectionHandle.END
                     do {
                         val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
                         if (change.isConsumed) break
@@ -194,10 +243,14 @@ internal fun SelectableTextLayer(
                             if (fixed >= 0 && fixed in liveRects.indices) {
                                 val end = nearestWord(liveRects, change.position)
                                 if (end >= 0) {
-                                    updateHandle(if (end < fixed) SelectionHandle.START else SelectionHandle.END)
-                                    update(minOf(fixed, end)..maxOf(fixed, end))
+                                    endpoint = if (end < fixed) SelectionHandle.START else SelectionHandle.END
+                                    range = minOf(fixed, end)..maxOf(fixed, end)
                                 }
                             }
+                        }
+                        if (!change.pressed && change.previousPressed) {
+                            updateHandle(endpoint)
+                            update(range)
                         }
                         change.consume()
                     } while (change.pressed)
@@ -211,6 +264,8 @@ internal fun SelectableTextLayer(
                     return@awaitEachGesture
                 }
                 down.consume()
+                pendingStroke = null
+                update(null)
                 val rawPoints = ArrayList<Offset>(64).apply { add(p) }
                 trail.start(p, down.uptimeMillis)
                 livePreview = GesturePreview.Neutral
@@ -223,9 +278,13 @@ internal fun SelectableTextLayer(
                             appendStrokeSample(rawPoints, change.position)
                             if (change.pressed) {
                                 trail.extend(change.position, change.uptimeMillis, density)
-                                livePreview = previewGestureIntent(
-                                    rawPoints, rectsState, density, allowImageCrop = suggestCrop != null,
-                                )
+                                livePreview = if (pendingState) {
+                                    GesturePreview.Neutral
+                                } else {
+                                    previewGestureIntent(
+                                        rawPoints, rectsState, density, allowImageCrop = suggestCrop != null,
+                                    )
+                                }
                             }
                         }
                         change.consume()
@@ -234,29 +293,13 @@ internal fun SelectableTextLayer(
                             break
                         }
                     }
-                    when (
-                        val intent = resolveReleasedGesture(
-                            released, rawPoints, rectsState, density, allowImageCrop = suggestCrop != null,
-                        )
-                    ) {
-                        is GestureIntent.TextSelection -> {
-                            val liveWords = wordsState
-                            if (intent.range.first in liveWords.indices && intent.range.last in liveWords.indices) {
-                                updateHandle(intent.activeHandle)
-                                update(intent.range)
-                            }
-                        }
-                        is GestureIntent.ImageCrop -> {
-                            val clamped = intent.bounds.clampedTo(viewport.frame)
-                            val region = viewport.selection(
-                                clamped,
-                                CROP_LASSO_PADDING_DP.dp.toPx(),
-                                CROP_LASSO_MIN_DP.dp.toPx(),
-                            )
-                            suggestCrop?.invoke(region)
-                        }
-                        GestureIntent.ClearSelection -> update(null)
-                        GestureIntent.Ambiguous, null -> Unit
+                    val intent = resolveReleasedGesture(
+                        released, rawPoints, rectsState, density, allowImageCrop = suggestCrop != null,
+                    )
+                    if (released && pendingState && intent !is GestureIntent.ImageCrop) {
+                        pendingStroke = PendingStroke(rawPoints.toList(), density)
+                    } else {
+                        applyIntent(intent, density)
                     }
                 } finally {
                     trail.clear()
@@ -282,13 +325,7 @@ internal fun SelectableTextLayer(
                 }
             }
             GesturePreview.Neutral -> Unit
-            is GesturePreview.TextSelection -> {
-                if (preview.range.first in rects.indices && preview.range.last in rects.indices) {
-                    for (rect in selectionHighlightRects(words, rects, preview.range)) {
-                        drawRoundRect(highlight.copy(alpha = 0.30f), rect.topLeft, rect.size, corner)
-                    }
-                }
-            }
+            is GesturePreview.TextSelection -> Unit
             is GesturePreview.ImageCrop -> {
                 val outline = preview.bounds.clampedTo(viewport.frame)
                 drawRect(
@@ -305,6 +342,7 @@ internal fun SelectableTextLayer(
                 )
             }
         }
+        pendingOutline?.draw(this, pendingAge.longValue)
         trail.draw(this)
     }
 }

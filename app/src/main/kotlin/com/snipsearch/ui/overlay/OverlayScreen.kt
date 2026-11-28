@@ -387,8 +387,9 @@ private fun BoxScope.TextSelection(
     var activeHandle by remember(resolvedOptions?.words?.map { it.bounds }) { mutableStateOf(SelectionHandle.END) }
     val selected = if (resolvedOptions == null) "" else selectedText(resolvedOptions.blocks, resolvedOptions.words, selection)
     val entities = remember(codes, selected) { (codes + EntityAndQrDetector.extract(selected)).distinct() }
+    val pending = resolvedOptions == null
     val words = resolvedOptions?.words.orEmpty()
-    if (words.isNotEmpty() || onSuggestCrop != null) {
+    if (pending || words.isNotEmpty() || onSuggestCrop != null) {
         SelectableTextLayer(
             words = words,
             viewport = viewport,
@@ -396,6 +397,7 @@ private fun BoxScope.TextSelection(
             selection = selection,
             onSelect = { selection = it },
             modifier = Modifier.fillMaxSize(),
+            pending = pending,
             onActiveHandle = { activeHandle = it },
             onSuggestCrop = onSuggestCrop,
         )

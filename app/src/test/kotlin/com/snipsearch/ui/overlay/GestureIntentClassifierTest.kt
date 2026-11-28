@@ -299,4 +299,17 @@ class GestureIntentClassifierTest {
             val angle = 2.0 * PI * index / samples
             Offset(cx + radius * cos(angle).toFloat(), cy + radius * sin(angle).toFloat())
         }
+
+    @Test
+    fun pendingEmptyWordsCropsClearShapesImmediatelyAndReplaysTextStrokes() {
+        val circleStroke = circle(200f, 200f, 80f)
+        assertTrue(classify(circleStroke, emptyList()) is GestureIntent.ImageCrop)
+
+        val textStroke = line(Offset(20f, 40f), Offset(220f, 40f))
+        assertEquals(GestureIntent.Ambiguous, classify(textStroke, emptyList()))
+
+        val words = listOf(Rect(20f, 30f, 100f, 50f), Rect(120f, 30f, 220f, 50f))
+        val replayed = classify(textStroke, words)
+        assertTrue(replayed is GestureIntent.TextSelection)
+    }
 }
