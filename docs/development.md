@@ -15,6 +15,8 @@ The app compiles against API 37 and supports devices running API 36 or 37. The c
 
 For project-specific state, set `GRADLE_USER_HOME` (dependency cache), `ANDROID_USER_HOME` (including the debug keystore), and `ANDROID_AVD_HOME` (virtual devices) to directories outside the checkout. Launch Studio from the same environment as the shell so IDE and command-line builds use the same debug key. Keep desktop launchers, SDK paths, caches, APKs, and signing material local.
 
+For non-interactive shells, keep the workstation’s shell exports in `${XDG_CONFIG_HOME:-$HOME/.config}/snipsearch/android-env`. Run commands as `scripts/with-android-env.sh ./gradlew assembleDebug` or `scripts/with-android-env.sh adb devices -l`. The launcher sources that user-owned Bash file when present and otherwise inherits the shell environment. The local verification script uses the launcher automatically.
+
 ## Verify a change
 
 ```bash
@@ -23,9 +25,44 @@ For project-specific state, set `GRADLE_USER_HOME` (dependency cache), `ANDROID_
 
 This runs strict Gradle dependency verification, unit and security regression tests, release lint, and unsigned release assembly. It then checks the native ELF segment alignment in each release APK. These checks run without an emulator. See the [CI workflow](../.github/workflows/ci.yml) and the [dependency-update instructions](../AGENTS.md) when changing version pins.
 
-## Test on the emulator
+## Test on the GrapheneOS Pixel 7 Pro
 
-Install Android Emulator in SDK Manager. On an x86_64 Linux desktop, use Device Manager to create a Pixel virtual device with the Android 17 (API 37) x86_64 system image. Use an Android 16 image to check the minimum supported version. Start the virtual device and select it as the run target in Studio.
+Use the physical Pixel 7 Pro as the primary run and debug target. It exercises the arm64 OCR runtime, assistant gestures, Vanadium WebView, and GrapheneOS Network permission on the device users carry.
+
+### Connect and deploy
+
+1. In the phone's Settings, tap **About phone → Build number** seven times, then enable **System → Developer options → USB debugging**. Unlock the phone before plugging in a USB data cable. If the USB-C port policy restricts data, use a mode that permits connections while unlocked and reconnect. Approve this workstation's RSA fingerprint on the phone.
+2. Run `scripts/with-android-env.sh adb devices -l`. Look for `model:Pixel_7_Pro`, `device:cheetah`, and state `device`. For `unauthorized`, unlock the phone and acknowledge the prompt. For an empty list, check the cable, USB port, and USB-C policy. For `no permissions`, check the workstation's Android udev rules.
+3. In Android Studio, select **Pixel 7 Pro** in the run-target menu and Run or Debug the **app** configuration. For a shell deployment, run the following from the checkout. The helper selects the single USB device, checks the Pixel 7 Pro codename and API level, builds the arm64 debug APK, and installs it over a matching debug build. Running emulators can stay connected.
+
+```bash
+./scripts/install-pixel-debug.sh
+```
+
+Reuse the same workstation debug key for updates. If Android reports `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, check which key signed the installed app before proceeding. Uninstalling SnipSearch erases its settings and stored credentials.
+
+Open SnipSearch. In **Settings → Apps → Default apps → Digital assistant app**, select SnipSearch and enable **Use screen and app data**. For gesture navigation, search Settings for **Swipe to invoke assistant** and enable it. In the Quick Settings tile editor, tap the plus on **SnipSearch** under Utilities. A newly added tile may appear on the second page. Repeat the deploy command after a code change. The assistant selection and tile normally carry over.
+
+### Keep a dedicated test phone reachable
+
+The GrapheneOS default, **Charging-only when locked**, lets an established USB connection continue when the screen locks. If the cable disconnects, unlock the phone before reconnecting. For unattended reconnection on a dedicated test phone, search Settings for **USB-C port** and choose **On**. This permits new USB data connections while locked. USB debugging still requires a trusted workstation key. See [GrapheneOS USB port controls](https://grapheneos.org/features#usb-c-port-and-pogo-pins-control).
+
+### If USB keeps disconnecting
+
+On Linux, repeated Pixel disconnects or device descriptor timeouts in `journalctl -k` indicate a USB transport problem. Try a known-good data cable and a direct workstation port. To keep using the physical phone over a trusted Wi-Fi network, enable **Wireless debugging** in the phone's Developer options. Choose **Pair device using pairing code**, then use **Pair Devices Using Wi-Fi** in Android Studio and enter the code there. Select the paired Pixel as the run target. The shell helper uses USB. Turn off wireless debugging when finished.
+
+### Smoke test on the Pixel
+
+- Open Files or a page with harmless sample text in Vanadium. Swipe inward from a bottom corner in gesture navigation, or long-press Home in three-button navigation. Verify the overlay opens and stays local until you act.
+- Wait for OCR, select a word, drag the handles across a line, and adjust a crop. Check highlight alignment after scrolling. Dismiss the overlay and invoke it from the Quick Settings tile on a different screen. Check that the previous selection is gone.
+- In SnipSearch's app permissions, temporarily turn off **Network**. Reopen the overlay and confirm local text selection works. Explicitly search the sample text and check the external browser handoff. Restore the original permission afterward.
+- Invoke SnipSearch over a known protected screen with sample content. Verify the protected-screen notice appears and the overlay closes.
+
+For a test report, record the commit, Pixel model, GrapheneOS build, API level, navigation mode, and which checks passed. Use synthetic content and omit device serials and personal screen data.
+
+## Supplemental emulator testing
+
+Use emulation for a second API level, reproducible fixtures, or development while the Pixel is unavailable. Install Android Emulator in SDK Manager. On an x86_64 Linux desktop, use Device Manager to create a Pixel virtual device with the Android 17 (API 37) x86_64 system image. Use an Android 16 image to check the minimum supported version. Start the virtual device and select it as the run target in Studio.
 
 On Fedora, run `emulator -accel-check` before troubleshooting a failed boot. If KVM is unavailable, check that CPU virtualization is enabled in firmware (AMD SVM or Intel VT-x), that the matching KVM kernel module is loaded, and that your account has read/write access to `/dev/kvm`. A firmware change takes effect after reboot.
 

@@ -10,5 +10,5 @@ for tool in unzip readelf; do
     fi
 done
 
-./gradlew --dependency-verification strict help testDebugUnitTest lintRelease assembleRelease
+scripts/with-android-env.sh ./gradlew --dependency-verification strict help testDebugUnitTest lintRelease assembleRelease
 scripts/check-elf-alignment.sh app/build/outputs/apk/release/*.apk
