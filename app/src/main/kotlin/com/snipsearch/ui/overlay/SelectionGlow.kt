@@ -3,6 +3,7 @@ package com.snipsearch.ui.overlay
 import android.graphics.Paint
 import android.graphics.PathMeasure
 import android.os.SystemClock
+import android.animation.ValueAnimator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -144,6 +145,10 @@ internal fun rememberPendingStrokeAge(points: List<Offset>?): androidx.compose.r
     val age = remember(points) { mutableLongStateOf(0L) }
     LaunchedEffect(points) {
         if (points == null || points.size < 2) return@LaunchedEffect
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            age.longValue = 180L
+            return@LaunchedEffect
+        }
         val start = SystemClock.uptimeMillis()
         while (true) {
             val now = withFrameNanos { SystemClock.uptimeMillis() }
