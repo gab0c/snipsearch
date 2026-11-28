@@ -22,6 +22,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
@@ -91,6 +92,10 @@ internal fun BorderGlow(loading: Boolean, modifier: Modifier = Modifier) {
 
     var phase by remember { mutableStateOf(if (traceWanted) GlowPhase.LOADING else GlowPhase.IDLE_FADE_IN) }
     val steadyGlowAlpha = remember { Animatable(0f) }
+    val entrance = remember { Animatable(if (reducedMotion) 1f else 0f) }
+    LaunchedEffect(Unit) {
+        entrance.animateTo(1f, tween(GLOW_FADE_IN_MILLIS, easing = FastOutSlowInEasing))
+    }
     var elapsedNanos by remember { mutableLongStateOf(0L) }
     var mergeStartNanos by remember { mutableLongStateOf(0L) }
     var mergeStartLap by remember { mutableFloatStateOf(0f) }
@@ -196,6 +201,7 @@ internal fun BorderGlow(loading: Boolean, modifier: Modifier = Modifier) {
 
     Canvas(
         modifier
+            .graphicsLayer { alpha = entrance.value }
             .clipToBounds()
             .onSizeChanged {
                 layoutSize = it
@@ -204,6 +210,9 @@ internal fun BorderGlow(loading: Boolean, modifier: Modifier = Modifier) {
     ) {
         val perimeter = outline ?: return@Canvas
         val closedPath = borderPath ?: return@Canvas
+        // Strokes are centered on the display edge: increasing their width reveals the
+        // halo inward without moving the outline away from the physical corners.
+        val layers = layers.map { it.copy(halfWidthDp = it.halfWidthDp * entrance.value) }
 
         when (phase) {
             GlowPhase.IDLE_FADE_IN -> drawGlowStack(closedPath, layers, steadyGlowAlpha.value)
