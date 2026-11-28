@@ -106,6 +106,8 @@ All AI coding agents (**Cursor**, **Codex**, and **Hermes**) and human contribut
 1. **Before Writing Code:**
    - Read `docs/plan.md` to confirm module boundaries, package structure, and current milestone requirements.
    - Keep changes scoped to a single milestone or package boundary (`assistant`, `extraction`, `extraction.ocr`, `search`, `security`, `storage`, `ui`) to enable conflict-free parallel execution across Cursor subagents, Codex tasks, and Hermes runs.
+   - In fresh agent shells and worktrees, run Android commands through `scripts/with-android-env.sh` (for example, `scripts/with-android-env.sh ./gradlew assembleDebug`). It loads the workstation's SnipSearch environment, including its shared Gradle cache and debug identity. For initial provisioning see `docs/development.md`.
+   - For changes requiring runtime verification, discover connected devices first and use the attached Android test phone. In T3 use `device_list`, open the physical target by host and device ID, and use the returned agent-device command for interaction. Outside T3, discover targets with `scripts/with-android-env.sh adb devices -l`. Target the selected serial explicitly for installs and project test runners. If the phone is missing, offline, unauthorized, ambiguous, or in use, ask the user to connect, authorize, or identify the available test device before substituting an emulator or skipping the check. Report the target and behavior actually verified.
 2. **Standard Verification Commands (Run Before Finishing Any Task):**
    - **Unit & Security Regression Tests:** `./gradlew testDebugUnitTest`
    - **Android Lint Security Gate:** `./gradlew lintRelease`
