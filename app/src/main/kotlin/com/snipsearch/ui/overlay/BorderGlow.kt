@@ -17,7 +17,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -60,7 +59,6 @@ private const val TIP_MERGE_START = 0.78f
 private val glowColor = SnipColors.SnipBlueGlow
 
 private enum class GlowPhase {
-    IDLE_FADE_IN,
     LOADING,
     MERGING,
     SETTLED,
@@ -90,11 +88,11 @@ internal fun BorderGlow(loading: Boolean, modifier: Modifier = Modifier) {
     val traceWanted = loading && !reducedMotion
     val tailSpan = traceTailLapSpan()
 
-    var phase by remember { mutableStateOf(if (traceWanted) GlowPhase.LOADING else GlowPhase.IDLE_FADE_IN) }
-    val steadyGlowAlpha = remember { Animatable(0f) }
+    var phase by remember { mutableStateOf(if (traceWanted) GlowPhase.LOADING else GlowPhase.SETTLED) }
+    val steadyGlowAlpha = remember { Animatable(if (traceWanted) 0f else 1f) }
     val entrance = remember { Animatable(if (reducedMotion) 1f else 0f) }
     LaunchedEffect(Unit) {
-        entrance.animateTo(1f, tween(GLOW_FADE_IN_MILLIS, easing = FastOutSlowInEasing))
+        if (!reducedMotion) entrance.animateTo(1f, tween(GLOW_FADE_IN_MILLIS, easing = FastOutSlowInEasing))
     }
     var elapsedNanos by remember { mutableLongStateOf(0L) }
     var mergeStartNanos by remember { mutableLongStateOf(0L) }
@@ -122,10 +120,6 @@ internal fun BorderGlow(loading: Boolean, modifier: Modifier = Modifier) {
                     mergeGapLap = gap
                     mergeDurationNanos = mergeDurationMillis(gap) * 1_000_000L
                     phase = GlowPhase.MERGING
-                }
-                GlowPhase.IDLE_FADE_IN -> {
-                    steadyGlowAlpha.animateTo(1f, tween(GLOW_FADE_IN_MILLIS, easing = FastOutSlowInEasing))
-                    phase = GlowPhase.SETTLED
                 }
                 GlowPhase.MERGING, GlowPhase.SETTLED -> Unit
             }
@@ -201,8 +195,7 @@ internal fun BorderGlow(loading: Boolean, modifier: Modifier = Modifier) {
 
     Canvas(
         modifier
-            .graphicsLayer { alpha = entrance.value }
-            .clipToBounds()
+            .graphicsLayer { alpha = entrance.value; clip = true }
             .onSizeChanged {
                 layoutSize = it
                 radii = readDisplayCornerRadii(view)
@@ -212,15 +205,15 @@ internal fun BorderGlow(loading: Boolean, modifier: Modifier = Modifier) {
         val closedPath = borderPath ?: return@Canvas
         // Strokes are centered on the display edge: increasing their width reveals the
         // halo inward without moving the outline away from the physical corners.
-        val layers = layers.map { it.copy(halfWidthDp = it.halfWidthDp * entrance.value) }
+        val widthScale = entrance.value
+        if (widthScale <= 0f) return@Canvas
 
         when (phase) {
-            GlowPhase.IDLE_FADE_IN -> drawGlowStack(closedPath, layers, steadyGlowAlpha.value)
-            GlowPhase.SETTLED -> drawGlowStack(closedPath, layers, 1f)
+            GlowPhase.SETTLED -> drawGlowStack(closedPath, layers, 1f, widthScale)
             GlowPhase.LOADING -> {
                 val steadyOpacity = steadyGlowAlpha.value
                 if (steadyOpacity > 0f) {
-                    drawGlowStack(closedPath, layers, steadyOpacity)
+                    drawGlowStack(closedPath, layers, steadyOpacity, widthScale)
                 }
                 val elapsedLap = elapsedNanos.toFloat() / LAP_NANOS
                 val drawnSpan = min(elapsedLap, tailSpan)
@@ -236,6 +229,7 @@ internal fun BorderGlow(loading: Boolean, modifier: Modifier = Modifier) {
                             extraLap = 0f,
                             mergeProgress = 0f,
                             scratchPath = tracePath,
+                            widthScale = widthScale,
                         )
                     }
                 }
@@ -244,7 +238,7 @@ internal fun BorderGlow(loading: Boolean, modifier: Modifier = Modifier) {
                 val mergeElapsed = (elapsedNanos - mergeStartNanos).coerceAtLeast(0L)
                 val p = if (mergeDurationNanos > 0L) (mergeElapsed.toFloat() / mergeDurationNanos).coerceIn(0f, 1f) else 1f
                 if (p >= 1f) {
-                    drawGlowStack(closedPath, layers, 1f)
+                    drawGlowStack(closedPath, layers, 1f, widthScale)
                 } else {
                     val extraLap = p * mergeGapLap
                     repeat(COMET_COUNT) { index ->
@@ -258,6 +252,7 @@ internal fun BorderGlow(loading: Boolean, modifier: Modifier = Modifier) {
                             extraLap = extraLap,
                             mergeProgress = p,
                             scratchPath = tracePath,
+                            widthScale = widthScale,
                         )
                     }
                 }
@@ -266,13 +261,13 @@ internal fun BorderGlow(loading: Boolean, modifier: Modifier = Modifier) {
     }
 }
 
-private fun DrawScope.drawGlowStack(path: Path, layers: List<GlowLayer>, alpha: Float) {
+private fun DrawScope.drawGlowStack(path: Path, layers: List<GlowLayer>, alpha: Float, widthScale: Float) {
     if (alpha <= 0f) return
     for (layer in layers) {
         drawPath(
             path,
             glowColor.copy(alpha = (layer.alpha * alpha).coerceIn(0f, 1f)),
-            style = Stroke(2f * layer.halfWidthDp.dp.toPx()),
+            style = Stroke(2f * layer.halfWidthDp.dp.toPx() * widthScale),
         )
     }
 }
@@ -286,6 +281,7 @@ private fun DrawScope.drawGlowTrace(
     extraLap: Float,
     mergeProgress: Float,
     scratchPath: Path,
+    widthScale: Float,
 ) {
     val arcSpan = drawnAtFreeze + extraLap
     if (arcSpan <= 1e-4f) return
@@ -306,7 +302,7 @@ private fun DrawScope.drawGlowTrace(
                 scratchPath,
                 glowColor.copy(alpha = (layer.alpha * profile.alphaScale).coerceIn(0f, 1f)),
                 style = Stroke(
-                    width = 2f * layer.halfWidthDp.dp.toPx() * profile.widthScale,
+                    width = 2f * layer.halfWidthDp.dp.toPx() * profile.widthScale * widthScale,
                     cap = StrokeCap.Butt,
                     join = StrokeJoin.Miter,
                 ),
