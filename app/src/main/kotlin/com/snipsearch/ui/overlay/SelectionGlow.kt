@@ -1,6 +1,9 @@
 package com.snipsearch.ui.overlay
 
+import android.graphics.Paint
+import android.graphics.PathMeasure
 import android.os.SystemClock
+import android.animation.ValueAnimator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -11,6 +14,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -18,12 +22,14 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.snipsearch.ui.theme.SnipColors
 import kotlinx.coroutines.flow.collectLatest
 
 private const val SPEED_MEMORY_MILLIS = 140L
 private const val HALO_FADE_MILLIS = 240L
+internal const val PENDING_SWEEP_MILLIS = 1400L
 private val haloColor = SnipColors.SnipBlueGlow
 
 @Composable
@@ -132,4 +138,87 @@ internal fun haloRadiusDp(accelerationDpPerMillisecondSquared: Float): Float {
 internal fun haloOpacity(idleMillis: Long): Float {
     val progress = (idleMillis.toFloat() / HALO_FADE_MILLIS).coerceIn(0f, 1f)
     return 1f - progress * progress * (3f - 2f * progress)
+}
+
+@Composable
+internal fun rememberPendingStrokeAge(points: List<Offset>?): androidx.compose.runtime.LongState {
+    val age = remember(points) { mutableLongStateOf(0L) }
+    LaunchedEffect(points) {
+        if (points == null || points.size < 2) return@LaunchedEffect
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            age.longValue = 180L
+            return@LaunchedEffect
+        }
+        val start = SystemClock.uptimeMillis()
+        while (true) {
+            val now = withFrameNanos { SystemClock.uptimeMillis() }
+            age.longValue = now - start
+        }
+    }
+    return age
+}
+
+@Composable
+internal fun rememberPendingOutline(points: List<Offset>?): PendingOutline? {
+    val density = LocalDensity.current
+    return remember(points, density) {
+        if (points == null || points.size < 2) null
+        else PendingOutline(points, with(density) { 6.dp.toPx() })
+    }
+}
+
+internal fun pendingLapMillis(perimeterPx: Float, referenceWidthPx: Float): Double {
+    // A straight screen-wide stroke has two long edges to travel per lap.
+    val referencePerimeter = 2.0 * referenceWidthPx.coerceAtLeast(1f)
+    return PENDING_SWEEP_MILLIS * maxOf(1.0, perimeterPx / referencePerimeter)
+}
+
+internal class PendingOutline(points: List<Offset>, width: Float) {
+    private val contour = android.graphics.Path()
+    private val measure: PathMeasure
+    private val segment = android.graphics.Path()
+    private val segmentPath = segment.asComposePath()
+    private val centerline = Path()
+
+    init {
+        val nativeLine = android.graphics.Path().apply {
+            moveTo(points.first().x, points.first().y)
+            for (i in 1 until points.size) lineTo(points[i].x, points[i].y)
+        }
+        centerline.addPath(nativeLine.asComposePath())
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = width
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }.getFillPath(nativeLine, contour)
+        measure = PathMeasure(contour, true)
+    }
+
+    fun draw(scope: DrawScope, ageMillis: Long) = with(scope) {
+        val length = measure.length
+        if (length <= 0f) return@with
+        drawPath(centerline, Color.Black.copy(alpha = 0.4f), style = Stroke(7.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+        val lapMillis = pendingLapMillis(length, size.minDimension)
+        val phase = ((ageMillis % lapMillis) / lapMillis).toFloat()
+        val fade = (ageMillis / 180f).coerceIn(0f, 1f)
+        val opacity = fade * fade * (3f - 2f * fade)
+        val halfSpan = minOf(length * 0.11f, 38.dp.toPx())
+        for (chaser in 0..1) {
+            val center = ((phase + chaser * 0.5f) % 1f) * length
+            // Nested arcs add light toward the middle and feather both ends.
+            for (layer in 0 until 12) {
+                val span = halfSpan * (12 - layer) / 12f
+                val start = (center - span + length) % length
+                val end = start + 2f * span
+                segment.rewind()
+                measure.getSegment(start, minOf(end, length), segment, true)
+                if (end > length) measure.getSegment(0f, end - length, segment, true)
+                drawPath(segmentPath, haloColor.copy(alpha = 0.06f * opacity), style = Stroke(1.2.dp.toPx(), cap = StrokeCap.Butt))
+                drawPath(segmentPath, haloColor.copy(alpha = 0.22f * opacity), style = Stroke(0.75.dp.toPx(), cap = StrokeCap.Butt))
+            }
+        }
+        // Keep the white interior clear even where a tight bend overlaps the perimeter.
+        drawPath(centerline, Color.White, style = Stroke(5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
 }

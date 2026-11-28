@@ -72,7 +72,7 @@ class GestureIntentClassifierTest {
         val circle = circle(200f, 200f, 50f)
         assertTrue(classify(circle, emptyList()) is GestureIntent.ImageCrop)
         assertTrue(classify(circle, emptyList(), density = 2f) is GestureIntent.ImageCrop)
-        val preview = previewGestureIntent(circle, emptyList(), 1f)
+        val preview = previewGestureIntent(circle, 1f)
         assertTrue(preview is GesturePreview.ImageCrop)
     }
 
@@ -153,7 +153,7 @@ class GestureIntentClassifierTest {
                 if (stroke === obliqueLine) singleLine else paragraph
             }
             assertEquals(stroke.toString(), GestureIntent.Ambiguous, classify(stroke, words))
-            assertEquals(stroke.toString(), GesturePreview.Neutral, previewGestureIntent(stroke, words, 1f))
+            assertEquals(stroke.toString(), GesturePreview.Neutral, previewGestureIntent(stroke, 1f))
         }
     }
 
@@ -175,20 +175,19 @@ class GestureIntentClassifierTest {
     }
 
     @Test
-    fun previewStartsNeutralThenShowsTextOrCrop() {
-        val words = listOf(Rect(40f, 40f, 120f, 60f), Rect(140f, 40f, 220f, 60f))
-        assertEquals(GesturePreview.Neutral, previewGestureIntent(listOf(Offset(30f, 50f), Offset(38f, 50f)), words, 1f))
+    fun onlyImageLassosShowALivePreview() {
+        assertEquals(GesturePreview.Neutral, previewGestureIntent(listOf(Offset(30f, 50f), Offset(38f, 50f)), 1f))
         val elbow = line(Offset(40f, 40f), Offset(200f, 40f)) + line(Offset(200f, 40f), Offset(200f, 180f)).drop(1)
-        assertEquals(GesturePreview.Neutral, previewGestureIntent(elbow, words, 1f))
+        assertEquals(GesturePreview.Neutral, previewGestureIntent(elbow, 1f))
         val drag = line(Offset(30f, 50f), Offset(210f, 50f))
-        assertEquals(GesturePreview.TextSelection(0..1), previewGestureIntent(drag, words, 1f))
+        assertEquals(GesturePreview.Neutral, previewGestureIntent(drag, 1f))
         val arc = List(24) { index ->
             val angle = 110.0 * PI * index / (23.0 * 180.0)
             Offset(40f + 160f * cos(angle).toFloat(), 20f + 160f * sin(angle).toFloat())
         }
-        assertEquals(GesturePreview.Neutral, previewGestureIntent(arc, words, 1f))
+        assertEquals(GesturePreview.Neutral, previewGestureIntent(arc, 1f))
         val loop = rectangle(30f, 20f, 240f, 180f)
-        assertTrue(previewGestureIntent(loop, words, 1f) is GesturePreview.ImageCrop)
+        assertTrue(previewGestureIntent(loop, 1f) is GesturePreview.ImageCrop)
     }
 
     @Test
@@ -299,4 +298,17 @@ class GestureIntentClassifierTest {
             val angle = 2.0 * PI * index / samples
             Offset(cx + radius * cos(angle).toFloat(), cy + radius * sin(angle).toFloat())
         }
+
+    @Test
+    fun pendingEmptyWordsCropsClearShapesImmediatelyAndReplaysTextStrokes() {
+        val circleStroke = circle(200f, 200f, 80f)
+        assertTrue(classify(circleStroke, emptyList()) is GestureIntent.ImageCrop)
+
+        val textStroke = line(Offset(20f, 40f), Offset(220f, 40f))
+        assertEquals(GestureIntent.Ambiguous, classify(textStroke, emptyList()))
+
+        val words = listOf(Rect(20f, 30f, 100f, 50f), Rect(120f, 30f, 220f, 50f))
+        val replayed = classify(textStroke, words)
+        assertTrue(replayed is GestureIntent.TextSelection)
+    }
 }

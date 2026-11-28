@@ -26,8 +26,6 @@ private const val DIAGONAL_MIN_AXIS_DP = 28f
 private const val DIAGONAL_MIN_AXIS_RATIO = 0.50f
 private const val DIAGONAL_MIN_STRAIGHTNESS = 0.82f
 private const val PREVIEW_MIN_RADIUS_DP = 12f
-private const val PREVIEW_TEXT_MIN_STRAIGHTNESS = 0.86f
-private const val PREVIEW_TEXT_MAX_DEVIATION_RATIO = 0.22f
 
 internal sealed interface GestureIntent {
     data class TextSelection(val range: IntRange, val activeHandle: SelectionHandle) : GestureIntent
@@ -39,7 +37,6 @@ internal sealed interface GestureIntent {
 internal sealed interface GesturePreview {
     data object None : GesturePreview
     data object Neutral : GesturePreview
-    data class TextSelection(val range: IntRange) : GesturePreview
     data class ImageCrop(val bounds: Rect) : GesturePreview
 }
 
@@ -133,7 +130,6 @@ internal fun classifyGestureIntent(
 
 internal fun previewGestureIntent(
     rawPoints: List<Offset>,
-    wordRects: List<Rect>,
     density: Float,
     allowImageCrop: Boolean = true,
 ): GesturePreview {
@@ -142,17 +138,9 @@ internal fun previewGestureIntent(
     var maxRadius = 0f
     for (point in rawPoints) maxRadius = maxOf(maxRadius, (point - origin).getDistance())
     if (rawPoints.size < 2 || maxRadius < PREVIEW_MIN_RADIUS_DP * density) return GesturePreview.Neutral
+    if (!allowImageCrop) return GesturePreview.Neutral
     val filtered = filterStrokeJitter(rawPoints, JITTER_STEP_DP * density)
-    if (allowImageCrop) {
-        detectImageLasso(filtered, density)?.let { return GesturePreview.ImageCrop(it) }
-    }
-    val totalLength = polylineLength(filtered)
-    val straightness = if (totalLength > 0f) (rawPoints.last() - origin).getDistance() / totalLength else 0f
-    if (straightness < PREVIEW_TEXT_MIN_STRAIGHTNESS || maxChordDeviationRatio(filtered) > PREVIEW_TEXT_MAX_DEVIATION_RATIO) {
-        return GesturePreview.Neutral
-    }
-    val intent = classifyOpenTextStroke(filtered, origin, rawPoints.last(), totalLength, wordRects, density)
-    return if (intent is GestureIntent.TextSelection) GesturePreview.TextSelection(intent.range) else GesturePreview.Neutral
+    return detectImageLasso(filtered, density)?.let { GesturePreview.ImageCrop(it) } ?: GesturePreview.Neutral
 }
 
 private fun detectImageLasso(filtered: List<Offset>, density: Float): Rect? {
@@ -455,19 +443,6 @@ private fun radialSweepRadians(points: List<Offset>, center: Offset, minRadius: 
     return total
 }
 
-private fun maxChordDeviationRatio(points: List<Offset>): Float {
-    if (points.size < 3) return 0f
-    val start = points.first()
-    val end = points.last()
-    val chordLength = (end - start).getDistance()
-    if (chordLength <= 0f) return 0f
-    var maxDistance = 0f
-    for (point in points) {
-        val distance = abs((end.x - start.x) * (point.y - start.y) - (end.y - start.y) * (point.x - start.x)) / chordLength
-        if (distance > maxDistance) maxDistance = distance
-    }
-    return maxDistance / chordLength
-}
 
 private fun segmentIntersection(a: Offset, b: Offset, c: Offset, d: Offset): Offset? {
     val ab = b - a

@@ -328,7 +328,7 @@ private fun BoxScope.TextSelection(
     val imageBounds = viewport.imageBounds
     val screenCrop = region.mapBetween(imageBounds, screen)
     var assist by remember(bitmap, structures, screenCrop, displayId) {
-        mutableStateOf<List<AssistTextBlock>>(emptyList())
+        mutableStateOf<List<AssistTextBlock>?>(if (structures.isEmpty()) emptyList() else null)
     }
 
     LaunchedEffect(bitmap, structures, screenCrop, displayId) {
@@ -354,9 +354,9 @@ private fun BoxScope.TextSelection(
     val resolvedOptions = remember(lines, assist, screenCrop) {
         when {
             lines == null -> null
-            lines.isEmpty() -> TextOptions(assist, selectableWords(assist, screenCrop))
+            lines.isEmpty() -> assist?.let { TextOptions(it, selectableWords(it, screenCrop)) }
             else -> {
-                val corrected = OcrTextCorrection.correct(lines, assist)
+                val corrected = OcrTextCorrection.correct(lines, assist.orEmpty())
                 val words = corrected.flatMapIndexed { lineIndex, line ->
                     val bidi = if (hasPossibleRtl(line.text)) {
                         Bidi(line.text, Bidi.DIRECTION_DEFAULT_LEFT_TO_RIGHT)
@@ -387,8 +387,9 @@ private fun BoxScope.TextSelection(
     var activeHandle by remember(resolvedOptions?.words?.map { it.bounds }) { mutableStateOf(SelectionHandle.END) }
     val selected = if (resolvedOptions == null) "" else selectedText(resolvedOptions.blocks, resolvedOptions.words, selection)
     val entities = remember(codes, selected) { (codes + EntityAndQrDetector.extract(selected)).distinct() }
+    val pending = resolvedOptions == null
     val words = resolvedOptions?.words.orEmpty()
-    if (words.isNotEmpty() || onSuggestCrop != null) {
+    if (pending || words.isNotEmpty() || onSuggestCrop != null) {
         SelectableTextLayer(
             words = words,
             viewport = viewport,
@@ -396,6 +397,7 @@ private fun BoxScope.TextSelection(
             selection = selection,
             onSelect = { selection = it },
             modifier = Modifier.fillMaxSize(),
+            pending = pending,
             onActiveHandle = { activeHandle = it },
             onSuggestCrop = onSuggestCrop,
         )
