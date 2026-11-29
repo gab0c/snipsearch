@@ -7,7 +7,6 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.view.Display
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,14 +49,12 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.geometry.Offset
 import androidx.core.graphics.createBitmap
 import com.snipsearch.R
 import com.snipsearch.extraction.AssistStructureParser
@@ -116,7 +113,6 @@ internal fun OverlayScreen(
     var locked by remember { mutableStateOf<LockedCrop?>(null) }
     var cropFailed by remember(screenshot) { mutableStateOf(false) }
     var localFullScanId by remember(screenshot) { mutableLongStateOf(0L) }
-    var retryFullScanId by remember(screenshot) { mutableLongStateOf(0L) }
     var cropScanId by remember { mutableLongStateOf(0L) }
     val search = rememberTextSearchSession()
 
@@ -137,7 +133,7 @@ internal fun OverlayScreen(
             if (crop == null) {
                 LaunchedEffect(screenshot, fullScreenScanId) {
                     if (screenshot != null && !screenshot.isRecycled &&
-                        fullScreenScanId == 0L && retryFullScanId == 0L && localFullScanId == 0L
+                        fullScreenScanId == 0L && localFullScanId == 0L
                     ) {
                         val id = activeRunner.nextScanId()
                         localFullScanId = id
@@ -153,7 +149,6 @@ internal fun OverlayScreen(
             }
 
             val effectiveFullScanId = when {
-                retryFullScanId != 0L -> retryFullScanId
                 fullScreenScanId != 0L -> fullScreenScanId
                 else -> localFullScanId
             }
@@ -169,20 +164,6 @@ internal fun OverlayScreen(
             val ocrComplete = useInitialCropLines || (matchesScan &&
                 (scanState.status == OcrScanSnapshot.Status.COMPLETE || scanState.status == OcrScanSnapshot.Status.FAILED))
             LaunchedEffect(ocrComplete) { if (ocrComplete) search.warm() }
-            val ocrFailed = !useInitialCropLines && matchesScan && scanState.status == OcrScanSnapshot.Status.FAILED
-
-            val onRetryOcr = {
-                if (!source.isRecycled) {
-                    val id = activeRunner.nextScanId()
-                    if (crop != null) {
-                        cropScanId = id
-                    } else {
-                        retryFullScanId = id
-                    }
-                    activeRunner.startScan(id, source, if (crop == null) timing else null)
-                }
-            }
-
             val textMode = crop != null || !imageMode
             val ocrLoading = textMode && !ocrComplete
 
@@ -199,11 +180,9 @@ internal fun OverlayScreen(
                         viewport = viewport,
                         ocrLines = ocrLines,
                         ocrComplete = ocrComplete,
-                        ocrFailed = ocrFailed,
                         codes = codes.orEmpty(),
                         timing = null,
                         search = search,
-                        onRetryOcr = onRetryOcr,
                         onDismiss = onDismiss,
                     )
                 } else if (imageMode) {
@@ -273,13 +252,10 @@ internal fun OverlayScreen(
                         viewport = viewport,
                         ocrLines = ocrLines,
                         ocrComplete = ocrComplete,
-                        ocrFailed = ocrFailed,
                         codes = emptyList(),
                         timing = timing,
                         search = search,
-                        onRetryOcr = onRetryOcr,
                         onDismiss = onDismiss,
-                        onImageMode = { imageMode = true },
                         onSuggestCrop = if (!search.isOpen) {
                             { region ->
                                 imageSelection = region
@@ -314,13 +290,10 @@ private fun BoxScope.TextSelection(
     viewport: CropViewport,
     ocrLines: List<OcrLine>,
     ocrComplete: Boolean,
-    ocrFailed: Boolean,
     codes: List<DetectedEntity>,
     timing: OcrTiming?,
     search: TextSearchSession,
-    onRetryOcr: () -> Unit,
     onDismiss: () -> Unit,
-    onImageMode: (() -> Unit)? = null,
     onSuggestCrop: ((PixelRegion) -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -428,17 +401,6 @@ private fun BoxScope.TextSelection(
             onExternalAction = onDismiss,
             modifier = Modifier.offset { anchor }.widthIn(max = availableWidth).onSizeChanged { toolbarSize = it },
         )
-    }
-    MovableInstructionPanel(visible = !search.isOpen && selected.isEmpty()) {
-        Text(stringResource(when {
-            resolvedOptions == null -> R.string.overlay_running_ocr
-            ocrFailed && resolvedOptions.words.isEmpty() -> R.string.overlay_ocr_failed
-            resolvedOptions.words.isEmpty() -> R.string.overlay_no_text
-            else -> R.string.overlay_select_text
-        }), Modifier.padding(12.dp))
-        if (ocrFailed) TextButton(onClick = onRetryOcr) { Text(stringResource(R.string.overlay_ocr_retry)) }
-        if (onImageMode != null) TextButton(onClick = onImageMode) { Text(stringResource(R.string.overlay_image_mode)) }
-        if (entities.isNotEmpty()) EntityActionChipsRow("", entities, onDismiss)
     }
 }
 
