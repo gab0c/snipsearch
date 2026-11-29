@@ -2,16 +2,17 @@ package com.snipsearch.extraction.ocr
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.Process
 import com.snipsearch.extraction.OcrLine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -20,6 +21,7 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.IntBuffer
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -34,6 +36,17 @@ internal interface OcrEngine : Closeable {
         isCancelled: () -> Boolean,
         onDetected: (regionCount: Int, detectMs: Long) -> Unit,
     ): List<OcrLine>
+
+    fun recognize(
+        argb: IntBuffer,
+        width: Int,
+        height: Int,
+        stride: Int,
+        isCancelled: () -> Boolean,
+        onDetected: (regionCount: Int, detectMs: Long) -> Unit,
+        pixelFormat: OcrCoordinator.PixelFormat,
+        preparedDetectorInput: PreparedDetectorInput?,
+    ): List<OcrLine> = recognize(argb, width, height, stride, isCancelled, onDetected)
 }
 
 /** Owns in-process ONNX sessions and serialized access to detector scratch/model state. */
@@ -42,9 +55,17 @@ internal class OcrCoordinator(
     private val idleReleaseDelayMs: Long = DEFAULT_IDLE_RELEASE_DELAY_MS,
     private val engineFactory: (Context) -> OcrEngine = ::openEngine,
 ) {
+    internal enum class PixelFormat {
+        ARGB,
+        RGBA,
+    }
+
     private val context = context.applicationContext
     private val workerDispatcher = Executors.newSingleThreadExecutor { runnable ->
-        Thread(runnable, "snip-ocr-worker").apply { isDaemon = true }
+        Thread({
+            runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY) }
+            runnable.run()
+        }, "snip-ocr-worker").apply { isDaemon = true }
     }.asCoroutineDispatcher()
     private val lifecycleScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val stateLock = Any()
@@ -84,21 +105,71 @@ internal class OcrCoordinator(
         withContext(workerDispatcher) {
             check(!isClosed()) { "OCR coordinator is destroyed" }
             val reused = engine != null
-            val start = System.nanoTime()
-            val activeEngine = engine ?: engineFactory(context).also {
-                if (isClosed()) {
-                    runCatching { it.close() }
-                    throw CancellationException("OCR coordinator destroyed during initialization")
-                }
-                engine = it
-            }
-            val initMs = if (reused) 0L else (System.nanoTime() - start) / 1_000_000L
-            onReady(OcrReadyInfo(initMs, reused))
+            var preparedFuture: CompletableFuture<PreparedDetectorInput?>? = null
+            var preparedInput: PreparedDetectorInput? = null
             try {
-                activeEngine.recognize(pixels.buffer, pixels.width, pixels.height, pixels.width, isCancelled, onDetect)
-            } catch (failure: Throwable) {
-                if (engine === activeEngine) closeEngineLocked()
-                throw failure
+                if (!reused && !isCancelled() && pixels.width >= 32 && pixels.height >= 32) {
+                    val future = CompletableFuture<PreparedDetectorInput?>()
+                    preparedFuture = future
+                    val bufferView = pixels.buffer.duplicate()
+                    val width = pixels.width
+                    val height = pixels.height
+                    val format = pixels.pixelFormat
+                    Thread({
+                        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY) }
+                        try {
+                            future.complete(
+                                PaddleOcrEngine.prepareDetectorInput(
+                                    argb = bufferView,
+                                    width = width,
+                                    height = height,
+                                    stride = width,
+                                    pixelFormat = format,
+                                    isCancelled = isCancelled,
+                                ),
+                            )
+                        } catch (_: Throwable) {
+                            future.complete(null)
+                        }
+                    }, "snip-ocr-det-prep").apply {
+                        isDaemon = true
+                        start()
+                    }
+                }
+                val start = System.nanoTime()
+                val activeEngine = engine ?: engineFactory(context).also {
+                    if (isClosed()) {
+                        runCatching { it.close() }
+                        throw CancellationException("OCR coordinator destroyed during initialization")
+                    }
+                    engine = it
+                }
+                val initMs = if (reused) 0L else (System.nanoTime() - start) / 1_000_000L
+                onReady(OcrReadyInfo(initMs, reused))
+                preparedInput = preparedFuture?.let { runCatching { it.get() }.getOrNull() }
+                try {
+                    activeEngine.recognize(
+                        argb = pixels.buffer,
+                        width = pixels.width,
+                        height = pixels.height,
+                        stride = pixels.width,
+                        isCancelled = isCancelled,
+                        onDetected = onDetect,
+                        pixelFormat = pixels.pixelFormat,
+                        preparedDetectorInput = preparedInput,
+                    )
+                } catch (failure: Throwable) {
+                    if (engine === activeEngine) closeEngineLocked()
+                    throw failure
+                }
+            } finally {
+                // Ensure the cold-start detector-prep thread finishes reading pixels.buffer
+                // before recognize() returns and the caller scrubs pixels, and always scrub
+                // any prepared detector tensor.
+                if (preparedInput == null && preparedFuture != null) {
+                    preparedInput = runCatching { preparedFuture.get() }.getOrNull()
+                }
+                preparedInput?.close()
             }
         }
     }
@@ -156,9 +227,19 @@ internal class OcrCoordinator(
         val width: Int,
         val height: Int,
         private val storage: ByteBuffer,
+        val pixelFormat: PixelFormat = PixelFormat.ARGB,
     ) : Closeable {
         val buffer: IntBuffer = storage.order(ByteOrder.nativeOrder()).asIntBuffer()
         private val disposed = AtomicBoolean(false)
+
+        fun argbAt(index: Int): Int {
+            val raw = buffer.get(index)
+            return if (pixelFormat == PixelFormat.ARGB) {
+                raw
+            } else {
+                (raw and 0xff00ff00.toInt()) or ((raw and 0xff) shl 16) or ((raw ushr 16) and 0xff)
+            }
+        }
 
         override fun close() {
             if (!disposed.compareAndSet(false, true)) return
@@ -169,11 +250,24 @@ internal class OcrCoordinator(
 
         companion object {
             private const val STRIP_ROWS = 128
+            private val copyPixelsBufferFormat: PixelFormat by lazy {
+                val probe = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+                try {
+                    probe.eraseColor(0xff112233.toInt())
+                    val buf = ByteBuffer.allocateDirect(Int.SIZE_BYTES).order(ByteOrder.nativeOrder())
+                    probe.copyPixelsToBuffer(buf)
+                    buf.rewind()
+                    if (buf.int == 0xff332211.toInt()) PixelFormat.RGBA else PixelFormat.ARGB
+                } finally {
+                    probe.recycle()
+                }
+            }
+
             fun copy(
                 bitmap: Bitmap,
                 isCancelled: () -> Boolean = { false },
                 onAllocated: (CropPixels) -> Unit = {},
-                afterStrip: (nextY: Int) -> Unit = {},
+                afterStrip: ((nextY: Int) -> Unit)? = null,
             ): CropPixels? {
                 if (bitmap.isRecycled || isCancelled()) return null
                 if (bitmap.config == Bitmap.Config.HARDWARE) {
@@ -182,8 +276,30 @@ internal class OcrCoordinator(
                 val width = bitmap.width
                 val height = bitmap.height
                 require(width in 1..8192 && height in 1..8192 && width.toLong() * height <= 16_777_216L)
+                if (bitmap.config == Bitmap.Config.ARGB_8888 && afterStrip == null) {
+                    val bytes = ByteBuffer.allocateDirect(width * height * Int.SIZE_BYTES).order(ByteOrder.nativeOrder())
+                    val pixels = CropPixels(width, height, bytes, copyPixelsBufferFormat)
+                    try {
+                        onAllocated(pixels)
+                        if (bitmap.isRecycled || isCancelled()) {
+                            pixels.close()
+                            return null
+                        }
+                        bitmap.copyPixelsToBuffer(bytes)
+                        if (isCancelled()) {
+                            pixels.close()
+                            return null
+                        }
+                        pixels.buffer.position(0)
+                        pixels.buffer.limit(width * height)
+                        return pixels
+                    } catch (failure: Throwable) {
+                        pixels.close()
+                        throw failure
+                    }
+                }
                 val bytes = ByteBuffer.allocateDirect(width * height * Int.SIZE_BYTES).order(ByteOrder.nativeOrder())
-                val pixels = CropPixels(width, height, bytes)
+                val pixels = CropPixels(width, height, bytes, PixelFormat.ARGB)
                 val stripHeight = minOf(STRIP_ROWS, height)
                 var strip: IntArray? = null
                 try {
@@ -199,7 +315,7 @@ internal class OcrCoordinator(
                         bitmap.getPixels(strip, 0, width, 0, y, width, rows)
                         pixels.buffer.put(strip, 0, width * rows)
                         y += rows
-                        afterStrip(y)
+                        afterStrip?.invoke(y)
                     }
                     if (isCancelled()) { pixels.close(); return null }
                     pixels.buffer.flip()

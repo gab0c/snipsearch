@@ -14,6 +14,7 @@ internal object AlignedDetectorInput {
         scratch: DirectFloatScratch,
         scales: FloatArray,
         biases: FloatArray,
+        isRgba: Boolean = false,
     ) {
         val row = IntArray(width)
         val blue = scratch.rowBlue(width)
@@ -21,15 +22,21 @@ internal object AlignedDetectorInput {
         val red = scratch.rowRed(width)
         val source = argb.duplicate()
         val plane = width * height
+        val s0 = scales[0]
+        val s1 = scales[1]
+        val s2 = scales[2]
+        val b0 = biases[0]
+        val b1 = biases[1]
+        val b2 = biases[2]
         try {
-            for (y in 0 until height) {
+            var y = 0
+            while (y < height) {
                 source.position(y * stride)
                 source.get(row)
-                for (x in 0 until width) {
-                    val pixel = row[x]
-                    blue[x] = (pixel and 0xff) * scales[0] + biases[0]
-                    green[x] = ((pixel ushr 8) and 0xff) * scales[1] + biases[1]
-                    red[x] = ((pixel ushr 16) and 0xff) * scales[2] + biases[2]
+                if (isRgba) {
+                    fillRowRgba(row, width, blue, green, red, s0, s1, s2, b0, b1, b2)
+                } else {
+                    fillRowArgb(row, width, blue, green, red, s0, s1, s2, b0, b1, b2)
                 }
                 val offset = y * width
                 input.position(offset)
@@ -38,9 +45,56 @@ internal object AlignedDetectorInput {
                 input.put(green, 0, width)
                 input.position(2 * plane + offset)
                 input.put(red, 0, width)
+                y++
             }
         } finally {
             row.fill(0)
+        }
+    }
+
+    private fun fillRowArgb(
+        row: IntArray,
+        width: Int,
+        blue: FloatArray,
+        green: FloatArray,
+        red: FloatArray,
+        s0: Float,
+        s1: Float,
+        s2: Float,
+        b0: Float,
+        b1: Float,
+        b2: Float,
+    ) {
+        var x = 0
+        while (x < width) {
+            val pixel = row[x]
+            blue[x] = (pixel and 0xff) * s0 + b0
+            green[x] = ((pixel ushr 8) and 0xff) * s1 + b1
+            red[x] = ((pixel ushr 16) and 0xff) * s2 + b2
+            x++
+        }
+    }
+
+    private fun fillRowRgba(
+        row: IntArray,
+        width: Int,
+        blue: FloatArray,
+        green: FloatArray,
+        red: FloatArray,
+        s0: Float,
+        s1: Float,
+        s2: Float,
+        b0: Float,
+        b1: Float,
+        b2: Float,
+    ) {
+        var x = 0
+        while (x < width) {
+            val pixel = row[x]
+            blue[x] = ((pixel ushr 16) and 0xff) * s0 + b0
+            green[x] = ((pixel ushr 8) and 0xff) * s1 + b1
+            red[x] = (pixel and 0xff) * s2 + b2
+            x++
         }
     }
 }

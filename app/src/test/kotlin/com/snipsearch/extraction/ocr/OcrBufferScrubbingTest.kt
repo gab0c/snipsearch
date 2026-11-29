@@ -115,4 +115,48 @@ class OcrBufferScrubbingTest {
         assertEquals(List(16) { 0 }, queue.toList())
         detectorScratch.scrub()
     }
+
+    @Test
+    fun boundedQueueScrubZeroesWrittenQueuePrefixAndPreservesCleanTail() {
+        val detectorScratch = TextDetectorScratch()
+        val probs = detectorScratch.probsArray(32).also { it.fill(.5f) }
+        val seen = detectorScratch.seenArray(32).also { it.fill(true) }
+        val queue = detectorScratch.queueArray(32)
+        for (i in 0 until 6) queue[i] = i + 1
+        detectorScratch.scrub(usedPixels = 32, usedQueue = 6)
+        assertEquals(List(32) { 0f }, probs.toList())
+        assertEquals(List(32) { false }, seen.toList())
+        assertEquals(List(32) { 0 }, queue.toList())
+    }
+
+    @Test
+    fun wordBoundsScratchReusesAndScrubsAcrossSizesAndGrowth() {
+        val scratch = WordBoundsScratch()
+        scratch.ensure(contentWidth = 16, height = 48)
+        val rawTb = scratch.rawTb.also { it.fill(0.75f) }
+        val bgTb = scratch.bgTb.also { it.fill(0.5f) }
+        val diff = scratch.diff.also { it.fill(0.9f) }
+        val colCnt = scratch.colCnt.also { it.fill(3) }
+        scratch.hist.fill(7)
+        scratch.devBuf.fill(0.25f)
+
+        scratch.scrub(usedWidth = 16, usedHeight = 48)
+        assertEquals(List(16) { 0f }, rawTb.toList())
+        assertEquals(List(16) { 0f }, bgTb.toList())
+        assertEquals(List(16 * 48) { 0f }, diff.toList())
+        assertEquals(List(16) { 0 }, colCnt.toList())
+        assertEquals(List(101) { 0 }, scratch.hist.toList())
+        assertEquals(List(6) { 0f }, scratch.devBuf.toList())
+
+        scratch.ensure(contentWidth = 8, height = 48)
+        assertSame(rawTb, scratch.rawTb)
+        assertSame(diff, scratch.diff)
+
+        rawTb.fill(0.3f)
+        diff.fill(0.4f)
+        scratch.ensure(contentWidth = 32, height = 48)
+        assertEquals(List(16) { 0f }, rawTb.toList())
+        assertEquals(List(16 * 48) { 0f }, diff.toList())
+        scratch.scrub()
+    }
 }

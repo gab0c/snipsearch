@@ -182,10 +182,58 @@ class OcrCoordinatorTest {
         val bitmap = Bitmap.createBitmap(3, 2, Bitmap.Config.ARGB_8888).apply { eraseColor(0xffabcdef.toInt()) }
         val pixels = OcrCoordinator.CropPixels.copy(bitmap)!!
         bitmap.recycle()
-        assertEquals(0xffabcdef.toInt(), pixels.buffer.get(0))
+        assertEquals(0xffabcdef.toInt(), pixels.argbAt(0))
         pixels.close()
         assertEquals(0, pixels.buffer.get(0))
         assertNull(OcrCoordinator.CropPixels.copy(Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888), isCancelled = { true }))
+    }
+
+    @Test
+    fun coldRecognizeOverlapsPreparedDetectorInputAndScrubsOnCompletionAndFailure() = runBlocking {
+        var observedPrepared: PreparedDetectorInput? = null
+        val engine = object : OcrEngine {
+            override fun recognize(
+                argb: java.nio.IntBuffer,
+                width: Int,
+                height: Int,
+                stride: Int,
+                isCancelled: () -> Boolean,
+                onDetected: (Int, Long) -> Unit,
+            ): List<OcrLine> = error("expected overload with preparedDetectorInput")
+
+            override fun recognize(
+                argb: java.nio.IntBuffer,
+                width: Int,
+                height: Int,
+                stride: Int,
+                isCancelled: () -> Boolean,
+                onDetected: (Int, Long) -> Unit,
+                pixelFormat: OcrCoordinator.PixelFormat,
+                preparedDetectorInput: PreparedDetectorInput?,
+            ): List<OcrLine> {
+                observedPrepared = preparedDetectorInput
+                assertTrue(preparedDetectorInput != null)
+                assertEquals(64, preparedDetectorInput!!.detWidth)
+                assertEquals(64, preparedDetectorInput.detHeight)
+                return listOf(OcrLine("prepared", emptyList()))
+            }
+
+            override fun close() = Unit
+        }
+        val coordinator = OcrCoordinator(context, engineFactory = { engine })
+        val bitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply { eraseColor(0xff112233.toInt()) }
+        val pixels = OcrCoordinator.CropPixels.copy(bitmap)!!
+        try {
+            val result = coordinator.recognize(pixels)
+            assertEquals("prepared", result.single().text)
+            val buf = observedPrepared!!.scratch.floatBuffer(observedPrepared!!.floatCount)
+            assertEquals(0f, buf.get(0))
+            assertEquals(0f, buf.get(observedPrepared!!.floatCount - 1))
+        } finally {
+            pixels.close()
+            bitmap.recycle()
+            coordinator.destroy()
+        }
     }
 
     @Test

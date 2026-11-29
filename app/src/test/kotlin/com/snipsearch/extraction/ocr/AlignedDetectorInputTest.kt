@@ -57,4 +57,31 @@ class AlignedDetectorInputTest {
         }
         return expected
     }
+
+    @Test fun rgbaInputMatchesArgbBitForBit() {
+        val random = Random(4242)
+        val width = 32
+        val height = 32
+        val argbSource = IntArray(width * height) { random.nextInt() }
+        val rgbaSource = IntArray(argbSource.size) { i ->
+            val p = argbSource[i]
+            (p and 0xff00ff00.toInt()) or ((p and 0xff) shl 16) or ((p ushr 16) and 0xff)
+        }
+        val argbOut = ByteBuffer.allocateDirect(3 * width * height * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+        val rgbaOut = ByteBuffer.allocateDirect(3 * width * height * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+        val scratch = DirectFloatScratch()
+        try {
+            AlignedDetectorInput.fill(IntBuffer.wrap(argbSource), width, height, width, argbOut, scratch, scales, biases, isRgba = false)
+            AlignedDetectorInput.fill(IntBuffer.wrap(rgbaSource), width, height, width, rgbaOut, scratch, scales, biases, isRgba = true)
+            val expected = IntArray(3 * width * height) { argbOut[it].toRawBits() }
+            val actual = IntArray(3 * width * height) { rgbaOut[it].toRawBits() }
+            assertArrayEquals(expected, actual)
+        } finally {
+            scratch.scrub()
+            PaddleOcrEngine.zeroFloatBuffer(argbOut)
+            PaddleOcrEngine.zeroFloatBuffer(rgbaOut)
+            argbSource.fill(0)
+            rgbaSource.fill(0)
+        }
+    }
 }

@@ -237,6 +237,38 @@ class WordBoundsRefinerTest {
         assertEquals(1.0, zeroContent.hEnd, 1e-6)
     }
 
+    @Test
+    fun reusedScratchProducesIdenticalSpansAndScrubsBuffersAfterEveryCall() {
+        val scratch = WordBoundsScratch()
+        val cases = listOf(
+            Triple(160, 150, false),
+            Triple(192, 180, true),
+        )
+        for ((width, contentWidth, verticalGradient) in cases) {
+            val steps = width / 8
+            val planar = FloatArray(3 * width * height)
+            fillBackground(planar, width, contentWidth) { x, y ->
+                if (verticalGradient) {
+                    val ty = y.toFloat() / (height - 1)
+                    floatArrayOf(-0.7f + 0.3f * ty, -0.5f + 0.2f * ty, -0.3f)
+                } else {
+                    floatArrayOf(0.95f, 0.95f, 0.95f)
+                }
+            }
+            val fg = if (verticalGradient) floatArrayOf(0.95f, 0.95f, 0.95f) else floatArrayOf(-0.85f, -0.85f, -0.85f)
+            paintRect(planar, width, 16, 12, 72, 34, fg)
+            paintRect(planar, width, 88, 12, 138, 34, fg)
+            val words = listOf(DecodedWord("Hello", 3, 9), DecodedWord("World", 12, 17))
+            val fresh = WordBoundsRefiner.refine(planar, width, contentWidth, height, steps, words)
+            val reused = WordBoundsRefiner.refine(planar, width, contentWidth, height, steps, words, scratch)
+            assertEquals(fresh, reused)
+            assertTrue(scratch.rawTb.all { it == 0f })
+            assertTrue(scratch.diff.all { it == 0f })
+            assertTrue(scratch.colCnt.all { it == 0 })
+            assertTrue(scratch.hist.all { it == 0 })
+        }
+    }
+
     private fun fillBackground(
         planar: FloatArray,
         width: Int,
