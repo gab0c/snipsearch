@@ -201,7 +201,7 @@ class SessionOcrRunnerTest {
             kotlinx.coroutines.withTimeout(1_000) {
                 while (copies[1].buffer.get(0) != 0) delay(5)
             }
-            assertEquals(0xff010203.toInt(), copies[0].buffer.get(0))
+            assertEquals(0xff010203.toInt(), copies[0].argbAt(0))
         } finally {
             release.countDown()
             runner.onSessionDestroy()

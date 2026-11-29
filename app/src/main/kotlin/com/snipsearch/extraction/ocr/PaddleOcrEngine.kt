@@ -5,14 +5,16 @@ import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.content.res.AssetFileDescriptor
+import android.os.Process
 import android.util.Log
 import com.snipsearch.extraction.OcrLine
 import com.snipsearch.extraction.OcrWord
-import com.snipsearch.extraction.PixelRegion
+import java.io.Closeable
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.nio.IntBuffer
+import java.nio.channels.FileChannel
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
@@ -30,13 +32,14 @@ import kotlin.math.roundToInt
 internal class PaddleOcrEngine private constructor(
     private val environment: OrtEnvironment,
     private val detector: OrtSession,
-    private val recPoolFuture: CompletableFuture<Array<OrtSession>>,
+    private val recBundleFuture: CompletableFuture<OpenedRecognizer<OrtSession>>,
     private val recInitThread: Thread,
     private val initClosed: AtomicBoolean,
-    private val decoder: CtcBeamDecoder,
+    private val recWorkerCount: Int,
     private val detScratch: DirectFloatScratch,
     private val detRegionScratch: TextDetectorScratch,
     private val recScratches: Array<DirectFloatScratch>,
+    private val recRefineScratches: Array<WordBoundsScratch>,
     private val recExecutor: ExecutorService,
 ) : OcrEngine {
     override fun recognize(
@@ -46,14 +49,33 @@ internal class PaddleOcrEngine private constructor(
         stride: Int,
         isCancelled: () -> Boolean,
         onDetected: (regionCount: Int, detectMs: Long) -> Unit,
+    ): List<OcrLine> = recognize(
+        argb = argb,
+        width = width,
+        height = height,
+        stride = stride,
+        isCancelled = isCancelled,
+        onDetected = onDetected,
+        pixelFormat = OcrCoordinator.PixelFormat.ARGB,
+    )
+
+    override fun recognize(
+        argb: IntBuffer,
+        width: Int,
+        height: Int,
+        stride: Int,
+        isCancelled: () -> Boolean,
+        onDetected: (regionCount: Int, detectMs: Long) -> Unit,
+        pixelFormat: OcrCoordinator.PixelFormat,
     ): List<OcrLine> {
         if (isCancelled()) return emptyList()
+        val isRgba = pixelFormat == OcrCoordinator.PixelFormat.RGBA
         val detStartNanos = System.nanoTime()
-        val scale = minOf(1.0, DET_MAX_SIDE / maxOf(width, height))
-        val detWidth = ((width * scale / 32).roundToInt()).coerceAtLeast(1) * 32
-        val detHeight = ((height * scale / 32).roundToInt()).coerceAtLeast(1) * 32
-        val scaleX = width.toDouble() / detWidth
-        val scaleY = height.toDouble() / detHeight
+        val dims = detectorDimensions(width, height)
+        val detWidth = dims.detWidth
+        val detHeight = dims.detHeight
+        val scaleX = dims.scaleX
+        val scaleY = dims.scaleY
 
         val regions = infer(
             session = detector,
@@ -61,25 +83,42 @@ internal class PaddleOcrEngine private constructor(
             width = detWidth,
             height = detHeight,
             fill = { input, scratch ->
-                fillDetectorInput(argb, width, height, stride, detWidth, detHeight, scaleX, scaleY, input, scratch)
+                fillDetectorInput(
+                    argb = argb,
+                    width = width,
+                    height = height,
+                    stride = stride,
+                    detWidth = detWidth,
+                    detHeight = detHeight,
+                    scaleX = scaleX,
+                    scaleY = scaleY,
+                    input = input,
+                    scratch = scratch,
+                    isRgba = isRgba,
+                    executor = recExecutor,
+                    maxThreads = minOf(4, recWorkerCount),
+                    isCancelled = isCancelled,
+                )
             },
-        ) { shape, output, _, _ ->
+        ) { shape, output, _ ->
             require(shape.contentEquals(longArrayOf(1, 1, detHeight.toLong(), detWidth.toLong())))
             TextDetector.regions(output.floatBuffer!!, detWidth, detHeight, detRegionScratch)
-        }
+        } ?: return emptyList()
         val detMs = (System.nanoTime() - detStartNanos) / 1_000_000L
         onDetected(regions.size, detMs)
         if (regions.isEmpty() || isCancelled()) return emptyList()
 
-        val recognizers = awaitRecognizers(isCancelled) ?: return emptyList()
+        val recBundle = awaitRecognizer(isCancelled) ?: return emptyList()
+        val session = recBundle.session
+        val decoder = recBundle.decoder
         val results = arrayOfNulls<OcrLine>(regions.size)
-        if (regions.size == 1 || recognizers.size <= 1) {
-            val image = CropImage(argb.duplicate(), width, height, stride)
-            val session = recognizers[0]
+        if (regions.size == 1 || recWorkerCount <= 1) {
+            val image = CropImage(argb.duplicate(), width, height, stride, isRgba)
             val scratch = recScratches[0]
+            val refineScratch = recRefineScratches[0]
             for ((index, region) in regions.withIndex()) {
                 if (isCancelled()) break
-                results[index] = recognizeLine(session, scratch, image, region, scaleX, scaleY)
+                results[index] = recognizeLine(session, decoder, scratch, refineScratch, image, region, scaleX, scaleY)
             }
         } else {
             // Longest-first scheduling keeps wide lines from forming a serial tail.
@@ -87,46 +126,41 @@ internal class PaddleOcrEngine private constructor(
                 .sortedByDescending { regions[it].aspectRatio(scaleX, scaleY) }
                 .toIntArray()
             val nextTask = AtomicInteger(0)
-            val failure = AtomicReference<Throwable?>(null)
-            val workerCount = minOf(recognizers.size, regions.size)
-            val done = CountDownLatch(workerCount)
-            for (workerId in 0 until workerCount) {
-                recExecutor.execute {
-                    val workerImage = CropImage(argb.duplicate(), width, height, stride)
-                    val session = recognizers[workerId]
-                    val scratch = recScratches[workerId]
-                    try {
-                        while (!isCancelled() && failure.get() == null) {
-                            val orderIdx = nextTask.getAndIncrement()
-                            if (orderIdx >= order.size) break
-                            val regionIdx = order[orderIdx]
-                            results[regionIdx] = recognizeLine(
-                                session = session,
-                                scratch = scratch,
-                                image = workerImage,
-                                region = regions[regionIdx],
-                                scaleX = scaleX,
-                                scaleY = scaleY,
-                            )
-                        }
-                    } catch (t: Throwable) {
-                        failure.compareAndSet(null, t)
-                    } finally {
-                        done.countDown()
-                    }
+            val aborted = AtomicBoolean(false)
+            val workerCount = minOf(recWorkerCount, regions.size)
+            executeAndAwaitAll(
+                executor = recExecutor,
+                taskCount = workerCount,
+                onAbort = { aborted.set(true) },
+            ) { workerId ->
+                val workerImage = CropImage(argb.duplicate(), width, height, stride, isRgba)
+                val scratch = recScratches[workerId]
+                val refineScratch = recRefineScratches[workerId]
+                while (!isCancelled() && !aborted.get()) {
+                    val orderIdx = nextTask.getAndIncrement()
+                    if (orderIdx >= order.size) break
+                    val regionIdx = order[orderIdx]
+                    results[regionIdx] = recognizeLine(
+                        session = session,
+                        decoder = decoder,
+                        scratch = scratch,
+                        refineScratch = refineScratch,
+                        image = workerImage,
+                        region = regions[regionIdx],
+                        scaleX = scaleX,
+                        scaleY = scaleY,
+                    )
                 }
             }
-            done.await()
-            failure.get()?.let { throw it }
         }
         return if (isCancelled()) emptyList() else results.filterNotNull()
     }
 
-    private fun awaitRecognizers(isCancelled: () -> Boolean): Array<OrtSession>? {
+    private fun awaitRecognizer(isCancelled: () -> Boolean): OpenedRecognizer<OrtSession>? {
         while (true) {
             if (isCancelled()) return null
             try {
-                return recPoolFuture.get(25, TimeUnit.MILLISECONDS)
+                return recBundleFuture.get(25, TimeUnit.MILLISECONDS)
             } catch (_: java.util.concurrent.TimeoutException) {
                 // Keep checking cancellation while cold recognizer initialization finishes.
             } catch (e: ExecutionException) {
@@ -135,115 +169,11 @@ internal class PaddleOcrEngine private constructor(
         }
     }
 
-    private fun fillDetectorInput(
-        argb: IntBuffer,
-        width: Int,
-        height: Int,
-        stride: Int,
-        detWidth: Int,
-        detHeight: Int,
-        scaleX: Double,
-        scaleY: Double,
-        input: FloatBuffer,
-        scratch: DirectFloatScratch,
-    ) {
-        if (width == detWidth && height == detHeight) {
-            AlignedDetectorInput.fill(argb, width, height, stride, input, scratch, DET_SCALE, DET_BIAS)
-            return
-        }
-        val plane = detWidth * detHeight
-        val x0Table = IntArray(detWidth)
-        val x1Table = IntArray(detWidth)
-        val wxTable = FloatArray(detWidth)
-        val rowA = IntArray(width)
-        val rowB = IntArray(width)
-        val rowBlue = scratch.rowBlue(detWidth)
-        val rowGreen = scratch.rowGreen(detWidth)
-        val rowRed = scratch.rowRed(detWidth)
-        var rowAIndex = -1
-        var rowBIndex = -1
-        val argbView = argb.duplicate()
-        val scale0 = DET_SCALE[0]
-        val scale1 = DET_SCALE[1]
-        val scale2 = DET_SCALE[2]
-        val bias0 = DET_BIAS[0]
-        val bias1 = DET_BIAS[1]
-        val bias2 = DET_BIAS[2]
-        try {
-            for (x in 0 until detWidth) {
-                val sx = ((x + 0.5) * scaleX - 0.5).coerceIn(0.0, width - 1.0)
-                val x0 = floor(sx).toInt()
-                x0Table[x] = x0
-                x1Table[x] = minOf(width - 1, x0 + 1)
-                wxTable[x] = (sx - x0).toFloat()
-            }
-
-            fun rowFor(targetY: Int, otherY: Int): IntArray {
-                if (targetY == rowAIndex) return rowA
-                if (targetY == rowBIndex) return rowB
-                return if (rowAIndex != otherY) {
-                    argbView.position(targetY * stride)
-                    argbView.get(rowA, 0, width)
-                    rowAIndex = targetY
-                    rowA
-                } else {
-                    argbView.position(targetY * stride)
-                    argbView.get(rowB, 0, width)
-                    rowBIndex = targetY
-                    rowB
-                }
-            }
-
-            for (y in 0 until detHeight) {
-                val sy = ((y + 0.5) * scaleY - 0.5).coerceIn(0.0, height - 1.0)
-                val y0 = floor(sy).toInt()
-                val y1 = minOf(height - 1, y0 + 1)
-                val wy = (sy - y0).toFloat()
-                val oneMinusWy = 1f - wy
-                val topRow = rowFor(y0, y1)
-                val bottomRow = rowFor(y1, y0)
-                for (x in 0 until detWidth) {
-                    val x0 = x0Table[x]
-                    val x1 = x1Table[x]
-                    val wx = wxTable[x]
-                    val oneMinusWx = 1f - wx
-                    val tl = topRow[x0]
-                    val tr = topRow[x1]
-                    val bl = bottomRow[x0]
-                    val br = bottomRow[x1]
-
-                    val topB = (tl and 0xff) * oneMinusWx + (tr and 0xff) * wx
-                    val botB = (bl and 0xff) * oneMinusWx + (br and 0xff) * wx
-                    rowBlue[x] = (topB * oneMinusWy + botB * wy) * scale0 + bias0
-
-                    val topG = ((tl ushr 8) and 0xff) * oneMinusWx + ((tr ushr 8) and 0xff) * wx
-                    val botG = ((bl ushr 8) and 0xff) * oneMinusWx + ((br ushr 8) and 0xff) * wx
-                    rowGreen[x] = (topG * oneMinusWy + botG * wy) * scale1 + bias1
-
-                    val topR = ((tl ushr 16) and 0xff) * oneMinusWx + ((tr ushr 16) and 0xff) * wx
-                    val botR = ((bl ushr 16) and 0xff) * oneMinusWx + ((br ushr 16) and 0xff) * wx
-                    rowRed[x] = (topR * oneMinusWy + botR * wy) * scale2 + bias2
-                }
-                val rowOffset = y * detWidth
-                input.position(rowOffset)
-                input.put(rowBlue, 0, detWidth)
-                input.position(plane + rowOffset)
-                input.put(rowGreen, 0, detWidth)
-                input.position(2 * plane + rowOffset)
-                input.put(rowRed, 0, detWidth)
-            }
-        } finally {
-            rowA.fill(0)
-            rowB.fill(0)
-            x0Table.fill(0)
-            x1Table.fill(0)
-            wxTable.fill(0f)
-        }
-    }
-
     private fun recognizeLine(
         session: OrtSession,
+        decoder: CtcBeamDecoder,
         scratch: DirectFloatScratch,
+        refineScratch: WordBoundsScratch,
         image: CropImage,
         region: TextRegion,
         scaleX: Double,
@@ -253,19 +183,24 @@ internal class PaddleOcrEngine private constructor(
         val contentWidth = ceil(height * region.aspectRatio(scaleX, scaleY)).toInt().coerceIn(16, REC_MAX_WIDTH)
         // PP-OCRv6_tiny_rec has exact horizontal stride 8 (3x stride-2 downsamples).
         val width = (((contentWidth + 7) / 8) * 8).coerceAtLeast(16)
+        val floatCount = 3 * width * height
+        val planar = scratch.planarArray(floatCount)
         return infer(
             session = session,
             scratch = scratch,
             width = width,
             height = height,
-            fill = { input, rowScratch ->
+            fill = { input, _ ->
                 if (abs(region.dy) < 1e-6) {
-                    fillHorizontalRecognizerInput(image, region, scaleX, scaleY, contentWidth, width, height, input, rowScratch)
+                    fillHorizontalRecognizerInput(image, region, scaleX, scaleY, contentWidth, width, height, planar)
                 } else {
-                    fillAngledRecognizerInput(image, region, scaleX, scaleY, contentWidth, width, height, input, rowScratch)
+                    fillAngledRecognizerInput(image, region, scaleX, scaleY, contentWidth, width, height, planar)
                 }
+                input.position(0)
+                input.put(planar, 0, floatCount)
+                true
             },
-        ) { shape, output, tokenOutput, inputBuffer ->
+        ) { shape, output, tokenOutput ->
             val steps = shape[1].toInt()
             require(shape.contentEquals(longArrayOf(1, steps.toLong())) && output.type == OnnxJavaType.FLOAT)
             val ids = tokenOutput ?: error("Recognizer token output is missing")
@@ -278,11 +213,8 @@ internal class PaddleOcrEngine private constructor(
                 decodedWords, width.toDouble() / (contentWidth * steps) * region.aspectRatio(scaleX, scaleY),
             )
             if (words.isEmpty()) return@infer null
-            val floatCount = 3 * width * height
-            val planar = scratch.planarArray(floatCount)
-            inputBuffer.position(0)
-            inputBuffer.get(planar, 0, floatCount)
-            val refinedSpans = WordBoundsRefiner.refine(planar, width, contentWidth, height, steps, words)
+            // `planar` already holds the rectified float tensor written during fill().
+            val refinedSpans = WordBoundsRefiner.refine(planar, width, contentWidth, height, steps, words, refineScratch)
             val text = StringBuilder()
             val outputWords = ArrayList<OcrWord>(words.size)
             words.forEachIndexed { index, word ->
@@ -315,85 +247,64 @@ internal class PaddleOcrEngine private constructor(
         contentWidth: Int,
         width: Int,
         height: Int,
-        input: FloatBuffer,
-        scratch: DirectFloatScratch,
+        out: FloatArray,
     ) {
         val plane = width * height
+        val plane2 = 2 * plane
         val x0Table = IntArray(contentWidth)
         val x1Table = IntArray(contentWidth)
         val wxTable = FloatArray(contentWidth)
         var minSrcX = image.width - 1
         var maxSrcX = 0
+        val maxX = image.width - 1
+        val maxY = image.height - 1
         for (x in 0 until contentWidth) {
-            val sx = (region.x((x + 0.5) / contentWidth, 0.5) * scaleX - 0.5).coerceIn(0.0, image.width - 1.0)
-            val x0 = floor(sx).toInt()
-            val x1 = minOf(image.width - 1, x0 + 1)
+            var sx = region.x((x + 0.5) / contentWidth, 0.5) * scaleX - 0.5
+            if (sx < 0.0) sx = 0.0 else if (sx > maxX) sx = maxX.toDouble()
+            val x0 = sx.toInt()
+            val x1 = if (x0 < maxX) x0 + 1 else maxX
             x0Table[x] = x0
             x1Table[x] = x1
             wxTable[x] = (sx - x0).toFloat()
             if (x0 < minSrcX) minSrcX = x0
             if (x1 > maxSrcX) maxSrcX = x1
         }
+        for (x in 0 until contentWidth) {
+            x0Table[x] -= minSrcX
+            x1Table[x] -= minSrcX
+        }
         val spanWidth = maxSrcX - minSrcX + 1
         val rowA = IntArray(spanWidth)
         val rowB = IntArray(spanWidth)
-        val rowBlue = scratch.rowBlue(width).also { if (contentWidth < width) it.fill(0f, contentWidth, width) }
-        val rowGreen = scratch.rowGreen(width).also { if (contentWidth < width) it.fill(0f, contentWidth, width) }
-        val rowRed = scratch.rowRed(width).also { if (contentWidth < width) it.fill(0f, contentWidth, width) }
         var rowAIndex = -1
         var rowBIndex = -1
         try {
-            fun rowFor(targetY: Int, otherY: Int): IntArray {
-                if (targetY == rowAIndex) return rowA
-                if (targetY == rowBIndex) return rowB
-                return if (rowAIndex != otherY) {
-                    image.copySpan(targetY, minSrcX, spanWidth, rowA)
-                    rowAIndex = targetY
-                    rowA
-                } else {
-                    image.copySpan(targetY, minSrcX, spanWidth, rowB)
-                    rowBIndex = targetY
-                    rowB
-                }
-            }
-
-            for (y in 0 until height) {
-                val sy = (region.y(0.5, (y + 0.5) / height) * scaleY - 0.5).coerceIn(0.0, image.height - 1.0)
-                val y0 = floor(sy).toInt()
-                val y1 = minOf(image.height - 1, y0 + 1)
+            var y = 0
+            while (y < height) {
+                var sy = region.y(0.5, (y + 0.5) / height) * scaleY - 0.5
+                if (sy < 0.0) sy = 0.0 else if (sy > maxY) sy = maxY.toDouble()
+                val y0 = sy.toInt()
+                val y1 = if (y0 < maxY) y0 + 1 else maxY
                 val wy = (sy - y0).toFloat()
-                val oneMinusWy = 1f - wy
-                val topRow = rowFor(y0, y1)
-                val bottomRow = rowFor(y1, y0)
-                for (x in 0 until contentWidth) {
-                    val lx0 = x0Table[x] - minSrcX
-                    val lx1 = x1Table[x] - minSrcX
-                    val wx = wxTable[x]
-                    val oneMinusWx = 1f - wx
-                    val tl = topRow[lx0]
-                    val tr = topRow[lx1]
-                    val bl = bottomRow[lx0]
-                    val br = bottomRow[lx1]
-
-                    val topB = (tl and 0xff) * oneMinusWx + (tr and 0xff) * wx
-                    val botB = (bl and 0xff) * oneMinusWx + (br and 0xff) * wx
-                    rowBlue[x] = (topB * oneMinusWy + botB * wy) * REC_SCALE + REC_BIAS
-
-                    val topG = ((tl ushr 8) and 0xff) * oneMinusWx + ((tr ushr 8) and 0xff) * wx
-                    val botG = ((bl ushr 8) and 0xff) * oneMinusWx + ((br ushr 8) and 0xff) * wx
-                    rowGreen[x] = (topG * oneMinusWy + botG * wy) * REC_SCALE + REC_BIAS
-
-                    val topR = ((tl ushr 16) and 0xff) * oneMinusWx + ((tr ushr 16) and 0xff) * wx
-                    val botR = ((bl ushr 16) and 0xff) * oneMinusWx + ((br ushr 16) and 0xff) * wx
-                    rowRed[x] = (topR * oneMinusWy + botR * wy) * REC_SCALE + REC_BIAS
+                val topRow = when {
+                    y0 == rowAIndex -> rowA
+                    y0 == rowBIndex -> rowB
+                    rowAIndex != y1 -> { image.copySpan(y0, minSrcX, spanWidth, rowA); rowAIndex = y0; rowA }
+                    else -> { image.copySpan(y0, minSrcX, spanWidth, rowB); rowBIndex = y0; rowB }
                 }
-                val rowOffset = y * width
-                input.position(rowOffset)
-                input.put(rowBlue, 0, width)
-                input.position(plane + rowOffset)
-                input.put(rowGreen, 0, width)
-                input.position(2 * plane + rowOffset)
-                input.put(rowRed, 0, width)
+                val bottomRow = when {
+                    y1 == rowAIndex -> rowA
+                    y1 == rowBIndex -> rowB
+                    rowAIndex != y0 -> { image.copySpan(y1, minSrcX, spanWidth, rowA); rowAIndex = y1; rowA }
+                    else -> { image.copySpan(y1, minSrcX, spanWidth, rowB); rowBIndex = y1; rowB }
+                }
+                val off = y * width
+                if (image.isRgba) {
+                    interpRecRowRgba(topRow, bottomRow, x0Table, x1Table, wxTable, contentWidth, width, wy, out, off, plane + off, plane2 + off)
+                } else {
+                    interpRecRowArgb(topRow, bottomRow, x0Table, x1Table, wxTable, contentWidth, width, wy, out, off, plane + off, plane2 + off)
+                }
+                y++
             }
         } finally {
             rowA.fill(0)
@@ -412,30 +323,31 @@ internal class PaddleOcrEngine private constructor(
         contentWidth: Int,
         width: Int,
         height: Int,
-        input: FloatBuffer,
-        scratch: DirectFloatScratch,
+        out: FloatArray,
     ) {
         val plane = width * height
-        val rowBlue = scratch.rowBlue(width).also { if (contentWidth < width) it.fill(0f, contentWidth, width) }
-        val rowGreen = scratch.rowGreen(width).also { if (contentWidth < width) it.fill(0f, contentWidth, width) }
-        val rowRed = scratch.rowRed(width).also { if (contentWidth < width) it.fill(0f, contentWidth, width) }
-        for (y in 0 until height) {
+        val plane2 = 2 * plane
+        var y = 0
+        while (y < height) {
             val vertical = (y + 0.5) / height
-            for (x in 0 until contentWidth) {
+            val off = y * width
+            var x = 0
+            while (x < contentWidth) {
                 val horizontal = (x + 0.5) / contentWidth
-                image.sampleRgbToRows(
-                    rowBlue, rowGreen, rowRed, x,
+                image.sampleRgbToPlanar(
+                    out, off + x, plane + off + x, plane2 + off + x,
                     region.x(horizontal, vertical) * scaleX,
                     region.y(horizontal, vertical) * scaleY,
                 )
+                x++
             }
-            val rowOffset = y * width
-            input.position(rowOffset)
-            input.put(rowBlue, 0, width)
-            input.position(plane + rowOffset)
-            input.put(rowGreen, 0, width)
-            input.position(2 * plane + rowOffset)
-            input.put(rowRed, 0, width)
+            while (x < width) {
+                out[off + x] = 0f
+                out[plane + off + x] = 0f
+                out[plane2 + off + x] = 0f
+                x++
+            }
+            y++
         }
     }
 
@@ -444,13 +356,13 @@ internal class PaddleOcrEngine private constructor(
         scratch: DirectFloatScratch,
         width: Int,
         height: Int,
-        fill: (FloatBuffer, DirectFloatScratch) -> Unit,
-        read: (LongArray, InferenceOutput, InferenceOutput?, FloatBuffer) -> T,
-    ): T {
+        fill: (FloatBuffer, DirectFloatScratch) -> Boolean,
+        read: (LongArray, InferenceOutput, InferenceOutput?) -> T,
+    ): T? {
         val floatCount = 3 * width * height
         val input = scratch.floatBuffer(floatCount)
         try {
-            fill(input, scratch)
+            if (!fill(input, scratch)) return null
             input.clear()
             input.limit(floatCount)
             val shape = longArrayOf(1, 3, height.toLong(), width.toLong())
@@ -460,10 +372,7 @@ internal class PaddleOcrEngine private constructor(
                     val auxiliary = if (result.size() > 1) result[1] as OnnxTensor else null
                     inferenceOutput(output).use { outputData ->
                         auxiliary?.let(::inferenceOutput).use { auxiliaryData ->
-                            val planar = input.duplicate()
-                            planar.clear()
-                            planar.limit(floatCount)
-                            return read(output.info.shape, outputData, auxiliaryData, planar)
+                            return read(output.info.shape, outputData, auxiliaryData)
                         }
                     }
                 }
@@ -482,28 +391,59 @@ internal class PaddleOcrEngine private constructor(
     )
 
     override fun close() {
-        initClosed.set(true)
-        runCatching { recInitThread.join() }
-        recExecutor.shutdownNow()
-        detRegionScratch.scrub()
-        detScratch.scrub()
-        recScratches.forEach { it.scrub() }
-        var firstFailure: Throwable? = null
-        if (recPoolFuture.isDone && !recPoolFuture.isCancelled && !recPoolFuture.isCompletedExceptionally) {
-            for (rec in recPoolFuture.get()) {
-                try {
-                    rec.close()
-                } catch (t: Throwable) {
-                    if (firstFailure == null) firstFailure = t
-                }
+        closeEngineResources(
+            initClosed = initClosed,
+            recInitThread = recInitThread,
+            recExecutor = recExecutor,
+            recBundleFuture = recBundleFuture,
+            detector = detector,
+            scrubScratches = {
+                detRegionScratch.scrub()
+                detScratch.scrub()
+                recScratches.forEach { it.scrub() }
+                recRefineScratches.forEach { it.scrub() }
+            },
+        )
+    }
+
+    internal data class OpenedRecognizer<S : AutoCloseable>(
+        val session: S,
+        val decoder: CtcBeamDecoder,
+    )
+
+    internal data class OpenedResources<S : AutoCloseable>(
+        val detector: S,
+        val recBundleFuture: CompletableFuture<OpenedRecognizer<S>>,
+        val recInitThread: Thread,
+        val initClosed: AtomicBoolean,
+        val recExecutor: ExecutorService,
+    )
+
+    internal data class DetectorDims(
+        val detWidth: Int,
+        val detHeight: Int,
+        val scaleX: Double,
+        val scaleY: Double,
+    )
+
+    internal sealed class ModelSource : Closeable {
+        abstract fun createSession(environment: OrtEnvironment, options: OrtSession.SessionOptions): OrtSession
+
+        class Mapped(internal val buffer: ByteBuffer) : ModelSource() {
+            override fun createSession(environment: OrtEnvironment, options: OrtSession.SessionOptions): OrtSession =
+                environment.createSession(buffer.duplicate().also { it.rewind() }, options)
+
+            override fun close() = Unit
+        }
+
+        class Bytes(internal val data: ByteArray) : ModelSource() {
+            override fun createSession(environment: OrtEnvironment, options: OrtSession.SessionOptions): OrtSession =
+                environment.createSession(data, options)
+
+            override fun close() {
+                data.fill(0)
             }
         }
-        try {
-            detector.close()
-        } catch (t: Throwable) {
-            if (firstFailure == null) firstFailure = t
-        }
-        firstFailure?.let { throw it }
     }
 
     companion object {
@@ -518,6 +458,465 @@ internal class PaddleOcrEngine private constructor(
         private const val REC_BIAS = -1f
         private val ZERO_FLOATS = FloatArray(4096)
         private val ZERO_LONGS = LongArray(1024)
+
+        internal fun detectorDimensions(width: Int, height: Int): DetectorDims {
+            val scale = minOf(1.0, DET_MAX_SIDE / maxOf(width, height))
+            val detWidth = ((width * scale / 32).roundToInt()).coerceAtLeast(1) * 32
+            val detHeight = ((height * scale / 32).roundToInt()).coerceAtLeast(1) * 32
+            return DetectorDims(
+                detWidth = detWidth,
+                detHeight = detHeight,
+                scaleX = width.toDouble() / detWidth,
+                scaleY = height.toDouble() / detHeight,
+            )
+        }
+
+        internal fun executeAndAwaitAll(
+            executor: ExecutorService,
+            taskCount: Int,
+            onAbort: () -> Unit = {},
+            task: (index: Int) -> Unit,
+        ) {
+            val done = CountDownLatch(taskCount)
+            val failure = AtomicReference<Throwable?>(null)
+            var submitted = 0
+            var submitFailure: Throwable? = null
+            var interrupted: InterruptedException? = null
+            try {
+                for (index in 0 until taskCount) {
+                    executor.execute {
+                        try {
+                            task(index)
+                        } catch (t: Throwable) {
+                            failure.compareAndSet(null, t)
+                            onAbort()
+                        } finally {
+                            done.countDown()
+                        }
+                    }
+                    submitted++
+                }
+            } catch (t: Throwable) {
+                submitFailure = t
+                onAbort()
+            } finally {
+                repeat(taskCount - submitted) { done.countDown() }
+                while (true) {
+                    try {
+                        done.await()
+                        break
+                    } catch (e: InterruptedException) {
+                        if (interrupted == null) interrupted = e
+                        onAbort()
+                    }
+                }
+                if (interrupted != null) {
+                    Thread.currentThread().interrupt()
+                }
+            }
+            if (submitFailure != null) {
+                interrupted?.let { submitFailure.addSuppressed(it) }
+                throw submitFailure
+            }
+            if (interrupted != null) throw interrupted
+            failure.get()?.let { throw it }
+        }
+
+        internal fun joinUninterruptibly(thread: Thread) {
+            var interrupted = false
+            try {
+                while (true) {
+                    try {
+                        thread.join()
+                        return
+                    } catch (_: InterruptedException) {
+                        interrupted = true
+                    }
+                }
+            } finally {
+                if (interrupted) Thread.currentThread().interrupt()
+            }
+        }
+
+        internal fun shutdownAndAwaitUninterruptibly(executor: ExecutorService) {
+            executor.shutdownNow()
+            var interrupted = false
+            try {
+                while (!executor.isTerminated) {
+                    try {
+                        executor.awaitTermination(1, TimeUnit.SECONDS)
+                    } catch (_: InterruptedException) {
+                        interrupted = true
+                    }
+                }
+            } finally {
+                if (interrupted) Thread.currentThread().interrupt()
+            }
+        }
+
+        internal fun fillDetectorInput(
+            argb: IntBuffer,
+            width: Int,
+            height: Int,
+            stride: Int,
+            detWidth: Int,
+            detHeight: Int,
+            scaleX: Double,
+            scaleY: Double,
+            input: FloatBuffer,
+            scratch: DirectFloatScratch,
+            isRgba: Boolean,
+            executor: ExecutorService?,
+            maxThreads: Int,
+            isCancelled: () -> Boolean = { false },
+        ): Boolean {
+            if (width == detWidth && height == detHeight) {
+                if (isCancelled()) return false
+                AlignedDetectorInput.fill(argb, width, height, stride, input, scratch, DET_SCALE, DET_BIAS, isRgba = isRgba)
+                return !isCancelled()
+            }
+            val plane = detWidth * detHeight
+            val floatCount = 3 * plane
+            val out = scratch.planarArray(floatCount)
+            val x0Table = IntArray(detWidth)
+            val x1Table = IntArray(detWidth)
+            val wxTable = FloatArray(detWidth)
+            val maxX = width - 1
+            try {
+                for (x in 0 until detWidth) {
+                    var sx = (x + 0.5) * scaleX - 0.5
+                    if (sx < 0.0) sx = 0.0 else if (sx > maxX) sx = maxX.toDouble()
+                    val x0 = sx.toInt()
+                    x0Table[x] = x0
+                    x1Table[x] = if (x0 < maxX) x0 + 1 else maxX
+                    wxTable[x] = (sx - x0).toFloat()
+                }
+                if (executor != null && maxThreads > 1 && detHeight >= 64) {
+                    val cancelled = AtomicBoolean(false)
+                    executeAndAwaitAll(
+                        executor = executor,
+                        taskCount = maxThreads,
+                        onAbort = { cancelled.set(true) },
+                    ) { t ->
+                        val yStart = (t * detHeight) / maxThreads
+                        val yEnd = ((t + 1) * detHeight) / maxThreads
+                        val ok = fillDetectorSlice(
+                            argbView = argb.duplicate(),
+                            width = width,
+                            height = height,
+                            stride = stride,
+                            detWidth = detWidth,
+                            detHeight = detHeight,
+                            scaleY = scaleY,
+                            x0Table = x0Table,
+                            x1Table = x1Table,
+                            wxTable = wxTable,
+                            out = out,
+                            yStart = yStart,
+                            yEnd = yEnd,
+                            isRgba = isRgba,
+                            isCancelled = { isCancelled() || cancelled.get() },
+                        )
+                        if (!ok) cancelled.set(true)
+                    }
+                    if (cancelled.get() || isCancelled()) return false
+                } else {
+                    val ok = fillDetectorSlice(
+                        argbView = argb.duplicate(),
+                        width = width,
+                        height = height,
+                        stride = stride,
+                        detWidth = detWidth,
+                        detHeight = detHeight,
+                        scaleY = scaleY,
+                        x0Table = x0Table,
+                        x1Table = x1Table,
+                        wxTable = wxTable,
+                        out = out,
+                        yStart = 0,
+                        yEnd = detHeight,
+                        isRgba = isRgba,
+                        isCancelled = isCancelled,
+                    )
+                    if (!ok || isCancelled()) return false
+                }
+                input.position(0)
+                input.put(out, 0, floatCount)
+                return true
+            } finally {
+                x0Table.fill(0)
+                x1Table.fill(0)
+                wxTable.fill(0f)
+            }
+        }
+
+        private fun fillDetectorSlice(
+            argbView: IntBuffer,
+            width: Int,
+            height: Int,
+            stride: Int,
+            detWidth: Int,
+            detHeight: Int,
+            scaleY: Double,
+            x0Table: IntArray,
+            x1Table: IntArray,
+            wxTable: FloatArray,
+            out: FloatArray,
+            yStart: Int,
+            yEnd: Int,
+            isRgba: Boolean,
+            isCancelled: () -> Boolean,
+        ): Boolean {
+            val plane = detWidth * detHeight
+            val plane2 = 2 * plane
+            val rowA = IntArray(width)
+            val rowB = IntArray(width)
+            var rowAIndex = -1
+            var rowBIndex = -1
+            val maxY = height - 1
+            val s0 = DET_SCALE[0]
+            val s1 = DET_SCALE[1]
+            val s2 = DET_SCALE[2]
+            val b0 = DET_BIAS[0]
+            val b1 = DET_BIAS[1]
+            val b2 = DET_BIAS[2]
+            try {
+                var y = yStart
+                while (y < yEnd) {
+                    if (isCancelled()) return false
+                    var sy = (y + 0.5) * scaleY - 0.5
+                    if (sy < 0.0) sy = 0.0 else if (sy > maxY) sy = maxY.toDouble()
+                    val y0 = sy.toInt()
+                    val y1 = if (y0 < maxY) y0 + 1 else maxY
+                    val wy = (sy - y0).toFloat()
+                    val topRow = when {
+                        y0 == rowAIndex -> rowA
+                        y0 == rowBIndex -> rowB
+                        rowAIndex != y1 -> { argbView.position(y0 * stride); argbView.get(rowA, 0, width); rowAIndex = y0; rowA }
+                        else -> { argbView.position(y0 * stride); argbView.get(rowB, 0, width); rowBIndex = y0; rowB }
+                    }
+                    val bottomRow = when {
+                        y1 == rowAIndex -> rowA
+                        y1 == rowBIndex -> rowB
+                        rowAIndex != y0 -> { argbView.position(y1 * stride); argbView.get(rowA, 0, width); rowAIndex = y1; rowA }
+                        else -> { argbView.position(y1 * stride); argbView.get(rowB, 0, width); rowBIndex = y1; rowB }
+                    }
+                    val off = y * detWidth
+                    if (isRgba) {
+                        interpDetRowRgba(topRow, bottomRow, x0Table, x1Table, wxTable, detWidth, wy, out, off, plane + off, plane2 + off, s0, s1, s2, b0, b1, b2)
+                    } else {
+                        interpDetRowArgb(topRow, bottomRow, x0Table, x1Table, wxTable, detWidth, wy, out, off, plane + off, plane2 + off, s0, s1, s2, b0, b1, b2)
+                    }
+                    y++
+                }
+                return true
+            } finally {
+                rowA.fill(0)
+                rowB.fill(0)
+            }
+        }
+
+        private fun interpDetRowArgb(
+            topRow: IntArray,
+            botRow: IntArray,
+            x0T: IntArray,
+            x1T: IntArray,
+            wxT: FloatArray,
+            detW: Int,
+            wy: Float,
+            out: FloatArray,
+            offB: Int,
+            offG: Int,
+            offR: Int,
+            s0: Float,
+            s1: Float,
+            s2: Float,
+            b0: Float,
+            b1: Float,
+            b2: Float,
+        ) {
+            var x = 0
+            while (x < detW) {
+                val x0 = x0T[x]
+                val x1 = x1T[x]
+                val wx = wxT[x]
+                val tl = topRow[x0]
+                val tr = topRow[x1]
+                val bl = botRow[x0]
+                val br = botRow[x1]
+
+                val tlb = tl and 0xff
+                val blb = bl and 0xff
+                val tb = tlb + ((tr and 0xff) - tlb) * wx
+                val bb = blb + ((br and 0xff) - blb) * wx
+                out[offB + x] = (tb + (bb - tb) * wy) * s0 + b0
+
+                val tlg = (tl ushr 8) and 0xff
+                val blg = (bl ushr 8) and 0xff
+                val tg = tlg + (((tr ushr 8) and 0xff) - tlg) * wx
+                val bg = blg + (((br ushr 8) and 0xff) - blg) * wx
+                out[offG + x] = (tg + (bg - tg) * wy) * s1 + b1
+
+                val tlr = (tl ushr 16) and 0xff
+                val blr = (bl ushr 16) and 0xff
+                val tred = tlr + (((tr ushr 16) and 0xff) - tlr) * wx
+                val bred = blr + (((br ushr 16) and 0xff) - blr) * wx
+                out[offR + x] = (tred + (bred - tred) * wy) * s2 + b2
+                x++
+            }
+        }
+
+        private fun interpDetRowRgba(
+            topRow: IntArray,
+            botRow: IntArray,
+            x0T: IntArray,
+            x1T: IntArray,
+            wxT: FloatArray,
+            detW: Int,
+            wy: Float,
+            out: FloatArray,
+            offB: Int,
+            offG: Int,
+            offR: Int,
+            s0: Float,
+            s1: Float,
+            s2: Float,
+            b0: Float,
+            b1: Float,
+            b2: Float,
+        ) {
+            var x = 0
+            while (x < detW) {
+                val x0 = x0T[x]
+                val x1 = x1T[x]
+                val wx = wxT[x]
+                val tl = topRow[x0]
+                val tr = topRow[x1]
+                val bl = botRow[x0]
+                val br = botRow[x1]
+
+                val tlb = (tl ushr 16) and 0xff
+                val blb = (bl ushr 16) and 0xff
+                val tb = tlb + (((tr ushr 16) and 0xff) - tlb) * wx
+                val bb = blb + (((br ushr 16) and 0xff) - blb) * wx
+                out[offB + x] = (tb + (bb - tb) * wy) * s0 + b0
+
+                val tlg = (tl ushr 8) and 0xff
+                val blg = (bl ushr 8) and 0xff
+                val tg = tlg + (((tr ushr 8) and 0xff) - tlg) * wx
+                val bg = blg + (((br ushr 8) and 0xff) - blg) * wx
+                out[offG + x] = (tg + (bg - tg) * wy) * s1 + b1
+
+                val tlr = tl and 0xff
+                val blr = bl and 0xff
+                val tred = tlr + ((tr and 0xff) - tlr) * wx
+                val bred = blr + ((br and 0xff) - blr) * wx
+                out[offR + x] = (tred + (bred - tred) * wy) * s2 + b2
+                x++
+            }
+        }
+
+        private fun interpRecRowArgb(
+            topRow: IntArray,
+            botRow: IntArray,
+            lx0T: IntArray,
+            lx1T: IntArray,
+            wxT: FloatArray,
+            contentWidth: Int,
+            width: Int,
+            wy: Float,
+            out: FloatArray,
+            offB: Int,
+            offG: Int,
+            offR: Int,
+        ) {
+            var x = 0
+            while (x < contentWidth) {
+                val lx0 = lx0T[x]
+                val lx1 = lx1T[x]
+                val wx = wxT[x]
+                val tl = topRow[lx0]
+                val tr = topRow[lx1]
+                val bl = botRow[lx0]
+                val br = botRow[lx1]
+
+                val tlb = tl and 0xff
+                val blb = bl and 0xff
+                val tb = tlb + ((tr and 0xff) - tlb) * wx
+                val bb = blb + ((br and 0xff) - blb) * wx
+                out[offB + x] = (tb + (bb - tb) * wy) * REC_SCALE + REC_BIAS
+
+                val tlg = (tl ushr 8) and 0xff
+                val blg = (bl ushr 8) and 0xff
+                val tg = tlg + (((tr ushr 8) and 0xff) - tlg) * wx
+                val bg = blg + (((br ushr 8) and 0xff) - blg) * wx
+                out[offG + x] = (tg + (bg - tg) * wy) * REC_SCALE + REC_BIAS
+
+                val tlr = (tl ushr 16) and 0xff
+                val blr = (bl ushr 16) and 0xff
+                val tred = tlr + (((tr ushr 16) and 0xff) - tlr) * wx
+                val bred = blr + (((br ushr 16) and 0xff) - blr) * wx
+                out[offR + x] = (tred + (bred - tred) * wy) * REC_SCALE + REC_BIAS
+                x++
+            }
+            while (x < width) {
+                out[offB + x] = 0f
+                out[offG + x] = 0f
+                out[offR + x] = 0f
+                x++
+            }
+        }
+
+        private fun interpRecRowRgba(
+            topRow: IntArray,
+            botRow: IntArray,
+            lx0T: IntArray,
+            lx1T: IntArray,
+            wxT: FloatArray,
+            contentWidth: Int,
+            width: Int,
+            wy: Float,
+            out: FloatArray,
+            offB: Int,
+            offG: Int,
+            offR: Int,
+        ) {
+            var x = 0
+            while (x < contentWidth) {
+                val lx0 = lx0T[x]
+                val lx1 = lx1T[x]
+                val wx = wxT[x]
+                val tl = topRow[lx0]
+                val tr = topRow[lx1]
+                val bl = botRow[lx0]
+                val br = botRow[lx1]
+
+                val tlb = (tl ushr 16) and 0xff
+                val blb = (bl ushr 16) and 0xff
+                val tb = tlb + (((tr ushr 16) and 0xff) - tlb) * wx
+                val bb = blb + (((br ushr 16) and 0xff) - blb) * wx
+                out[offB + x] = (tb + (bb - tb) * wy) * REC_SCALE + REC_BIAS
+
+                val tlg = (tl ushr 8) and 0xff
+                val blg = (bl ushr 8) and 0xff
+                val tg = tlg + (((tr ushr 8) and 0xff) - tlg) * wx
+                val bg = blg + (((br ushr 8) and 0xff) - blg) * wx
+                out[offG + x] = (tg + (bg - tg) * wy) * REC_SCALE + REC_BIAS
+
+                val tlr = tl and 0xff
+                val blr = bl and 0xff
+                val tred = tlr + ((tr and 0xff) - tlr) * wx
+                val bred = blr + ((br and 0xff) - blr) * wx
+                out[offR + x] = (tred + (bred - tred) * wy) * REC_SCALE + REC_BIAS
+                x++
+            }
+            while (x < width) {
+                out[offB + x] = 0f
+                out[offG + x] = 0f
+                out[offR + x] = 0f
+                x++
+            }
+        }
 
         internal fun zeroFloatBuffer(buffer: FloatBuffer, count: Int = buffer.capacity()) {
             val target = minOf(count, buffer.capacity())
@@ -548,104 +947,213 @@ internal class PaddleOcrEngine private constructor(
             recognizer: AssetFileDescriptor,
             dictionary: AssetFileDescriptor,
         ): PaddleOcrEngine {
-            val alphabet = dictionary.createInputStream().bufferedReader(Charsets.UTF_8).use { it.readLines() }
-            require(alphabet.isNotEmpty())
             val environment = OrtEnvironment.getEnvironment()
             environment.setTelemetry(false)
-            val workers = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
-            val detBytes = detector.modelBytes()
-            val recBytes = recognizer.modelBytes()
-            val recExecutor = Executors.newFixedThreadPool(workers) { runnable ->
-                Thread(runnable, "snip-ocr-rec").apply { isDaemon = true }
-            }
+            val cpuCount = Runtime.getRuntime().availableProcessors()
+            val detIntraThreads = cpuCount.coerceIn(1, 2)
+            val recWorkers = cpuCount.coerceIn(2, 6)
+            return openEngineResources(
+                loadDetSource = { readModelSource(detector) },
+                loadRecSource = { readModelSource(recognizer) },
+                // Copy the 27 KB dictionary bytes synchronously before the caller closes the FD,
+                // then parse UTF-8 lines asynchronously inside recInitThread off the detector path.
+                loadDictBytes = { readModelBytes(dictionary) },
+                createRecExecutor = {
+                    Executors.newFixedThreadPool(recWorkers) { runnable ->
+                        Thread({
+                            runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY) }
+                            runnable.run()
+                        }, "snip-ocr-rec").apply { isDaemon = true }
+                    }
+                },
+                openDetectorSession = { detSource ->
+                    openSession(
+                        environment = environment,
+                        source = detSource,
+                        intraThreads = detIntraThreads,
+                        preferXnnpack = true,
+                    )
+                },
+                openRecognizerSession = { recSource ->
+                    openSession(
+                        environment = environment,
+                        source = recSource,
+                        intraThreads = 1,
+                        preferXnnpack = false,
+                    ).first
+                },
+                onDetOpened = { detXnnpack ->
+                    runCatching {
+                        Log.i(TAG, "opened detThreads=$detIntraThreads recWorkers=$recWorkers xnnpack=det:$detXnnpack/rec:false")
+                    }
+                },
+                buildEngine = { resources ->
+                    PaddleOcrEngine(
+                        environment = environment,
+                        detector = resources.detector,
+                        recBundleFuture = resources.recBundleFuture,
+                        recInitThread = resources.recInitThread,
+                        initClosed = resources.initClosed,
+                        recWorkerCount = recWorkers,
+                        detScratch = DirectFloatScratch(),
+                        detRegionScratch = TextDetectorScratch(),
+                        recScratches = Array(recWorkers) { DirectFloatScratch() },
+                        recRefineScratches = Array(recWorkers) { WordBoundsScratch() },
+                        recExecutor = resources.recExecutor,
+                    )
+                },
+            )
+        }
+
+        internal fun <S : AutoCloseable, R> openEngineResources(
+            loadDetSource: () -> ModelSource,
+            loadRecSource: () -> ModelSource,
+            loadDictBytes: () -> ByteArray,
+            createRecExecutor: () -> ExecutorService,
+            openDetectorSession: (ModelSource) -> Pair<S, Boolean>,
+            openRecognizerSession: (ModelSource) -> S,
+            onDetOpened: (detXnnpack: Boolean) -> Unit = {},
+            buildEngine: (OpenedResources<S>) -> R,
+        ): R {
+            var detSource: ModelSource? = null
+            var recSource: ModelSource? = null
+            var dictBytes: ByteArray? = null
+            var recExecutor: ExecutorService? = null
+            var detSession: S? = null
             val initClosed = AtomicBoolean(false)
-            val recPoolFuture = CompletableFuture<Array<OrtSession>>()
-            var detSession: OrtSession? = null
+            val recBundleFuture = CompletableFuture<OpenedRecognizer<S>>()
+            var recInitThread: Thread? = null
+            var recInitStarted = false
             try {
+                detSource = loadDetSource()
+                recSource = loadRecSource()
+                dictBytes = loadDictBytes()
+                recExecutor = createRecExecutor()
                 val (openedDet, detXnnpack) = try {
-                    openSession(environment, detBytes, intraThreads = workers)
+                    openDetectorSession(detSource)
                 } finally {
-                    detBytes.fill(0)
+                    detSource.close()
                 }
                 detSession = openedDet
 
-                val recSessions = mutableListOf<OrtSession>()
-                val recInitThread = Thread({
+                val recSourceOwned = recSource
+                val dictBytesOwned = dictBytes
+                val thread = Thread({
+                    runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY) }
+                    var openedRec: S? = null
                     try {
-                        var recXnnpack = true
-                        repeat(workers) {
-                            if (initClosed.get()) {
-                                recSessions.forEach { runCatching { it.close() } }
-                                recSessions.clear()
-                                recPoolFuture.cancel(false)
-                                return@Thread
-                            }
-                            val (openedRec, active) = openSession(environment, recBytes, intraThreads = 1)
-                            recSessions += openedRec
-                            recXnnpack = recXnnpack && active
-                        }
                         if (initClosed.get()) {
-                            recSessions.forEach { runCatching { it.close() } }
-                            recSessions.clear()
-                            recPoolFuture.cancel(false)
+                            recBundleFuture.cancel(false)
+                            return@Thread
+                        }
+                        val alphabet = dictBytesOwned.inputStream().bufferedReader(Charsets.UTF_8).use { it.readLines() }
+                        require(alphabet.isNotEmpty())
+                        if (initClosed.get()) {
+                            recBundleFuture.cancel(false)
+                            return@Thread
+                        }
+                        val session = openRecognizerSession(recSourceOwned)
+                        openedRec = session
+                        if (initClosed.get()) {
+                            runCatching { session.close() }
+                            recBundleFuture.cancel(false)
                         } else {
-                            runCatching {
-                                Log.i(TAG, "opened workers=$workers xnnpack=det:$detXnnpack/rec:$recXnnpack")
-                            }
-                            recPoolFuture.complete(recSessions.toTypedArray())
+                            onDetOpened(detXnnpack)
+                            recBundleFuture.complete(OpenedRecognizer(session, CtcBeamDecoder(alphabet + " ")))
                         }
                     } catch (failure: Throwable) {
-                        recSessions.forEach { runCatching { it.close() } }
-                        recSessions.clear()
-                        recPoolFuture.completeExceptionally(failure)
+                        openedRec?.let { runCatching { it.close() } }
+                        recBundleFuture.completeExceptionally(failure)
                     } finally {
-                        recBytes.fill(0)
+                        try {
+                            recSourceOwned.close()
+                        } finally {
+                            dictBytesOwned.fill(0)
+                        }
                     }
                 }, "snip-ocr-rec-init").apply {
                     isDaemon = true
-                    start()
                 }
+                recInitThread = thread
+                thread.start()
+                recInitStarted = true
 
-                return PaddleOcrEngine(
-                    environment = environment,
-                    detector = openedDet,
-                    recPoolFuture = recPoolFuture,
-                    recInitThread = recInitThread,
-                    initClosed = initClosed,
-                    decoder = CtcBeamDecoder(alphabet + " "),
-                    detScratch = DirectFloatScratch(),
-                    detRegionScratch = TextDetectorScratch(),
-                    recScratches = Array(workers) { DirectFloatScratch() },
-                    recExecutor = recExecutor,
+                return buildEngine(
+                    OpenedResources(
+                        detector = openedDet,
+                        recBundleFuture = recBundleFuture,
+                        recInitThread = thread,
+                        initClosed = initClosed,
+                        recExecutor = recExecutor,
+                    ),
                 )
             } catch (failure: Throwable) {
                 initClosed.set(true)
-                recBytes.fill(0)
-                recExecutor.shutdownNow()
+                if (recInitStarted) {
+                    recInitThread?.let(::joinUninterruptibly)
+                }
+                if (recBundleFuture.isDone && !recBundleFuture.isCancelled && !recBundleFuture.isCompletedExceptionally) {
+                    runCatching { recBundleFuture.getNow(null)?.session?.close() }
+                }
+                detSource?.let { runCatching { it.close() } }
+                recSource?.let { runCatching { it.close() } }
+                dictBytes?.fill(0)
+                recExecutor?.let { runCatching { shutdownAndAwaitUninterruptibly(it) } }
                 detSession?.let { runCatching { it.close() } }
                 throw failure
             }
         }
 
+        internal fun <S : AutoCloseable> closeEngineResources(
+            initClosed: AtomicBoolean,
+            recInitThread: Thread,
+            recExecutor: ExecutorService,
+            recBundleFuture: CompletableFuture<OpenedRecognizer<S>>,
+            detector: S,
+            scrubScratches: () -> Unit,
+        ) {
+            initClosed.set(true)
+            joinUninterruptibly(recInitThread)
+            shutdownAndAwaitUninterruptibly(recExecutor)
+            scrubScratches()
+            var firstFailure: Throwable? = null
+            if (recBundleFuture.isDone && !recBundleFuture.isCancelled && !recBundleFuture.isCompletedExceptionally) {
+                try {
+                    recBundleFuture.getNow(null)?.session?.close()
+                } catch (t: Throwable) {
+                    firstFailure = t
+                }
+            }
+            try {
+                detector.close()
+            } catch (t: Throwable) {
+                if (firstFailure == null) firstFailure = t
+            }
+            firstFailure?.let { throw it }
+        }
+
         private fun openSession(
             environment: OrtEnvironment,
-            modelBytes: ByteArray,
+            source: ModelSource,
             intraThreads: Int,
+            preferXnnpack: Boolean,
         ): Pair<OrtSession, Boolean> {
-            val xnnpackAttempt = createSessionOptions(intraThreads, useXnnpack = true)
-            if (xnnpackAttempt.second) {
-                try {
-                    return xnnpackAttempt.first.use { options ->
-                        environment.createSession(modelBytes, options) to true
+            if (preferXnnpack) {
+                val xnnpackAttempt = createSessionOptions(intraThreads, useXnnpack = true)
+                if (xnnpackAttempt.second) {
+                    try {
+                        return xnnpackAttempt.first.use { options ->
+                            source.createSession(environment, options) to true
+                        }
+                    } catch (_: Exception) {
+                        // Fall back cleanly to default CPU EP if XNNPACK rejects any graph node.
                     }
-                } catch (_: Exception) {
-                    // Fall back cleanly to default CPU EP if XNNPACK rejects any graph node.
+                } else {
+                    xnnpackAttempt.first.close()
                 }
-            } else {
-                xnnpackAttempt.first.close()
             }
             return createSessionOptions(intraThreads, useXnnpack = false).first.use { options ->
-                environment.createSession(modelBytes, options) to false
+                source.createSession(environment, options) to false
             }
         }
 
@@ -655,14 +1163,13 @@ internal class PaddleOcrEngine private constructor(
         ): Pair<OrtSession.SessionOptions, Boolean> {
             val options = OrtSession.SessionOptions()
             try {
-                options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.EXTENDED_OPT)
                 options.setCPUArenaAllocator(true)
                 options.setInterOpNumThreads(1)
                 options.addConfigEntry("session.intra_op.allow_spinning", "0")
                 options.addConfigEntry("session.use_env_allocators", "1")
                 options.addConfigEntry("optimization.enable_gelu_approximation", "1")
                 options.addConfigEntry("mlas.enable_gemm_fastmath_arm64_bfloat16", "1")
-                options.setIntraOpNumThreads(intraThreads)
                 val xnnpackActive = if (useXnnpack) {
                     try {
                         options.addXnnpack(mapOf("intra_op_num_threads" to intraThreads.toString()))
@@ -673,6 +1180,9 @@ internal class PaddleOcrEngine private constructor(
                 } else {
                     false
                 }
+                // Per ORT XnnpackExecutionProvider guidance, keep ORT's own intra-op pool at 1
+                // when XNNPACK's internal pthreadpool is active to avoid dual-pool contention.
+                options.setIntraOpNumThreads(if (xnnpackActive) 1 else intraThreads)
                 return options to xnnpackActive
             } catch (failure: Throwable) {
                 options.close()
@@ -680,10 +1190,47 @@ internal class PaddleOcrEngine private constructor(
             }
         }
 
-        private fun AssetFileDescriptor.modelBytes(): ByteArray {
+        internal fun readModelSource(
+            afd: AssetFileDescriptor,
+            mapChannel: (FileChannel, Long, Long) -> ByteBuffer = { channel, offset, size ->
+                channel.map(FileChannel.MapMode.READ_ONLY, offset, size)
+            },
+        ): ModelSource {
+            val length = afd.length
             require(length in 1..32L * 1024 * 1024)
-            return createInputStream().use { it.readNBytes(length.toInt()) }.also {
-                require(it.size.toLong() == length)
+            return afd.createInputStream().use { stream ->
+                val mapped = try {
+                    mapChannel(stream.channel, afd.startOffset, length)
+                } catch (_: Exception) {
+                    null
+                }
+                if (mapped != null) {
+                    ModelSource.Mapped(mapped)
+                } else {
+                    val bytes = stream.readNBytes(length.toInt())
+                    try {
+                        require(bytes.size.toLong() == length)
+                        ModelSource.Bytes(bytes)
+                    } catch (failure: Throwable) {
+                        bytes.fill(0)
+                        throw failure
+                    }
+                }
+            }
+        }
+
+        internal fun readModelBytes(afd: AssetFileDescriptor): ByteArray {
+            val length = afd.length
+            require(length in 1..32L * 1024 * 1024)
+            return afd.createInputStream().use { stream ->
+                val bytes = stream.readNBytes(length.toInt())
+                try {
+                    require(bytes.size.toLong() == length)
+                    bytes
+                } catch (failure: Throwable) {
+                    bytes.fill(0)
+                    throw failure
+                }
             }
         }
     }
@@ -780,17 +1327,18 @@ private class CropImage(
     val width: Int,
     val height: Int,
     private val stride: Int,
+    val isRgba: Boolean,
 ) {
     fun copySpan(y: Int, xStart: Int, count: Int, dest: IntArray) {
         argb.position(y * stride + xStart)
         argb.get(dest, 0, count)
     }
 
-    fun sampleRgbToRows(
-        rowBlue: FloatArray,
-        rowGreen: FloatArray,
-        rowRed: FloatArray,
-        xIndex: Int,
+    fun sampleRgbToPlanar(
+        out: FloatArray,
+        blueIndex: Int,
+        greenIndex: Int,
+        redIndex: Int,
         x: Double,
         y: Double,
     ) {
@@ -802,23 +1350,31 @@ private class CropImage(
         val y1 = minOf(height - 1, y0 + 1)
         val wx = (sx - x0).toFloat()
         val wy = (sy - y0).toFloat()
-        val oneMinusWx = 1f - wx
-        val oneMinusWy = 1f - wy
         val topLeft = argb[y0 * stride + x0]
         val topRight = argb[y0 * stride + x1]
         val bottomLeft = argb[y1 * stride + x0]
         val bottomRight = argb[y1 * stride + x1]
+        val scale = 1f / (255f * 0.5f)
 
-        val topB = (topLeft and 0xff) * oneMinusWx + (topRight and 0xff) * wx
-        val botB = (bottomLeft and 0xff) * oneMinusWx + (bottomRight and 0xff) * wx
-        rowBlue[xIndex] = (topB * oneMinusWy + botB * wy) * (1f / (255f * 0.5f)) - 1f
+        val blueShift = if (isRgba) 16 else 0
+        val redShift = if (isRgba) 0 else 16
 
-        val topG = ((topLeft ushr 8) and 0xff) * oneMinusWx + ((topRight ushr 8) and 0xff) * wx
-        val botG = ((bottomLeft ushr 8) and 0xff) * oneMinusWx + ((bottomRight ushr 8) and 0xff) * wx
-        rowGreen[xIndex] = (topG * oneMinusWy + botG * wy) * (1f / (255f * 0.5f)) - 1f
+        val tlb = (topLeft ushr blueShift) and 0xff
+        val blb = (bottomLeft ushr blueShift) and 0xff
+        val tb = tlb + (((topRight ushr blueShift) and 0xff) - tlb) * wx
+        val bb = blb + (((bottomRight ushr blueShift) and 0xff) - blb) * wx
+        out[blueIndex] = (tb + (bb - tb) * wy) * scale - 1f
 
-        val topR = ((topLeft ushr 16) and 0xff) * oneMinusWx + ((topRight ushr 16) and 0xff) * wx
-        val botR = ((bottomLeft ushr 16) and 0xff) * oneMinusWx + ((bottomRight ushr 16) and 0xff) * wx
-        rowRed[xIndex] = (topR * oneMinusWy + botR * wy) * (1f / (255f * 0.5f)) - 1f
+        val tlg = (topLeft ushr 8) and 0xff
+        val blg = (bottomLeft ushr 8) and 0xff
+        val tg = tlg + (((topRight ushr 8) and 0xff) - tlg) * wx
+        val bg = blg + (((bottomRight ushr 8) and 0xff) - blg) * wx
+        out[greenIndex] = (tg + (bg - tg) * wy) * scale - 1f
+
+        val tlr = (topLeft ushr redShift) and 0xff
+        val blr = (bottomLeft ushr redShift) and 0xff
+        val tred = tlr + (((topRight ushr redShift) and 0xff) - tlr) * wx
+        val bred = blr + (((bottomRight ushr redShift) and 0xff) - blr) * wx
+        out[redIndex] = (tred + (bred - tred) * wy) * scale - 1f
     }
 }

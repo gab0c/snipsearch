@@ -33,115 +33,152 @@ internal object TextDetector {
         val seen = activeScratch.seenArray(totalPixels)
         val queue = activeScratch.queueArray(totalPixels)
         val regions = mutableListOf<TextRegion>()
+        val maxQueueHolder = IntArray(1)
+        var completed = false
         try {
             val view = map.duplicate()
             view.position(0)
             view.get(probs, 0, totalPixels)
-            for (start in 0 until totalPixels) {
-                if (seen[start] || probs[start] < PIXEL_THRESH) continue
-                var head = 0
-                var tail = 1
-                queue[0] = start
-                seen[start] = true
-                var total = 0.0
-                var sumX = 0.0
-                var sumY = 0.0
-                var sumXX = 0.0
-                var sumYY = 0.0
-                var sumXY = 0.0
-                var minX = width
-                var maxX = -1
-                var minY = height
-                var maxY = -1
-                while (head < tail) {
-                    val index = queue[head++]
-                    val y = index / width
-                    val x = index - y * width
-                    if (x < minX) minX = x
-                    if (x > maxX) maxX = x
-                    if (y < minY) minY = y
-                    if (y > maxY) maxY = y
-                    total += probs[index]
-                    sumX += x
-                    sumY += y
-                    sumXX += x.toDouble() * x
-                    sumYY += y.toDouble() * y
-                    sumXY += x.toDouble() * y
-                    val yMin = if (y > 0) y - 1 else 0
-                    val yMax = if (y + 1 < height) y + 1 else height - 1
-                    val xMin = if (x > 0) x - 1 else 0
-                    val xMax = if (x + 1 < width) x + 1 else width - 1
-                    var ny = yMin
-                    while (ny <= yMax) {
-                        val rowOffset = ny * width
-                        var nx = xMin
-                        while (nx <= xMax) {
-                            val neighbor = rowOffset + nx
-                            if (!seen[neighbor] && probs[neighbor] >= PIXEL_THRESH) {
-                                seen[neighbor] = true
-                                queue[tail++] = neighbor
-                            }
-                            nx++
-                        }
-                        ny++
-                    }
+            var start = 0
+            while (start < totalPixels) {
+                if (probs[start] >= PIXEL_THRESH && !seen[start]) {
+                    val region = extractRegion(probs, seen, queue, width, height, start, maxQueueHolder)
+                    if (region != null) regions += region
                 }
-                if (tail < 6 || total / tail < REGION_SCORE_THRESH) continue
-                val rawAngle = 0.5 * atan2(
-                    2 * (sumXY - sumX * sumY / tail),
-                    sumXX - sumX * sumX / tail - sumYY + sumY * sumY / tail,
-                )
-                val rawDy = sin(rawAngle)
-                var dx = cos(rawAngle)
-                var dy = rawDy
-                var left = Double.POSITIVE_INFINITY
-                var top = Double.POSITIVE_INFINITY
-                var right = Double.NEGATIVE_INFINITY
-                var bottom = Double.NEGATIVE_INFINITY
-                if (abs(rawDy) < HORIZONTAL_SNAP_SIN) {
-                    dx = 1.0
-                    dy = 0.0
-                    left = minX + 0.5
-                    right = maxX + 0.5
-                    top = minY + 0.5
-                    bottom = maxY + 0.5
-                } else {
-                    for (i in 0 until tail) {
-                        val py = queue[i] / width
-                        val px = queue[i] - py * width
-                        val x = px + 0.5
-                        val y = py + 0.5
-                        val u = x * dx + y * dy
-                        val v = y * dx - x * dy
-                        left = minOf(left, u)
-                        right = maxOf(right, u)
-                        top = minOf(top, v)
-                        bottom = maxOf(bottom, v)
-                    }
-                    val orientedW = right - left + 1
-                    val orientedH = bottom - top + 1
-                    if (maxOf(orientedW, orientedH) <= COMPACT_ANGLE_RATIO * minOf(orientedW, orientedH)) {
-                        dx = 1.0
-                        dy = 0.0
-                        left = minX + 0.5
-                        right = maxX + 0.5
-                        top = minY + 0.5
-                        bottom = maxY + 0.5
-                    }
-                }
-                val w = right - left + 1
-                val h = bottom - top + 1
-                if (minOf(w, h) < 3) continue
-                // UI icons activate strongly in v6. Preserve confident square characters,
-                // but require stronger evidence for compact components than for text lines.
-                if (maxOf(w, h) / minOf(w, h) <= 1.6 && total / tail < 0.95) continue
-                val pad = 0.5 + UNCLIP_RATIO * w * h / (2 * (w + h))
-                regions += TextRegion(left - pad, top - pad, right + pad, bottom + pad, dx, dy)
+                start++
             }
-            return regions.sortedWith(compareBy({ it.y(0.5, 0.5) }, { it.x(0.5, 0.5) })).take(96)
+            val result = regions.sortedWith(compareBy({ it.y(0.5, 0.5) }, { it.x(0.5, 0.5) })).take(96)
+            completed = true
+            return result
         } finally {
-            activeScratch.scrub(totalPixels)
+            activeScratch.scrub(totalPixels, if (completed) maxQueueHolder[0] else totalPixels)
         }
+    }
+
+    internal fun extractRegion(
+        probs: FloatArray,
+        seen: BooleanArray,
+        queue: IntArray,
+        width: Int,
+        height: Int,
+        start: Int,
+        maxQueueHolder: IntArray,
+    ): TextRegion? {
+        var head = 0
+        var tail = 0
+        var total = 0.0
+        var sumX = 0L
+        var sumY = 0L
+        var sumXX = 0L
+        var sumYY = 0L
+        var sumXY = 0L
+        var minX = width
+        var maxX = -1
+        var minY = height
+        var maxY = -1
+        try {
+            queue[0] = start
+            tail = 1
+            seen[start] = true
+            while (head < tail) {
+                val index = queue[head++]
+                val y = index / width
+                val x = index - y * width
+                if (x < minX) minX = x
+                if (x > maxX) maxX = x
+                if (y < minY) minY = y
+                if (y > maxY) maxY = y
+                total += probs[index]
+                val xl = x.toLong()
+                val yl = y.toLong()
+                sumX += xl
+                sumY += yl
+                sumXX += xl * xl
+                sumYY += yl * yl
+                sumXY += xl * yl
+                val yMin = if (y > 0) y - 1 else 0
+                val yMax = if (y + 1 < height) y + 1 else height - 1
+                val xMin = if (x > 0) x - 1 else 0
+                val xMax = if (x + 1 < width) x + 1 else width - 1
+                var ny = yMin
+                while (ny <= yMax) {
+                    val rowOffset = ny * width
+                    var nx = xMin
+                    while (nx <= xMax) {
+                        val neighbor = rowOffset + nx
+                        if (!seen[neighbor] && probs[neighbor] >= PIXEL_THRESH) {
+                            seen[neighbor] = true
+                            queue[tail] = neighbor
+                            tail++
+                        }
+                        nx++
+                    }
+                    ny++
+                }
+            }
+        } finally {
+            if (tail > maxQueueHolder[0]) maxQueueHolder[0] = tail
+        }
+        if (tail < 6 || total / tail < REGION_SCORE_THRESH) return null
+
+        val sumXd = sumX.toDouble()
+        val sumYd = sumY.toDouble()
+        val rawAngle = 0.5 * atan2(
+            2 * (sumXY - sumXd * sumYd / tail),
+            sumXX - sumXd * sumXd / tail - sumYY + sumYd * sumYd / tail,
+        )
+        val rawDy = sin(rawAngle)
+        var dx = cos(rawAngle)
+        var dy = rawDy
+        var left: Double
+        var top: Double
+        var right: Double
+        var bottom: Double
+        if (abs(rawDy) < HORIZONTAL_SNAP_SIN) {
+            dx = 1.0
+            dy = 0.0
+            left = minX + 0.5
+            right = maxX + 0.5
+            top = minY + 0.5
+            bottom = maxY + 0.5
+        } else {
+            left = Double.POSITIVE_INFINITY
+            top = Double.POSITIVE_INFINITY
+            right = Double.NEGATIVE_INFINITY
+            bottom = Double.NEGATIVE_INFINITY
+            var i = 0
+            while (i < tail) {
+                val py = queue[i] / width
+                val px = queue[i] - py * width
+                val x = px + 0.5
+                val y = py + 0.5
+                val u = x * dx + y * dy
+                val v = y * dx - x * dy
+                if (u < left) left = u
+                if (u > right) right = u
+                if (v < top) top = v
+                if (v > bottom) bottom = v
+                i++
+            }
+            val orientedW = right - left + 1
+            val orientedH = bottom - top + 1
+            if (maxOf(orientedW, orientedH) <= COMPACT_ANGLE_RATIO * minOf(orientedW, orientedH)) {
+                dx = 1.0
+                dy = 0.0
+                left = minX + 0.5
+                right = maxX + 0.5
+                top = minY + 0.5
+                bottom = maxY + 0.5
+            }
+        }
+        val w = right - left + 1
+        val h = bottom - top + 1
+        if (minOf(w, h) < 3) return null
+        // UI icons activate strongly in v6. Preserve confident square characters,
+        // but require stronger evidence for compact components than for text lines.
+        if (maxOf(w, h) / minOf(w, h) <= 1.6 && total / tail < 0.95) return null
+        val pad = 0.5 + UNCLIP_RATIO * w * h / (2 * (w + h))
+        return TextRegion(left - pad, top - pad, right + pad, bottom + pad, dx, dy)
     }
 }
 
@@ -174,7 +211,7 @@ internal class TextDetectorScratch {
         return queue
     }
 
-    fun scrub(usedPixels: Int? = null) {
+    fun scrub(usedPixels: Int? = null, usedQueue: Int? = null) {
         if (probs.isNotEmpty()) {
             probs.fill(0f, 0, minOf(usedPixels ?: probs.size, probs.size))
         }
@@ -182,7 +219,8 @@ internal class TextDetectorScratch {
             seen.fill(false, 0, minOf(usedPixels ?: seen.size, seen.size))
         }
         if (queue.isNotEmpty()) {
-            queue.fill(0, 0, minOf(usedPixels ?: queue.size, queue.size))
+            val queueLimit = minOf(usedQueue ?: usedPixels ?: queue.size, queue.size)
+            if (queueLimit > 0) queue.fill(0, 0, queueLimit)
         }
     }
 }
