@@ -337,40 +337,9 @@ private fun BoxScope.TextSelection(
         }
     }
 
-    val recognized = remember(ocrLines, ocrComplete, region, imageBounds, screen) {
-        if (!ocrComplete) {
-            null
-        } else {
-            ocrLines.map { line ->
-                line.copy(words = line.words.map { word ->
-                    val bounds = word.bounds.translated(region.left, region.top)
-                    word.copy(bounds = bounds.mapBetween(imageBounds, screen))
-                })
-            }
-        }
-    }
-
-    val lines = recognized
-    val resolvedOptions = remember(lines, assist, screenCrop) {
-        when {
-            lines == null -> null
-            lines.isEmpty() -> assist?.let { TextOptions(it, selectableWords(it, screenCrop)) }
-            else -> {
-                val corrected = OcrTextCorrection.correct(lines, assist.orEmpty())
-                val words = corrected.flatMapIndexed { lineIndex, line ->
-                    val bidi = if (hasPossibleRtl(line.text)) {
-                        Bidi(line.text, Bidi.DIRECTION_DEFAULT_LEFT_TO_RIGHT)
-                    } else {
-                        null
-                    }
-                    line.words.map { word ->
-                        val rtl = bidi != null && (bidi.getLevelAt(word.characters.first) % 2 != 0)
-                        SelectableWord(lineIndex, word.characters, word.bounds, rtl)
-                    }
-                }
-                TextOptions(corrected.map { AssistTextBlock(it.text, it.bounds) }, words)
-            }
-        }
+    val lines = remember(ocrLines, ocrComplete) { if (!ocrComplete) null else ocrLines }
+    val resolvedOptions = remember(lines, assist, region, imageBounds, screen) {
+        resolveOverlayTextOptions(lines, assist, region, imageBounds, screen)
     }
     LaunchedEffect(timing, resolvedOptions?.words?.isNotEmpty(), lines?.isNotEmpty()) {
         val currentOptions = resolvedOptions ?: return@LaunchedEffect
@@ -403,7 +372,7 @@ private fun BoxScope.TextSelection(
         )
     }
     if (selected.isNotEmpty() && resolvedOptions != null && !search.isOpen) {
-        val rects = resolvedOptions.words.map { viewport.toCanvas(it.bounds.mapBetween(screen, viewport.imageBounds)) }
+        val rects = selectableWordCanvasRects(resolvedOptions.words, screen, viewport)
         val endpoint = activeSelectionHandle(resolvedOptions.words, rects, selection, activeHandle)
         val density = LocalDensity.current
         var toolbarSize by remember { mutableStateOf(IntSize.Zero) }
@@ -442,7 +411,54 @@ private fun BoxScope.TextSelection(
     }
 }
 
-private data class TextOptions(val blocks: List<AssistTextBlock>, val words: List<SelectableWord>)
+internal data class ResolvedTextOptions(val blocks: List<AssistTextBlock>, val words: List<SelectableWord>)
+
+/**
+ * Translates [ocrLines] from crop-local coordinates into [screen] coordinates, applies
+ * AssistStructure hints and BiDi directionality, or falls back to Assist blocks when OCR returns
+ * empty. Returns `null` while OCR is pending (`ocrLines == null`) or when OCR returned empty and
+ * Assist data has not arrived yet (`assist == null`).
+ */
+internal fun resolveOverlayTextOptions(
+    ocrLines: List<OcrLine>?,
+    assist: List<AssistTextBlock>?,
+    region: PixelRegion,
+    imageBounds: PixelRegion,
+    screen: PixelRegion,
+): ResolvedTextOptions? {
+    if (ocrLines == null) return null
+    if (ocrLines.isEmpty()) {
+        val screenCrop = region.mapBetween(imageBounds, screen)
+        return assist?.let { ResolvedTextOptions(it, selectableWords(it, screenCrop)) }
+    }
+    val mapped = ocrLines.map { line ->
+        line.copy(words = line.words.map { word ->
+            val bounds = word.bounds.translated(region.left, region.top)
+            word.copy(bounds = bounds.mapBetween(imageBounds, screen))
+        })
+    }
+    val corrected = OcrTextCorrection.correct(mapped, assist.orEmpty())
+    val words = corrected.flatMapIndexed { lineIndex, line ->
+        val bidi = if (hasPossibleRtl(line.text)) {
+            Bidi(line.text, Bidi.DIRECTION_DEFAULT_LEFT_TO_RIGHT)
+        } else {
+            null
+        }
+        line.words.map { word ->
+            val rtl = bidi != null && (bidi.getLevelAt(word.characters.first) % 2 != 0)
+            SelectableWord(lineIndex, word.characters, word.bounds, rtl)
+        }
+    }
+    return ResolvedTextOptions(corrected.map { AssistTextBlock(it.text, it.bounds) }, words)
+}
+
+/** Maps screen-space [SelectableWord] bounds into canvas coordinates for [viewport]. */
+internal fun selectableWordCanvasRects(
+    words: List<SelectableWord>,
+    screen: PixelRegion,
+    viewport: CropViewport,
+): List<androidx.compose.ui.geometry.Rect> =
+    words.map { viewport.toCanvas(it.bounds.mapBetween(screen, viewport.imageBounds)) }
 
 @Composable
 private fun OverlayCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {

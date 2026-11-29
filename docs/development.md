@@ -2,7 +2,7 @@
 
 ## Set up a Linux workstation
 
-Install a full JDK 21 (CI uses Temurin), Bash, `unzip`, and GNU binutils for `readelf`. Set `JAVA_HOME` to the JDK directory. Use the Gradle wrapper included in the checkout.
+Install a full JDK 21 (CI uses Temurin), Bash, `unzip`, GNU binutils for `readelf`, and `python3`. Set `JAVA_HOME` to the JDK directory. Use the Gradle wrapper included in the checkout.
 
 Open the repository root in Android Studio and select JDK 21 as the Gradle JDK. In SDK Manager, install Android SDK Command-line Tools and Platform-Tools. Set `ANDROID_HOME` to the SDK location shown in Studio. For a command-line build, install the following packages and review the SDK licenses when prompted.
 
@@ -23,7 +23,7 @@ For non-interactive shells, keep the workstation’s shell exports in `${XDG_CON
 ./scripts/verify-local.sh
 ```
 
-This runs strict Gradle dependency verification, unit and security regression tests, release lint, and unsigned release assembly. It then checks the native ELF segment alignment in each release APK. These checks run without an emulator. See the [CI workflow](../.github/workflows/ci.yml) and the [dependency-update instructions](../AGENTS.md) when changing version pins.
+This runs strict Gradle dependency verification, unit and security regression tests, release lint, unsigned release assembly, debug and instrumentation APK assembly, ELF 16 KB alignment checks, APK release/debug isolation checks ([check-release-isolation.sh](../scripts/check-release-isolation.sh)), and Python host text-suite tests (`scripts/test_*.py`). These host checks run without an emulator or phone. See the [CI workflow](../.github/workflows/ci.yml), [text-test-suite.md](text-test-suite.md), and the [dependency-update instructions](../AGENTS.md) when changing version pins.
 
 ## Test on the GrapheneOS Pixel 7 Pro
 
@@ -59,6 +59,19 @@ On Linux, repeated Pixel disconnects or device descriptor timeouts in `journalct
 - Invoke SnipSearch over a known protected screen with sample content. Verify the protected-screen notice appears and the overlay closes.
 
 For a test report, record the commit, Pixel model, GrapheneOS build, API level, navigation mode, and which checks passed. Use synthetic content and omit device serials and personal screen data.
+
+### Run the text regression and benchmark suite
+
+To run the on-device PP-OCRv6 Tiny text, gesture, QR/barcode, entity, and performance suite against the committed Pixel 7 Pro baseline:
+
+```bash
+scripts/with-android-env.sh python3 scripts/run-text-suite.py run \
+  --profile standard \
+  --compare docs/benchmarks/text-suite/baselines/pixel-7-pro-arm64.json \
+  --policy docs/benchmarks/text-suite/policy.json
+```
+
+Keep the Pixel display awake (`interactiveVerified=True`) while timed trials execute so background throttling does not invalidate latency gates, and reuse the workstation debug keystore that signed the installed debug build rather than uninstalling `com.snipsearch`. See [text-test-suite.md](text-test-suite.md) for profiles, paired A/B comparisons, and baseline calibration rules.
 
 ## Supplemental emulator testing
 

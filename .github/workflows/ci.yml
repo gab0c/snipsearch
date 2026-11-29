@@ -49,6 +49,15 @@ jobs:
       - name: Check 16 KB ELF alignment
         run: scripts/check-elf-alignment.sh app/build/outputs/apk/release/*.apk
 
+      - name: Assemble debug and instrumentation APKs
+        run: ./gradlew assembleDebug assembleDebugAndroidTest
+
+      - name: Check text suite APK isolation
+        run: scripts/check-release-isolation.sh --expect-test-apk app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk app/build/outputs/apk/release/*.apk app/build/outputs/apk/debug/*.apk
+
+      - name: Run text suite host Python tests
+        run: python3 -m unittest discover -s scripts -v -p 'test_*.py'
+
   dependency-review:
     name: Dependency review
     if: github.event_name == 'pull_request'
