@@ -189,8 +189,8 @@ class OcrCoordinatorTest {
     }
 
     @Test
-    fun coldRecognizeOverlapsPreparedDetectorInputAndScrubsOnCompletionAndFailure() = runBlocking {
-        var observedPrepared: PreparedDetectorInput? = null
+    fun recognizeForwardsPixelFormatToEngine() = runBlocking {
+        var observedFormat: OcrCoordinator.PixelFormat? = null
         val engine = object : OcrEngine {
             override fun recognize(
                 argb: java.nio.IntBuffer,
@@ -199,7 +199,7 @@ class OcrCoordinatorTest {
                 stride: Int,
                 isCancelled: () -> Boolean,
                 onDetected: (Int, Long) -> Unit,
-            ): List<OcrLine> = error("expected overload with preparedDetectorInput")
+            ): List<OcrLine> = error("expected overload with pixelFormat")
 
             override fun recognize(
                 argb: java.nio.IntBuffer,
@@ -209,30 +209,115 @@ class OcrCoordinatorTest {
                 isCancelled: () -> Boolean,
                 onDetected: (Int, Long) -> Unit,
                 pixelFormat: OcrCoordinator.PixelFormat,
-                preparedDetectorInput: PreparedDetectorInput?,
             ): List<OcrLine> {
-                observedPrepared = preparedDetectorInput
-                assertTrue(preparedDetectorInput != null)
-                assertEquals(64, preparedDetectorInput!!.detWidth)
-                assertEquals(64, preparedDetectorInput.detHeight)
-                return listOf(OcrLine("prepared", emptyList()))
+                observedFormat = pixelFormat
+                return listOf(OcrLine("ok", emptyList()))
             }
 
             override fun close() = Unit
         }
         val coordinator = OcrCoordinator(context, engineFactory = { engine })
-        val bitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply { eraseColor(0xff112233.toInt()) }
+        val bitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888).apply {
+            setHasAlpha(false)
+            eraseColor(0xff112233.toInt())
+        }
         val pixels = OcrCoordinator.CropPixels.copy(bitmap)!!
         try {
             val result = coordinator.recognize(pixels)
-            assertEquals("prepared", result.single().text)
-            val buf = observedPrepared!!.scratch.floatBuffer(observedPrepared!!.floatCount)
-            assertEquals(0f, buf.get(0))
-            assertEquals(0f, buf.get(observedPrepared!!.floatCount - 1))
+            assertEquals("ok", result.single().text)
+            assertEquals(pixels.pixelFormat, observedFormat)
         } finally {
             pixels.close()
             bitmap.recycle()
             coordinator.destroy()
+        }
+    }
+
+    @Test
+    fun copyPixelsProbeAndAlphaFallbacksPreserveUnpremultipliedPixels() {
+        assertEquals(
+            OcrCoordinator.PixelFormat.RGBA,
+            OcrCoordinator.CropPixels.parseCopyPixelsProbeWord(0xff332211.toInt()),
+        )
+        assertEquals(
+            OcrCoordinator.PixelFormat.ARGB,
+            OcrCoordinator.CropPixels.parseCopyPixelsProbeWord(0xff112233.toInt()),
+        )
+        assertNull(OcrCoordinator.CropPixels.parseCopyPixelsProbeWord(0x112233ff))
+        assertNull(OcrCoordinator.CropPixels.parseCopyPixelsProbeWord(0x332211ff))
+        assertNull(OcrCoordinator.CropPixels.parseCopyPixelsProbeWord(0))
+
+        // Unknown probe format falls back to getPixels strip path (ARGB).
+        val opaque = Bitmap.createBitmap(4, 3, Bitmap.Config.ARGB_8888).apply {
+            setHasAlpha(false)
+            eraseColor(0xff112233.toInt())
+        }
+        try {
+            val fallback = OcrCoordinator.CropPixels.copyInternal(opaque, directCopyFormat = null)!!
+            try {
+                assertEquals(OcrCoordinator.PixelFormat.ARGB, fallback.pixelFormat)
+                assertEquals(0xff112233.toInt(), fallback.argbAt(0))
+            } finally {
+                fallback.close()
+            }
+
+            // Opaque ARGB_8888 bitmap can use direct copy when a known format is probed.
+            val direct = OcrCoordinator.CropPixels.copyInternal(
+                opaque,
+                directCopyFormat = OcrCoordinator.PixelFormat.RGBA,
+            )!!
+            try {
+                assertEquals(OcrCoordinator.PixelFormat.RGBA, direct.pixelFormat)
+            } finally {
+                direct.close()
+            }
+        } finally {
+            opaque.recycle()
+        }
+
+        // Premultiplied translucent bitmap must fall back to getPixels strip path so RGB stays un-premultiplied.
+        val translucent = Bitmap.createBitmap(4, 3, Bitmap.Config.ARGB_8888).apply {
+            setHasAlpha(true)
+            setPremultiplied(true)
+            eraseColor(0x804080c0.toInt())
+        }
+        try {
+            val expected = IntArray(4 * 3)
+            translucent.getPixels(expected, 0, 4, 0, 0, 4, 3)
+            val copied = OcrCoordinator.CropPixels.copyInternal(
+                translucent,
+                directCopyFormat = OcrCoordinator.PixelFormat.RGBA,
+            )!!
+            try {
+                assertEquals(OcrCoordinator.PixelFormat.ARGB, copied.pixelFormat)
+                for (i in expected.indices) {
+                    assertEquals(expected[i], copied.argbAt(i))
+                }
+            } finally {
+                copied.close()
+            }
+        } finally {
+            translucent.recycle()
+        }
+
+        // Explicitly un-premultiplied ARGB_8888 bitmap can still use direct copy.
+        val unpremul = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888).apply {
+            setHasAlpha(true)
+            setPremultiplied(false)
+            eraseColor(0x804080c0.toInt())
+        }
+        try {
+            val directUnpremul = OcrCoordinator.CropPixels.copyInternal(
+                unpremul,
+                directCopyFormat = OcrCoordinator.PixelFormat.RGBA,
+            )!!
+            try {
+                assertEquals(OcrCoordinator.PixelFormat.RGBA, directUnpremul.pixelFormat)
+            } finally {
+                directUnpremul.close()
+            }
+        } finally {
+            unpremul.recycle()
         }
     }
 

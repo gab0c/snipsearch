@@ -34,6 +34,7 @@ internal object TextDetector {
         val queue = activeScratch.queueArray(totalPixels)
         val regions = mutableListOf<TextRegion>()
         val maxQueueHolder = IntArray(1)
+        var completed = false
         try {
             val view = map.duplicate()
             view.position(0)
@@ -46,13 +47,15 @@ internal object TextDetector {
                 }
                 start++
             }
-            return regions.sortedWith(compareBy({ it.y(0.5, 0.5) }, { it.x(0.5, 0.5) })).take(96)
+            val result = regions.sortedWith(compareBy({ it.y(0.5, 0.5) }, { it.x(0.5, 0.5) })).take(96)
+            completed = true
+            return result
         } finally {
-            activeScratch.scrub(totalPixels, maxQueueHolder[0])
+            activeScratch.scrub(totalPixels, if (completed) maxQueueHolder[0] else totalPixels)
         }
     }
 
-    private fun extractRegion(
+    internal fun extractRegion(
         probs: FloatArray,
         seen: BooleanArray,
         queue: IntArray,
@@ -62,9 +65,7 @@ internal object TextDetector {
         maxQueueHolder: IntArray,
     ): TextRegion? {
         var head = 0
-        var tail = 1
-        queue[0] = start
-        seen[start] = true
+        var tail = 0
         var total = 0.0
         var sumX = 0L
         var sumY = 0L
@@ -75,42 +76,49 @@ internal object TextDetector {
         var maxX = -1
         var minY = height
         var maxY = -1
-        while (head < tail) {
-            val index = queue[head++]
-            val y = index / width
-            val x = index - y * width
-            if (x < minX) minX = x
-            if (x > maxX) maxX = x
-            if (y < minY) minY = y
-            if (y > maxY) maxY = y
-            total += probs[index]
-            val xl = x.toLong()
-            val yl = y.toLong()
-            sumX += xl
-            sumY += yl
-            sumXX += xl * xl
-            sumYY += yl * yl
-            sumXY += xl * yl
-            val yMin = if (y > 0) y - 1 else 0
-            val yMax = if (y + 1 < height) y + 1 else height - 1
-            val xMin = if (x > 0) x - 1 else 0
-            val xMax = if (x + 1 < width) x + 1 else width - 1
-            var ny = yMin
-            while (ny <= yMax) {
-                val rowOffset = ny * width
-                var nx = xMin
-                while (nx <= xMax) {
-                    val neighbor = rowOffset + nx
-                    if (!seen[neighbor] && probs[neighbor] >= PIXEL_THRESH) {
-                        seen[neighbor] = true
-                        queue[tail++] = neighbor
+        try {
+            queue[0] = start
+            tail = 1
+            seen[start] = true
+            while (head < tail) {
+                val index = queue[head++]
+                val y = index / width
+                val x = index - y * width
+                if (x < minX) minX = x
+                if (x > maxX) maxX = x
+                if (y < minY) minY = y
+                if (y > maxY) maxY = y
+                total += probs[index]
+                val xl = x.toLong()
+                val yl = y.toLong()
+                sumX += xl
+                sumY += yl
+                sumXX += xl * xl
+                sumYY += yl * yl
+                sumXY += xl * yl
+                val yMin = if (y > 0) y - 1 else 0
+                val yMax = if (y + 1 < height) y + 1 else height - 1
+                val xMin = if (x > 0) x - 1 else 0
+                val xMax = if (x + 1 < width) x + 1 else width - 1
+                var ny = yMin
+                while (ny <= yMax) {
+                    val rowOffset = ny * width
+                    var nx = xMin
+                    while (nx <= xMax) {
+                        val neighbor = rowOffset + nx
+                        if (!seen[neighbor] && probs[neighbor] >= PIXEL_THRESH) {
+                            seen[neighbor] = true
+                            queue[tail] = neighbor
+                            tail++
+                        }
+                        nx++
                     }
-                    nx++
+                    ny++
                 }
-                ny++
             }
+        } finally {
+            if (tail > maxQueueHolder[0]) maxQueueHolder[0] = tail
         }
-        if (tail > maxQueueHolder[0]) maxQueueHolder[0] = tail
         if (tail < 6 || total / tail < REGION_SCORE_THRESH) return null
 
         val sumXd = sumX.toDouble()

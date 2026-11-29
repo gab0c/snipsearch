@@ -130,6 +130,42 @@ class OcrBufferScrubbingTest {
     }
 
     @Test
+    fun extractRegionUpdatesMaxQueueAndRegionsScrubsFullScratchOnExceptions() {
+        val width = 8
+        val height = 8
+        val probs = FloatArray(width * height) { 0.95f }
+        val seen = BooleanArray(width * height)
+        val smallQueue = IntArray(4)
+        val maxQueueHolder = IntArray(1)
+        var threw = false
+        try {
+            TextDetector.extractRegion(probs, seen, smallQueue, width, height, 0, maxQueueHolder)
+        } catch (_: ArrayIndexOutOfBoundsException) {
+            threw = true
+        }
+        assertEquals(true, threw)
+        assertEquals(smallQueue.size, maxQueueHolder[0])
+        smallQueue.fill(0, 0, maxQueueHolder[0])
+        assertEquals(List(smallQueue.size) { 0 }, smallQueue.toList())
+
+        // Verify TextDetector.regions() scrubs all scratch buffers when an exception aborts mid-call.
+        val detectorScratch = TextDetectorScratch()
+        val scratchProbs = detectorScratch.probsArray(64).also { it.fill(0.9f) }
+        val scratchSeen = detectorScratch.seenArray(64).also { it.fill(true) }
+        val scratchQueue = detectorScratch.queueArray(64).also { it.fill(42) }
+        var underflow = false
+        try {
+            TextDetector.regions(FloatBuffer.allocate(8), 8, 8, detectorScratch)
+        } catch (_: java.nio.BufferUnderflowException) {
+            underflow = true
+        }
+        assertEquals(true, underflow)
+        assertEquals(List(64) { 0f }, scratchProbs.toList())
+        assertEquals(List(64) { false }, scratchSeen.toList())
+        assertEquals(List(64) { 0 }, scratchQueue.toList())
+    }
+
+    @Test
     fun wordBoundsScratchReusesAndScrubsAcrossSizesAndGrowth() {
         val scratch = WordBoundsScratch()
         scratch.ensure(contentWidth = 16, height = 48)

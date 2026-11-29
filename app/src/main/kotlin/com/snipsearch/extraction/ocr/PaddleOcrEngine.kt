@@ -29,31 +29,10 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
-internal class PreparedDetectorInput(
-    val detWidth: Int,
-    val detHeight: Int,
-    val scaleX: Double,
-    val scaleY: Double,
-    val scratch: DirectFloatScratch,
-) : Closeable {
-    val floatCount: Int = 3 * detWidth * detHeight
-    private val closed = AtomicBoolean(false)
-
-    fun buffer(): FloatBuffer = scratch.floatBuffer(floatCount).also {
-        it.clear()
-        it.limit(floatCount)
-    }
-
-    override fun close() {
-        if (!closed.compareAndSet(false, true)) return
-        scratch.scrub(floatCount, usedRowWidth = detWidth)
-    }
-}
-
 internal class PaddleOcrEngine private constructor(
     private val environment: OrtEnvironment,
     private val detector: OrtSession,
-    private val recBundleFuture: CompletableFuture<RecognizerBundle>,
+    private val recBundleFuture: CompletableFuture<OpenedRecognizer<OrtSession>>,
     private val recInitThread: Thread,
     private val initClosed: AtomicBoolean,
     private val recWorkerCount: Int,
@@ -78,7 +57,6 @@ internal class PaddleOcrEngine private constructor(
         isCancelled = isCancelled,
         onDetected = onDetected,
         pixelFormat = OcrCoordinator.PixelFormat.ARGB,
-        preparedDetectorInput = null,
     )
 
     override fun recognize(
@@ -89,7 +67,6 @@ internal class PaddleOcrEngine private constructor(
         isCancelled: () -> Boolean,
         onDetected: (regionCount: Int, detectMs: Long) -> Unit,
         pixelFormat: OcrCoordinator.PixelFormat,
-        preparedDetectorInput: PreparedDetectorInput?,
     ): List<OcrLine> {
         if (isCancelled()) return emptyList()
         val isRgba = pixelFormat == OcrCoordinator.PixelFormat.RGBA
@@ -100,39 +77,33 @@ internal class PaddleOcrEngine private constructor(
         val scaleX = dims.scaleX
         val scaleY = dims.scaleY
 
-        val usablePrepared = preparedDetectorInput?.takeIf {
-            it.detWidth == detWidth && it.detHeight == detHeight
-        }
-        val regions = if (usablePrepared != null) {
-            runDetectorOnPrepared(usablePrepared)
-        } else {
-            infer(
-                session = detector,
-                scratch = detScratch,
-                width = detWidth,
-                height = detHeight,
-                fill = { input, scratch ->
-                    fillDetectorInput(
-                        argb = argb,
-                        width = width,
-                        height = height,
-                        stride = stride,
-                        detWidth = detWidth,
-                        detHeight = detHeight,
-                        scaleX = scaleX,
-                        scaleY = scaleY,
-                        input = input,
-                        scratch = scratch,
-                        isRgba = isRgba,
-                        executor = recExecutor,
-                        maxThreads = minOf(4, recWorkerCount),
-                    )
-                },
-            ) { shape, output, _ ->
-                require(shape.contentEquals(longArrayOf(1, 1, detHeight.toLong(), detWidth.toLong())))
-                TextDetector.regions(output.floatBuffer!!, detWidth, detHeight, detRegionScratch)
-            }
-        }
+        val regions = infer(
+            session = detector,
+            scratch = detScratch,
+            width = detWidth,
+            height = detHeight,
+            fill = { input, scratch ->
+                fillDetectorInput(
+                    argb = argb,
+                    width = width,
+                    height = height,
+                    stride = stride,
+                    detWidth = detWidth,
+                    detHeight = detHeight,
+                    scaleX = scaleX,
+                    scaleY = scaleY,
+                    input = input,
+                    scratch = scratch,
+                    isRgba = isRgba,
+                    executor = recExecutor,
+                    maxThreads = minOf(4, recWorkerCount),
+                    isCancelled = isCancelled,
+                )
+            },
+        ) { shape, output, _ ->
+            require(shape.contentEquals(longArrayOf(1, 1, detHeight.toLong(), detWidth.toLong())))
+            TextDetector.regions(output.floatBuffer!!, detWidth, detHeight, detRegionScratch)
+        } ?: return emptyList()
         val detMs = (System.nanoTime() - detStartNanos) / 1_000_000L
         onDetected(regions.size, detMs)
         if (regions.isEmpty() || isCancelled()) return emptyList()
@@ -155,64 +126,37 @@ internal class PaddleOcrEngine private constructor(
                 .sortedByDescending { regions[it].aspectRatio(scaleX, scaleY) }
                 .toIntArray()
             val nextTask = AtomicInteger(0)
-            val failure = AtomicReference<Throwable?>(null)
+            val aborted = AtomicBoolean(false)
             val workerCount = minOf(recWorkerCount, regions.size)
-            val done = CountDownLatch(workerCount)
-            for (workerId in 0 until workerCount) {
-                recExecutor.execute {
-                    val workerImage = CropImage(argb.duplicate(), width, height, stride, isRgba)
-                    val scratch = recScratches[workerId]
-                    val refineScratch = recRefineScratches[workerId]
-                    try {
-                        while (!isCancelled() && failure.get() == null) {
-                            val orderIdx = nextTask.getAndIncrement()
-                            if (orderIdx >= order.size) break
-                            val regionIdx = order[orderIdx]
-                            results[regionIdx] = recognizeLine(
-                                session = session,
-                                decoder = decoder,
-                                scratch = scratch,
-                                refineScratch = refineScratch,
-                                image = workerImage,
-                                region = regions[regionIdx],
-                                scaleX = scaleX,
-                                scaleY = scaleY,
-                            )
-                        }
-                    } catch (t: Throwable) {
-                        failure.compareAndSet(null, t)
-                    } finally {
-                        done.countDown()
-                    }
+            executeAndAwaitAll(
+                executor = recExecutor,
+                taskCount = workerCount,
+                onAbort = { aborted.set(true) },
+            ) { workerId ->
+                val workerImage = CropImage(argb.duplicate(), width, height, stride, isRgba)
+                val scratch = recScratches[workerId]
+                val refineScratch = recRefineScratches[workerId]
+                while (!isCancelled() && !aborted.get()) {
+                    val orderIdx = nextTask.getAndIncrement()
+                    if (orderIdx >= order.size) break
+                    val regionIdx = order[orderIdx]
+                    results[regionIdx] = recognizeLine(
+                        session = session,
+                        decoder = decoder,
+                        scratch = scratch,
+                        refineScratch = refineScratch,
+                        image = workerImage,
+                        region = regions[regionIdx],
+                        scaleX = scaleX,
+                        scaleY = scaleY,
+                    )
                 }
             }
-            done.await()
-            failure.get()?.let { throw it }
         }
         return if (isCancelled()) emptyList() else results.filterNotNull()
     }
 
-    private fun runDetectorOnPrepared(prepared: PreparedDetectorInput): List<TextRegion> {
-        val detWidth = prepared.detWidth
-        val detHeight = prepared.detHeight
-        try {
-            val input = prepared.buffer()
-            val shape = longArrayOf(1, 3, detHeight.toLong(), detWidth.toLong())
-            OnnxTensor.createTensor(environment, input, shape).use { tensor ->
-                detector.run(mapOf(detector.inputNames.single() to tensor)).use { result ->
-                    val output = result[0] as OnnxTensor
-                    inferenceOutput(output).use { outputData ->
-                        require(output.info.shape.contentEquals(longArrayOf(1, 1, detHeight.toLong(), detWidth.toLong())))
-                        return TextDetector.regions(outputData.floatBuffer!!, detWidth, detHeight, detRegionScratch)
-                    }
-                }
-            }
-        } finally {
-            prepared.close()
-        }
-    }
-
-    private fun awaitRecognizer(isCancelled: () -> Boolean): RecognizerBundle? {
+    private fun awaitRecognizer(isCancelled: () -> Boolean): OpenedRecognizer<OrtSession>? {
         while (true) {
             if (isCancelled()) return null
             try {
@@ -254,6 +198,7 @@ internal class PaddleOcrEngine private constructor(
                 }
                 input.position(0)
                 input.put(planar, 0, floatCount)
+                true
             },
         ) { shape, output, tokenOutput ->
             val steps = shape[1].toInt()
@@ -411,13 +356,13 @@ internal class PaddleOcrEngine private constructor(
         scratch: DirectFloatScratch,
         width: Int,
         height: Int,
-        fill: (FloatBuffer, DirectFloatScratch) -> Unit,
+        fill: (FloatBuffer, DirectFloatScratch) -> Boolean,
         read: (LongArray, InferenceOutput, InferenceOutput?) -> T,
-    ): T {
+    ): T? {
         val floatCount = 3 * width * height
         val input = scratch.floatBuffer(floatCount)
         try {
-            fill(input, scratch)
+            if (!fill(input, scratch)) return null
             input.clear()
             input.limit(floatCount)
             val shape = longArrayOf(1, 3, height.toLong(), width.toLong())
@@ -446,32 +391,32 @@ internal class PaddleOcrEngine private constructor(
     )
 
     override fun close() {
-        initClosed.set(true)
-        runCatching { recInitThread.join() }
-        recExecutor.shutdownNow()
-        detRegionScratch.scrub()
-        detScratch.scrub()
-        recScratches.forEach { it.scrub() }
-        recRefineScratches.forEach { it.scrub() }
-        var firstFailure: Throwable? = null
-        if (recBundleFuture.isDone && !recBundleFuture.isCancelled && !recBundleFuture.isCompletedExceptionally) {
-            try {
-                recBundleFuture.get().session.close()
-            } catch (t: Throwable) {
-                firstFailure = t
-            }
-        }
-        try {
-            detector.close()
-        } catch (t: Throwable) {
-            if (firstFailure == null) firstFailure = t
-        }
-        firstFailure?.let { throw it }
+        closeEngineResources(
+            initClosed = initClosed,
+            recInitThread = recInitThread,
+            recExecutor = recExecutor,
+            recBundleFuture = recBundleFuture,
+            detector = detector,
+            scrubScratches = {
+                detRegionScratch.scrub()
+                detScratch.scrub()
+                recScratches.forEach { it.scrub() }
+                recRefineScratches.forEach { it.scrub() }
+            },
+        )
     }
 
-    private data class RecognizerBundle(
-        val session: OrtSession,
+    internal data class OpenedRecognizer<S : AutoCloseable>(
+        val session: S,
         val decoder: CtcBeamDecoder,
+    )
+
+    internal data class OpenedResources<S : AutoCloseable>(
+        val detector: S,
+        val recBundleFuture: CompletableFuture<OpenedRecognizer<S>>,
+        val recInitThread: Thread,
+        val initClosed: AtomicBoolean,
+        val recExecutor: ExecutorService,
     )
 
     internal data class DetectorDims(
@@ -481,17 +426,17 @@ internal class PaddleOcrEngine private constructor(
         val scaleY: Double,
     )
 
-    private sealed class ModelSource : Closeable {
+    internal sealed class ModelSource : Closeable {
         abstract fun createSession(environment: OrtEnvironment, options: OrtSession.SessionOptions): OrtSession
 
-        class Mapped(private val buffer: ByteBuffer) : ModelSource() {
+        class Mapped(internal val buffer: ByteBuffer) : ModelSource() {
             override fun createSession(environment: OrtEnvironment, options: OrtSession.SessionOptions): OrtSession =
-                environment.createSession(buffer, options)
+                environment.createSession(buffer.duplicate().also { it.rewind() }, options)
 
             override fun close() = Unit
         }
 
-        class Bytes(private val data: ByteArray) : ModelSource() {
+        class Bytes(internal val data: ByteArray) : ModelSource() {
             override fun createSession(environment: OrtEnvironment, options: OrtSession.SessionOptions): OrtSession =
                 environment.createSession(data, options)
 
@@ -526,50 +471,90 @@ internal class PaddleOcrEngine private constructor(
             )
         }
 
-        internal fun prepareDetectorInput(
-            argb: IntBuffer,
-            width: Int,
-            height: Int,
-            stride: Int,
-            pixelFormat: OcrCoordinator.PixelFormat,
-            isCancelled: () -> Boolean,
-        ): PreparedDetectorInput? {
-            if (isCancelled()) return null
-            val dims = detectorDimensions(width, height)
-            val scratch = DirectFloatScratch()
-            val prepared = PreparedDetectorInput(dims.detWidth, dims.detHeight, dims.scaleX, dims.scaleY, scratch)
+        internal fun executeAndAwaitAll(
+            executor: ExecutorService,
+            taskCount: Int,
+            onAbort: () -> Unit = {},
+            task: (index: Int) -> Unit,
+        ) {
+            val done = CountDownLatch(taskCount)
+            val failure = AtomicReference<Throwable?>(null)
+            var submitted = 0
+            var submitFailure: Throwable? = null
+            var interrupted: InterruptedException? = null
             try {
-                val input = scratch.floatBuffer(prepared.floatCount)
-                val completed = fillDetectorInput(
-                    argb = argb,
-                    width = width,
-                    height = height,
-                    stride = stride,
-                    detWidth = dims.detWidth,
-                    detHeight = dims.detHeight,
-                    scaleX = dims.scaleX,
-                    scaleY = dims.scaleY,
-                    input = input,
-                    scratch = scratch,
-                    isRgba = pixelFormat == OcrCoordinator.PixelFormat.RGBA,
-                    executor = null,
-                    maxThreads = 1,
-                    isCancelled = isCancelled,
-                )
-                if (!completed || isCancelled()) {
-                    prepared.close()
-                    return null
+                for (index in 0 until taskCount) {
+                    executor.execute {
+                        try {
+                            task(index)
+                        } catch (t: Throwable) {
+                            failure.compareAndSet(null, t)
+                            onAbort()
+                        } finally {
+                            done.countDown()
+                        }
+                    }
+                    submitted++
                 }
-                input.clear()
-                input.limit(prepared.floatCount)
-                return prepared
             } catch (t: Throwable) {
-                prepared.close()
-                throw t
+                submitFailure = t
+                onAbort()
+            } finally {
+                repeat(taskCount - submitted) { done.countDown() }
+                while (true) {
+                    try {
+                        done.await()
+                        break
+                    } catch (e: InterruptedException) {
+                        if (interrupted == null) interrupted = e
+                        onAbort()
+                    }
+                }
+                if (interrupted != null) {
+                    Thread.currentThread().interrupt()
+                }
+            }
+            if (submitFailure != null) {
+                interrupted?.let { submitFailure.addSuppressed(it) }
+                throw submitFailure
+            }
+            if (interrupted != null) throw interrupted
+            failure.get()?.let { throw it }
+        }
+
+        internal fun joinUninterruptibly(thread: Thread) {
+            var interrupted = false
+            try {
+                while (true) {
+                    try {
+                        thread.join()
+                        return
+                    } catch (_: InterruptedException) {
+                        interrupted = true
+                    }
+                }
+            } finally {
+                if (interrupted) Thread.currentThread().interrupt()
             }
         }
 
-        private fun fillDetectorInput(
+        internal fun shutdownAndAwaitUninterruptibly(executor: ExecutorService) {
+            executor.shutdownNow()
+            var interrupted = false
+            try {
+                while (!executor.isTerminated) {
+                    try {
+                        executor.awaitTermination(1, TimeUnit.SECONDS)
+                    } catch (_: InterruptedException) {
+                        interrupted = true
+                    }
+                }
+            } finally {
+                if (interrupted) Thread.currentThread().interrupt()
+            }
+        }
+
+        internal fun fillDetectorInput(
             argb: IntBuffer,
             width: Int,
             height: Int,
@@ -607,41 +592,33 @@ internal class PaddleOcrEngine private constructor(
                     wxTable[x] = (sx - x0).toFloat()
                 }
                 if (executor != null && maxThreads > 1 && detHeight >= 64) {
-                    val latch = CountDownLatch(maxThreads)
-                    val failure = AtomicReference<Throwable?>(null)
                     val cancelled = AtomicBoolean(false)
-                    for (t in 0 until maxThreads) {
+                    executeAndAwaitAll(
+                        executor = executor,
+                        taskCount = maxThreads,
+                        onAbort = { cancelled.set(true) },
+                    ) { t ->
                         val yStart = (t * detHeight) / maxThreads
                         val yEnd = ((t + 1) * detHeight) / maxThreads
-                        executor.execute {
-                            try {
-                                val ok = fillDetectorSlice(
-                                    argbView = argb.duplicate(),
-                                    width = width,
-                                    height = height,
-                                    stride = stride,
-                                    detWidth = detWidth,
-                                    detHeight = detHeight,
-                                    scaleY = scaleY,
-                                    x0Table = x0Table,
-                                    x1Table = x1Table,
-                                    wxTable = wxTable,
-                                    out = out,
-                                    yStart = yStart,
-                                    yEnd = yEnd,
-                                    isRgba = isRgba,
-                                    isCancelled = { isCancelled() || cancelled.get() },
-                                )
-                                if (!ok) cancelled.set(true)
-                            } catch (e: Throwable) {
-                                failure.compareAndSet(null, e)
-                            } finally {
-                                latch.countDown()
-                            }
-                        }
+                        val ok = fillDetectorSlice(
+                            argbView = argb.duplicate(),
+                            width = width,
+                            height = height,
+                            stride = stride,
+                            detWidth = detWidth,
+                            detHeight = detHeight,
+                            scaleY = scaleY,
+                            x0Table = x0Table,
+                            x1Table = x1Table,
+                            wxTable = wxTable,
+                            out = out,
+                            yStart = yStart,
+                            yEnd = yEnd,
+                            isRgba = isRgba,
+                            isCancelled = { isCancelled() || cancelled.get() },
+                        )
+                        if (!ok) cancelled.set(true)
                     }
-                    latch.await()
-                    failure.get()?.let { throw it }
                     if (cancelled.get() || isCancelled()) return false
                 } else {
                     val ok = fillDetectorSlice(
@@ -975,97 +952,184 @@ internal class PaddleOcrEngine private constructor(
             val cpuCount = Runtime.getRuntime().availableProcessors()
             val detIntraThreads = cpuCount.coerceIn(1, 2)
             val recWorkers = cpuCount.coerceIn(2, 6)
-            val detSource = detector.modelSource()
-            val recSource = recognizer.modelSource()
-            // Copy the 27 KB dictionary bytes synchronously before the caller closes the FD,
-            // then parse UTF-8 lines asynchronously inside recInitThread off the detector path.
-            val dictBytes = dictionary.modelBytes()
-            val recExecutor = Executors.newFixedThreadPool(recWorkers) { runnable ->
-                Thread({
-                    runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY) }
-                    runnable.run()
-                }, "snip-ocr-rec").apply { isDaemon = true }
-            }
-            val initClosed = AtomicBoolean(false)
-            val recBundleFuture = CompletableFuture<RecognizerBundle>()
-            var detSession: OrtSession? = null
-            try {
-                val (openedDet, detXnnpack) = try {
+            return openEngineResources(
+                loadDetSource = { readModelSource(detector) },
+                loadRecSource = { readModelSource(recognizer) },
+                // Copy the 27 KB dictionary bytes synchronously before the caller closes the FD,
+                // then parse UTF-8 lines asynchronously inside recInitThread off the detector path.
+                loadDictBytes = { readModelBytes(dictionary) },
+                createRecExecutor = {
+                    Executors.newFixedThreadPool(recWorkers) { runnable ->
+                        Thread({
+                            runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY) }
+                            runnable.run()
+                        }, "snip-ocr-rec").apply { isDaemon = true }
+                    }
+                },
+                openDetectorSession = { detSource ->
                     openSession(
                         environment = environment,
                         source = detSource,
                         intraThreads = detIntraThreads,
                         preferXnnpack = true,
                     )
+                },
+                openRecognizerSession = { recSource ->
+                    openSession(
+                        environment = environment,
+                        source = recSource,
+                        intraThreads = 1,
+                        preferXnnpack = false,
+                    ).first
+                },
+                onDetOpened = { detXnnpack ->
+                    runCatching {
+                        Log.i(TAG, "opened detThreads=$detIntraThreads recWorkers=$recWorkers xnnpack=det:$detXnnpack/rec:false")
+                    }
+                },
+                buildEngine = { resources ->
+                    PaddleOcrEngine(
+                        environment = environment,
+                        detector = resources.detector,
+                        recBundleFuture = resources.recBundleFuture,
+                        recInitThread = resources.recInitThread,
+                        initClosed = resources.initClosed,
+                        recWorkerCount = recWorkers,
+                        detScratch = DirectFloatScratch(),
+                        detRegionScratch = TextDetectorScratch(),
+                        recScratches = Array(recWorkers) { DirectFloatScratch() },
+                        recRefineScratches = Array(recWorkers) { WordBoundsScratch() },
+                        recExecutor = resources.recExecutor,
+                    )
+                },
+            )
+        }
+
+        internal fun <S : AutoCloseable, R> openEngineResources(
+            loadDetSource: () -> ModelSource,
+            loadRecSource: () -> ModelSource,
+            loadDictBytes: () -> ByteArray,
+            createRecExecutor: () -> ExecutorService,
+            openDetectorSession: (ModelSource) -> Pair<S, Boolean>,
+            openRecognizerSession: (ModelSource) -> S,
+            onDetOpened: (detXnnpack: Boolean) -> Unit = {},
+            buildEngine: (OpenedResources<S>) -> R,
+        ): R {
+            var detSource: ModelSource? = null
+            var recSource: ModelSource? = null
+            var dictBytes: ByteArray? = null
+            var recExecutor: ExecutorService? = null
+            var detSession: S? = null
+            val initClosed = AtomicBoolean(false)
+            val recBundleFuture = CompletableFuture<OpenedRecognizer<S>>()
+            var recInitThread: Thread? = null
+            var recInitStarted = false
+            try {
+                detSource = loadDetSource()
+                recSource = loadRecSource()
+                dictBytes = loadDictBytes()
+                recExecutor = createRecExecutor()
+                val (openedDet, detXnnpack) = try {
+                    openDetectorSession(detSource)
                 } finally {
                     detSource.close()
                 }
                 detSession = openedDet
 
-                val recInitThread = Thread({
+                val recSourceOwned = recSource
+                val dictBytesOwned = dictBytes
+                val thread = Thread({
                     runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY) }
-                    var openedRec: OrtSession? = null
+                    var openedRec: S? = null
                     try {
                         if (initClosed.get()) {
                             recBundleFuture.cancel(false)
                             return@Thread
                         }
-                        val alphabet = dictBytes.inputStream().bufferedReader(Charsets.UTF_8).use { it.readLines() }
+                        val alphabet = dictBytesOwned.inputStream().bufferedReader(Charsets.UTF_8).use { it.readLines() }
                         require(alphabet.isNotEmpty())
                         if (initClosed.get()) {
                             recBundleFuture.cancel(false)
                             return@Thread
                         }
-                        val (session, _) = openSession(
-                            environment = environment,
-                            source = recSource,
-                            intraThreads = 1,
-                            preferXnnpack = false,
-                        )
+                        val session = openRecognizerSession(recSourceOwned)
                         openedRec = session
                         if (initClosed.get()) {
                             runCatching { session.close() }
                             recBundleFuture.cancel(false)
                         } else {
-                            runCatching {
-                                Log.i(TAG, "opened detThreads=$detIntraThreads recWorkers=$recWorkers xnnpack=det:$detXnnpack/rec:false")
-                            }
-                            recBundleFuture.complete(RecognizerBundle(session, CtcBeamDecoder(alphabet + " ")))
+                            onDetOpened(detXnnpack)
+                            recBundleFuture.complete(OpenedRecognizer(session, CtcBeamDecoder(alphabet + " ")))
                         }
                     } catch (failure: Throwable) {
                         openedRec?.let { runCatching { it.close() } }
                         recBundleFuture.completeExceptionally(failure)
                     } finally {
-                        recSource.close()
-                        dictBytes.fill(0)
+                        try {
+                            recSourceOwned.close()
+                        } finally {
+                            dictBytesOwned.fill(0)
+                        }
                     }
                 }, "snip-ocr-rec-init").apply {
                     isDaemon = true
-                    start()
                 }
+                recInitThread = thread
+                thread.start()
+                recInitStarted = true
 
-                return PaddleOcrEngine(
-                    environment = environment,
-                    detector = openedDet,
-                    recBundleFuture = recBundleFuture,
-                    recInitThread = recInitThread,
-                    initClosed = initClosed,
-                    recWorkerCount = recWorkers,
-                    detScratch = DirectFloatScratch(),
-                    detRegionScratch = TextDetectorScratch(),
-                    recScratches = Array(recWorkers) { DirectFloatScratch() },
-                    recRefineScratches = Array(recWorkers) { WordBoundsScratch() },
-                    recExecutor = recExecutor,
+                return buildEngine(
+                    OpenedResources(
+                        detector = openedDet,
+                        recBundleFuture = recBundleFuture,
+                        recInitThread = thread,
+                        initClosed = initClosed,
+                        recExecutor = recExecutor,
+                    ),
                 )
             } catch (failure: Throwable) {
                 initClosed.set(true)
-                detSource.close()
-                recSource.close()
-                dictBytes.fill(0)
-                recExecutor.shutdownNow()
+                if (recInitStarted) {
+                    recInitThread?.let(::joinUninterruptibly)
+                }
+                if (recBundleFuture.isDone && !recBundleFuture.isCancelled && !recBundleFuture.isCompletedExceptionally) {
+                    runCatching { recBundleFuture.getNow(null)?.session?.close() }
+                }
+                detSource?.let { runCatching { it.close() } }
+                recSource?.let { runCatching { it.close() } }
+                dictBytes?.fill(0)
+                recExecutor?.let { runCatching { shutdownAndAwaitUninterruptibly(it) } }
                 detSession?.let { runCatching { it.close() } }
                 throw failure
             }
+        }
+
+        internal fun <S : AutoCloseable> closeEngineResources(
+            initClosed: AtomicBoolean,
+            recInitThread: Thread,
+            recExecutor: ExecutorService,
+            recBundleFuture: CompletableFuture<OpenedRecognizer<S>>,
+            detector: S,
+            scrubScratches: () -> Unit,
+        ) {
+            initClosed.set(true)
+            joinUninterruptibly(recInitThread)
+            shutdownAndAwaitUninterruptibly(recExecutor)
+            scrubScratches()
+            var firstFailure: Throwable? = null
+            if (recBundleFuture.isDone && !recBundleFuture.isCancelled && !recBundleFuture.isCompletedExceptionally) {
+                try {
+                    recBundleFuture.getNow(null)?.session?.close()
+                } catch (t: Throwable) {
+                    firstFailure = t
+                }
+            }
+            try {
+                detector.close()
+            } catch (t: Throwable) {
+                if (firstFailure == null) firstFailure = t
+            }
+            firstFailure?.let { throw it }
         }
 
         private fun openSession(
@@ -1126,20 +1190,47 @@ internal class PaddleOcrEngine private constructor(
             }
         }
 
-        private fun AssetFileDescriptor.modelSource(): ModelSource {
+        internal fun readModelSource(
+            afd: AssetFileDescriptor,
+            mapChannel: (FileChannel, Long, Long) -> ByteBuffer = { channel, offset, size ->
+                channel.map(FileChannel.MapMode.READ_ONLY, offset, size)
+            },
+        ): ModelSource {
+            val length = afd.length
             require(length in 1..32L * 1024 * 1024)
-            val mapped = runCatching {
-                createInputStream().use { stream ->
-                    stream.channel.map(FileChannel.MapMode.READ_ONLY, startOffset, length)
+            return afd.createInputStream().use { stream ->
+                val mapped = try {
+                    mapChannel(stream.channel, afd.startOffset, length)
+                } catch (_: Exception) {
+                    null
                 }
-            }.getOrNull()
-            return if (mapped != null) ModelSource.Mapped(mapped) else ModelSource.Bytes(modelBytes())
+                if (mapped != null) {
+                    ModelSource.Mapped(mapped)
+                } else {
+                    val bytes = stream.readNBytes(length.toInt())
+                    try {
+                        require(bytes.size.toLong() == length)
+                        ModelSource.Bytes(bytes)
+                    } catch (failure: Throwable) {
+                        bytes.fill(0)
+                        throw failure
+                    }
+                }
+            }
         }
 
-        private fun AssetFileDescriptor.modelBytes(): ByteArray {
+        internal fun readModelBytes(afd: AssetFileDescriptor): ByteArray {
+            val length = afd.length
             require(length in 1..32L * 1024 * 1024)
-            return createInputStream().use { it.readNBytes(length.toInt()) }.also {
-                require(it.size.toLong() == length)
+            return afd.createInputStream().use { stream ->
+                val bytes = stream.readNBytes(length.toInt())
+                try {
+                    require(bytes.size.toLong() == length)
+                    bytes
+                } catch (failure: Throwable) {
+                    bytes.fill(0)
+                    throw failure
+                }
             }
         }
     }

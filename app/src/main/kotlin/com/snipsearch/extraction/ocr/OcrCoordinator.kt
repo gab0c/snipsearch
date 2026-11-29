@@ -21,7 +21,6 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.IntBuffer
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -45,7 +44,6 @@ internal interface OcrEngine : Closeable {
         isCancelled: () -> Boolean,
         onDetected: (regionCount: Int, detectMs: Long) -> Unit,
         pixelFormat: OcrCoordinator.PixelFormat,
-        preparedDetectorInput: PreparedDetectorInput?,
     ): List<OcrLine> = recognize(argb, width, height, stride, isCancelled, onDetected)
 }
 
@@ -105,71 +103,29 @@ internal class OcrCoordinator(
         withContext(workerDispatcher) {
             check(!isClosed()) { "OCR coordinator is destroyed" }
             val reused = engine != null
-            var preparedFuture: CompletableFuture<PreparedDetectorInput?>? = null
-            var preparedInput: PreparedDetectorInput? = null
+            val start = System.nanoTime()
+            val activeEngine = engine ?: engineFactory(context).also {
+                if (isClosed()) {
+                    runCatching { it.close() }
+                    throw CancellationException("OCR coordinator destroyed during initialization")
+                }
+                engine = it
+            }
+            val initMs = if (reused) 0L else (System.nanoTime() - start) / 1_000_000L
+            onReady(OcrReadyInfo(initMs, reused))
             try {
-                if (!reused && !isCancelled() && pixels.width >= 32 && pixels.height >= 32) {
-                    val future = CompletableFuture<PreparedDetectorInput?>()
-                    preparedFuture = future
-                    val bufferView = pixels.buffer.duplicate()
-                    val width = pixels.width
-                    val height = pixels.height
-                    val format = pixels.pixelFormat
-                    Thread({
-                        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY) }
-                        try {
-                            future.complete(
-                                PaddleOcrEngine.prepareDetectorInput(
-                                    argb = bufferView,
-                                    width = width,
-                                    height = height,
-                                    stride = width,
-                                    pixelFormat = format,
-                                    isCancelled = isCancelled,
-                                ),
-                            )
-                        } catch (_: Throwable) {
-                            future.complete(null)
-                        }
-                    }, "snip-ocr-det-prep").apply {
-                        isDaemon = true
-                        start()
-                    }
-                }
-                val start = System.nanoTime()
-                val activeEngine = engine ?: engineFactory(context).also {
-                    if (isClosed()) {
-                        runCatching { it.close() }
-                        throw CancellationException("OCR coordinator destroyed during initialization")
-                    }
-                    engine = it
-                }
-                val initMs = if (reused) 0L else (System.nanoTime() - start) / 1_000_000L
-                onReady(OcrReadyInfo(initMs, reused))
-                preparedInput = preparedFuture?.let { runCatching { it.get() }.getOrNull() }
-                try {
-                    activeEngine.recognize(
-                        argb = pixels.buffer,
-                        width = pixels.width,
-                        height = pixels.height,
-                        stride = pixels.width,
-                        isCancelled = isCancelled,
-                        onDetected = onDetect,
-                        pixelFormat = pixels.pixelFormat,
-                        preparedDetectorInput = preparedInput,
-                    )
-                } catch (failure: Throwable) {
-                    if (engine === activeEngine) closeEngineLocked()
-                    throw failure
-                }
-            } finally {
-                // Ensure the cold-start detector-prep thread finishes reading pixels.buffer
-                // before recognize() returns and the caller scrubs pixels, and always scrub
-                // any prepared detector tensor.
-                if (preparedInput == null && preparedFuture != null) {
-                    preparedInput = runCatching { preparedFuture.get() }.getOrNull()
-                }
-                preparedInput?.close()
+                activeEngine.recognize(
+                    argb = pixels.buffer,
+                    width = pixels.width,
+                    height = pixels.height,
+                    stride = pixels.width,
+                    isCancelled = isCancelled,
+                    onDetected = onDetect,
+                    pixelFormat = pixels.pixelFormat,
+                )
+            } catch (failure: Throwable) {
+                if (engine === activeEngine) closeEngineLocked()
+                throw failure
             }
         }
     }
@@ -250,14 +206,23 @@ internal class OcrCoordinator(
 
         companion object {
             private const val STRIP_ROWS = 128
-            private val copyPixelsBufferFormat: PixelFormat by lazy {
+
+            internal fun parseCopyPixelsProbeWord(word: Int): PixelFormat? = when (word) {
+                0xff332211.toInt() -> PixelFormat.RGBA
+                0xff112233.toInt() -> PixelFormat.ARGB
+                else -> null
+            }
+
+            private val copyPixelsBufferFormat: PixelFormat? by lazy {
                 val probe = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
                 try {
                     probe.eraseColor(0xff112233.toInt())
                     val buf = ByteBuffer.allocateDirect(Int.SIZE_BYTES).order(ByteOrder.nativeOrder())
                     probe.copyPixelsToBuffer(buf)
                     buf.rewind()
-                    if (buf.int == 0xff332211.toInt()) PixelFormat.RGBA else PixelFormat.ARGB
+                    parseCopyPixelsProbeWord(buf.int)
+                } catch (_: Exception) {
+                    null
                 } finally {
                     probe.recycle()
                 }
@@ -268,17 +233,42 @@ internal class OcrCoordinator(
                 isCancelled: () -> Boolean = { false },
                 onAllocated: (CropPixels) -> Unit = {},
                 afterStrip: ((nextY: Int) -> Unit)? = null,
+            ): CropPixels? = copyInternal(
+                bitmap = bitmap,
+                isCancelled = isCancelled,
+                onAllocated = onAllocated,
+                afterStrip = afterStrip,
+                directCopyFormat = copyPixelsBufferFormat,
+            )
+
+            internal fun copyInternal(
+                bitmap: Bitmap,
+                isCancelled: () -> Boolean = { false },
+                onAllocated: (CropPixels) -> Unit = {},
+                afterStrip: ((nextY: Int) -> Unit)? = null,
+                directCopyFormat: PixelFormat? = copyPixelsBufferFormat,
             ): CropPixels? {
                 if (bitmap.isRecycled || isCancelled()) return null
                 if (bitmap.config == Bitmap.Config.HARDWARE) {
-                    return withMutableArgbCopy(bitmap) { software -> copy(software, isCancelled, onAllocated, afterStrip) }
+                    return withMutableArgbCopy(bitmap) { software ->
+                        copyInternal(software, isCancelled, onAllocated, afterStrip, directCopyFormat)
+                    }
                 }
                 val width = bitmap.width
                 val height = bitmap.height
                 require(width in 1..8192 && height in 1..8192 && width.toLong() * height <= 16_777_216L)
-                if (bitmap.config == Bitmap.Config.ARGB_8888 && afterStrip == null) {
+                // copyPixelsToBuffer preserves raw premultiplied bytes, whereas getPixels
+                // un-premultiplies translucent pixels; restrict the direct fast path to
+                // bitmaps whose RGB channels cannot differ under premultiplication and
+                // whose probed native buffer format is explicitly recognized.
+                if (
+                    directCopyFormat != null &&
+                    bitmap.config == Bitmap.Config.ARGB_8888 &&
+                    (!bitmap.hasAlpha() || !bitmap.isPremultiplied) &&
+                    afterStrip == null
+                ) {
                     val bytes = ByteBuffer.allocateDirect(width * height * Int.SIZE_BYTES).order(ByteOrder.nativeOrder())
-                    val pixels = CropPixels(width, height, bytes, copyPixelsBufferFormat)
+                    val pixels = CropPixels(width, height, bytes, directCopyFormat)
                     try {
                         onAllocated(pixels)
                         if (bitmap.isRecycled || isCancelled()) {
