@@ -13,6 +13,12 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "0.1.0"
+        testInstrumentationRunner = "com.snipsearch.textsuite.TextSuiteInstrumentation"
+    }
+
+    sourceSets {
+        getByName("test").kotlin.directories.add("src/textSuiteShared/kotlin")
+        getByName("androidTest").kotlin.directories.add("src/textSuiteShared/kotlin")
     }
 
     compileOptions {

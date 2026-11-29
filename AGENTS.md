@@ -110,14 +110,28 @@ All AI coding agents (**Cursor**, **Codex**, and **Hermes**) and human contribut
    - For changes requiring runtime verification, discover connected devices first and use the attached Android test phone. In T3 use `device_list`, open the physical target by host and device ID, and use the returned agent-device command for interaction. Outside T3, discover targets with `scripts/with-android-env.sh adb devices -l`. Target the selected serial explicitly for installs and project test runners. If the phone is missing, offline, unauthorized, ambiguous, or in use, ask the user to connect, authorize, or identify the available test device before substituting an emulator or skipping the check. Report the target and behavior actually verified.
    - Release your T3 device session as soon as device work ends, including after a failed test and before pausing for user input or handing off. Run the exact agent-device command returned by `device_open` with `close` and no app argument. Confirm your session is absent from `session list` and report any cleanup failure. Reacquire the device when testing resumes. Only the owning agent may close its session.
 2. **Standard Verification Commands (Run Before Finishing Any Task):**
+   - **Full Local Host Gate (Recommended — matches `.github/workflows/ci.yml`):** `./scripts/verify-local.sh`
+     - Runs strict dependency verification, `lintRelease`, `testDebugUnitTest`, `assembleRelease` + 16KB ELF alignment (`scripts/check-elf-alignment.sh`), `assembleDebug assembleDebugAndroidTest`, binary AXML/DEX APK isolation (`scripts/check-release-isolation.sh`), and Python text-suite host tests (`python3 -m unittest discover -s scripts -v -p 'test_*.py'`).
    - **Unit & Security Regression Tests:** `./gradlew testDebugUnitTest`
    - **Android Lint Security Gate:** `./gradlew lintRelease`
    - **Dependency Integrity Check:** `./gradlew --dependency-verification strict help`
    - **Release APK Assembly & 16KB Alignment Check:** `./gradlew assembleRelease`
+   - **APK Isolation & Python Text-Suite Host Tests:** `./gradlew assembleDebug assembleDebugAndroidTest && scripts/check-release-isolation.sh && python3 -m unittest discover -s scripts -v -p 'test_*.py'`
+   - **On-Device Text Regression & Benchmark Gate (Required for OCR / Extraction / Overlay PRs):**
+     - Required whenever a PR modifies `extraction.ocr`, `extraction` (`AssistStructure`, entity, QR/barcode), overlay text selection / gesture / crop logic (`ui`), or the text suite itself (`app/src/textSuiteShared`, `app/src/androidTest`, `scripts/run-text-suite.py`, `scripts/text_suite_lib.py`, `docs/benchmarks/text-suite/`).
+     - Run on an awake physical Pixel 7 Pro (`interactiveVerified=true`; see `docs/text-test-suite.md` and `docs/development.md`):
+       ```bash
+       scripts/with-android-env.sh python3 scripts/run-text-suite.py run \
+         --profile standard \
+         --compare docs/benchmarks/text-suite/baselines/pixel-7-pro-arm64.json \
+         --policy docs/benchmarks/text-suite/policy.json
+       ```
+     - Rules: pass `--serial <serial>` when explicitly targeting a device, and never print or commit device serials; use `--profile quick --export-previews` (and `--fixtures ... --allow-partial-subset`) only for local diagnostics (never as a PR gate or baseline candidate); use `compare-ab --pairs 3` when changes affect latency or accuracy; promote new baselines strictly via `scripts/run-text-suite.py update-baseline` on a matching awake, non-throttled Pixel 7 Pro (`arm64-v8a`, API 37) and never hand-edit baseline JSON or weaken `docs/benchmarks/text-suite/policy.json` to mask regressions; if no physical test phone is available, ask the user before skipping or substituting an emulator (per §5.1) and report real-engine checks as `NOT RUN (host CI)`.
 3. **Testing Requirements:**
    - Every new domain parser (`AssistStructure` spatial tree, provider schema, URL/QR entity extractor, `AndroidKeyStore` cipher wrapper) must include deterministic JUnit / Robolectric unit tests.
    - Security invariants (zero disk writes during session lifecycle, buffer zeroization on `onHide()`, `WebView` file-access lockdown, and graceful fallback when `AID_INET` is revoked) must have dedicated regression tests.
+   - Changes to OCR, word-bounds refinement, reading order, column isolation, entity/QR extraction, `AssistStructure` repair, or overlay text/gesture handling must keep all 13 fixtures in `app/src/textSuiteShared` passing, maintain zero test/fixture leakage into `debug`/`release` APKs (`TextSuiteIsolationTest` + `scripts/check-release-isolation.sh`), and add or update fixture or host tests for new edge cases.
 4. **Harness-Specific Guidelines:**
    - **Cursor:** Leverage parallel subagents (`Task` / worktrees) per package after Milestone 1 is merged, and run `security-review` / `bugbot` subagents on branch diffs before merging.
    - **Codex:** Because Codex environments often run with network disabled after setup, never introduce unpinned dependencies mid-task without updating `gradle/libs.versions.toml` and `gradle/verification-metadata.xml`.
-   - **Hermes:** Execute one milestone or package module at a time, using `./gradlew testDebugUnitTest lintRelease` as the mandatory completion gate before committing.
+   - **Hermes:** Execute one milestone or package module at a time, using `./scripts/verify-local.sh` (or `./gradlew testDebugUnitTest lintRelease`) as the mandatory completion gate before committing.

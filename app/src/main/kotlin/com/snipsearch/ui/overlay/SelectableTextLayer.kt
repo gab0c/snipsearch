@@ -151,7 +151,7 @@ internal fun SelectableTextLayer(
     onActiveHandle: (SelectionHandle) -> Unit = {},
     onSuggestCrop: ((PixelRegion) -> Unit)? = null,
 ) {
-    val rects = words.map { viewport.toCanvas(it.bounds.mapBetween(screen, viewport.imageBounds)) }
+    val rects = selectableWordCanvasRects(words, screen, viewport)
     val trail = rememberSelectionGlowTrail(viewport, screen)
     val wordsState by rememberUpdatedState(words)
     val rectsState by rememberUpdatedState(rects)

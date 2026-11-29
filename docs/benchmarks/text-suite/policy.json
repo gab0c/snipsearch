@@ -1,0 +1,111 @@
+{
+  "policyVersion": "1.0.0",
+  "schemaVersion": "1.0.0",
+  "fixtureCatalogVersion": "1.0.0",
+  "scorerVersion": "1.0.0",
+  "normalizationVersion": "1.0.0",
+  "accuracy": {
+    "maxMacroExactF1Drop": 0.015,
+    "maxMacroNormalizedF1Drop": 0.015,
+    "maxMacroNormalizedCharAccDrop": 0.01,
+    "maxMacroMeanInkIoUDrop": 0.02,
+    "maxCriticalFixtureF1Drop": 0.025,
+    "maxAnyFixtureF1Drop": 0.05,
+    "maxNegativeControlFalsePositives": 0,
+    "maxOutOfBoundsWords": 0,
+    "maxCrossColumnMerges": 0,
+    "maxForbiddenEntityViolations": 0,
+    "requireAllGatedGestures": true,
+    "requiredGatedGestureIds": {
+      "light_article_reader": [
+        "light_headline_tap",
+        "light_body_ltr",
+        "light_body_rtl",
+        "light_para_multiline"
+      ],
+      "dark_mode_feed": [
+        "dark_feed_headline_tap",
+        "dark_feed_body_ltr",
+        "dark_feed_multiline"
+      ],
+      "article_with_ads": [
+        "ads_editorial_ltr",
+        "ads_sponsored_tap",
+        "ads_artwork_lasso"
+      ],
+      "two_column_layout": [
+        "left_col_single_line_ltr",
+        "left_col_repeated_label_tap",
+        "cropped_scaled_right_col_drag",
+        "graphic_card_lasso"
+      ],
+      "app_ui_settings_and_files": [
+        "appui_chip_tap",
+        "appui_title_drag",
+        "appui_file_tap"
+      ],
+      "chat_messaging_dark": [
+        "chat_incoming_ltr",
+        "chat_outgoing_ltr",
+        "chat_short_tap"
+      ],
+      "commerce_receipt_entities": [
+        "receipt_tracking_ltr",
+        "receipt_coupon_tap"
+      ],
+      "code_terminal_dense": [
+        "code_snippet_ltr",
+        "code_table_tap"
+      ],
+      "social_photo_overlay": [
+        "photo_subtitle_ltr",
+        "photo_thumb_lasso"
+      ],
+      "multilingual_typography": [
+        "typo_latin_ext_ltr",
+        "typo_serif_tap"
+      ],
+      "nontext_icons_negative": [
+        "neg_photo_lasso"
+      ],
+      "landscape_two_pane": [
+        "landscape_left_tap",
+        "landscape_right_ltr"
+      ],
+      "occluded_cropped_scaled": [
+        "occluded_upper_visible_drag",
+        "occluded_cropped_letterboxed_drag",
+        "occluded_cropped_tap"
+      ]
+    },
+    "requireAllQrChecks": true,
+    "requireAllAssistCases": true,
+    "requiredAssistCaseCounts": {
+      "commerce_receipt_entities": 2,
+      "multilingual_typography": 1
+    },
+    "requireAllCropChecks": true,
+    "requiredCropCheckIds": {
+      "occluded_cropped_scaled": [
+        "crop_upper_visible_exact",
+        "crop_empty_bottom_margin"
+      ]
+    },
+    "requiredQrCheckIds": {
+      "commerce_receipt_entities": [
+        "qr_check_0",
+        "barcode_check_1"
+      ]
+    },
+    "requireGeometryOracle": true,
+    "requireLifecycleCheck": true
+  },
+  "performance": {
+    "maxColdTotalMsRegressionPct": 20.0,
+    "maxColdTotalMsRegressionAbsMs": 45.0,
+    "maxWarmSuiteSumRegressionPct": 15.0,
+    "maxWarmSuiteSumRegressionAbsMs": 60.0,
+    "maxWarmFixtureMedianRegressionPct": 20.0,
+    "maxWarmFixtureMedianRegressionAbsMs": 20.0
+  }
+}
