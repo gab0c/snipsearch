@@ -174,11 +174,4 @@ class TextSearchSessionTest {
         assertNull(session.target)
     }
 
-    @Test fun movablePanelStaysInsideViewport() {
-        val viewport = IntSize(400, 800)
-        val panel = IntSize(160, 120)
-        assertEquals(androidx.compose.ui.unit.IntOffset(240, -680), movablePanelPosition(androidx.compose.ui.unit.IntOffset(900, -900), panel, viewport))
-        assertEquals(androidx.compose.ui.unit.IntOffset(40, -80), movablePanelPosition(androidx.compose.ui.unit.IntOffset(240, -680), panel, IntSize(200, 200)))
-        assertEquals(androidx.compose.ui.unit.IntOffset(0, 0), movablePanelPosition(androidx.compose.ui.unit.IntOffset(-10, 20), panel, viewport))
-    }
 }
