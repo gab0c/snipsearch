@@ -394,6 +394,27 @@ class OcrCoordinatorTest {
         }
     }
 
+    @Test
+    fun nonCancellingWarmUpLeavesIdleReleaseArmedAndObservesEviction() = runBlocking {
+        val made = mutableListOf<FakeEngine>()
+        val coordinator = OcrCoordinator(context, idleReleaseDelayMs = 40, engineFactory = {
+            FakeEngine().also(made::add)
+        })
+        try {
+            coordinator.warmUp()
+            coordinator.scheduleIdleRelease()
+            assertTrue(coordinator.warmUp(cancelIdleRelease = false).reused)
+            repeat(100) {
+                if (made.first().closed.get() == 0) delay(10)
+            }
+            assertEquals(1, made.first().closed.get())
+            assertFalse(coordinator.warmUp(cancelIdleRelease = false).reused)
+            assertEquals(2, made.size)
+        } finally {
+            coordinator.destroy()
+        }
+    }
+
     private class FakeEngine(
         private val entered: CountDownLatch? = null,
         private val release: CountDownLatch? = null,
