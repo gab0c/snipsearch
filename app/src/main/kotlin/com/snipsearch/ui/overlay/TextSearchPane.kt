@@ -51,8 +51,8 @@ internal class TextSearchSession(
             settings.setGeolocationEnabled(false)
             settings.saveFormData = false
             // Required for Google results/CAPTCHA. Main-frame navigation is restricted to approved
-            // Google HTTPS hosts; clicked external links use the browser. No native JS bridge,
-            // content/file access, mixed content, or certificate-error bypass is exposed.
+            // Google HTTPS hosts; clicked non-search-engine and outbound links open in the browser.
+            // No native JS bridge, content/file access, mixed content, or cert bypass is exposed.
             settings.javaScriptEnabled = true
             web.webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
@@ -62,12 +62,13 @@ internal class TextSearchSession(
                 }
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                     if (!authorized || request == null) return true
-                    val webLink = request.url.scheme == "https" || request.url.scheme == "http"
-                    if (request.isForMainFrame && request.hasGesture() && !request.isRedirect && request.method == "GET" && webLink) {
-                        BrowserLinkLauncher.open(context, request.url)
-                        return true
+                    if (!request.isForMainFrame) return request.url.scheme != "https"
+                    if (TextSearchPolicy.isEmbeddedPage(request.url)) return false
+                    val external = TextSearchPolicy.externalLinkTarget(request.url)
+                    if (external != null && request.hasGesture() && !request.isRedirect && request.method == "GET") {
+                        BrowserLinkLauncher.open(context, external)
                     }
-                    return if (request.isForMainFrame) !TextSearchPolicy.isEmbeddedPage(request.url) else request.url.scheme != "https"
+                    return true
                 }
                 override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
                     if (request?.isForMainFrame == true && authorized) fail()

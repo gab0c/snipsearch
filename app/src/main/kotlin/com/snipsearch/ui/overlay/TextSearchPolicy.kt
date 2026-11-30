@@ -1,20 +1,118 @@
 package com.snipsearch.ui.overlay
 
 import android.net.Uri
+import java.net.URI
+import java.net.URISyntaxException
+import java.util.Locale
 
 /** Keeps extracted text local until the user invokes the Search action. */
 internal object TextSearchPolicy {
-    private val embeddedHosts = setOf("www.google.com", "google.com", "consent.google.com", "accounts.google.com", "sorry.google.com")
+    private const val MAX_REDIRECT_UNWRAP_DEPTH = 3
+    private val searchHosts = setOf("www.google.com", "google.com")
+    private val embeddedHosts = searchHosts + setOf(
+        "consent.google.com",
+        "accounts.google.com",
+        "sorry.google.com",
+    )
 
-    fun isEmbeddedPage(uri: Uri): Boolean = try {
-        // URI rejects malformed authorities/backslashes that Android Uri parses leniently.
-        val parsed = java.net.URI(uri.toString())
-        parsed.scheme == "https" && parsed.rawUserInfo == null &&
-            (parsed.port == -1 || parsed.port == 443) && parsed.host?.lowercase(java.util.Locale.ROOT) in embeddedHosts
-    } catch (_: java.net.URISyntaxException) { false }
+    private sealed interface Destination {
+        data object Embedded : Destination
+        data class External(val uri: Uri) : Destination
+        data object Blocked : Destination
+    }
+
+    private data class ParsedOrigin(
+        val scheme: String,
+        val host: String,
+        val port: Int,
+        val rawUserInfo: String?,
+        val rawPath: String,
+    )
+
+    fun isEmbeddedPage(uri: Uri): Boolean = classify(uri) is Destination.Embedded
+
+    fun externalLinkTarget(uri: Uri): Uri? = (classify(uri) as? Destination.External)?.uri
 
     fun googleUrl(query: String): String? = query.trim().takeIf(String::isNotEmpty)?.let {
         "https://www.google.com/search?q=${Uri.encode(it)}"
     }
 
+    private fun classify(uri: Uri, depth: Int = 0): Destination {
+        if (depth > MAX_REDIRECT_UNWRAP_DEPTH) return Destination.Blocked
+        val origin = parseOrigin(uri) ?: return Destination.Blocked
+        val approvedOrigin = origin.scheme == "https" &&
+            origin.rawUserInfo == null &&
+            (origin.port == -1 || origin.port == 443) &&
+            origin.host in embeddedHosts
+        if (!approvedOrigin) {
+            return if (origin.rawUserInfo == null) Destination.External(uri) else Destination.Blocked
+        }
+        val normalizedPath = normalizePath(origin.rawPath) ?: return Destination.Blocked
+        if (origin.host in searchHosts) {
+            when {
+                normalizedPath == "/url" -> {
+                    val rawTarget = queryParam(uri, "url") ?: queryParam(uri, "q") ?: return Destination.Blocked
+                    return classify(Uri.parse(rawTarget), depth + 1)
+                }
+                normalizedPath == "/aclk" -> {
+                    val rawAdUrl = queryParam(uri, "adurl") ?: return Destination.External(uri)
+                    return classify(Uri.parse(rawAdUrl), depth + 1)
+                }
+                normalizedPath == "/amp" ||
+                    normalizedPath.startsWith("/amp/") ||
+                    normalizedPath == "/maps" ||
+                    normalizedPath.startsWith("/maps/") -> return Destination.External(uri)
+            }
+        }
+        return Destination.Embedded
+    }
+
+    private fun parseOrigin(uri: Uri): ParsedOrigin? {
+        val raw = uri.toString()
+        if (raw.isEmpty() || raw.any { it < ' ' || it == '\u007f' }) return null
+        val schemeEnd = raw.indexOf("://")
+        if (schemeEnd <= 0) return null
+        val scheme = raw.substring(0, schemeEnd)
+        if (scheme != "https" && scheme != "http") return null
+        val afterScheme = raw.substring(schemeEnd + 3)
+        val authorityEnd = afterScheme.indexOfAny(charArrayOf('/', '?', '#')).let {
+            if (it == -1) afterScheme.length else it
+        }
+        val authority = afterScheme.substring(0, authorityEnd)
+        if (authority.isEmpty() || authority.any { it <= ' ' || it == '\\' }) return null
+        // Validate authority separately so unencoded query/fragment characters (e.g. | or []) do not reject valid search URLs.
+        val parsed = try {
+            URI("$scheme://$authority")
+        } catch (_: URISyntaxException) {
+            return null
+        }
+        val host = parsed.host?.lowercase(Locale.ROOT)?.takeIf(String::isNotEmpty) ?: return null
+        val rawPath = afterScheme.substring(authorityEnd).substringBefore('#').substringBefore('?')
+        return ParsedOrigin(scheme, host, parsed.port, parsed.rawUserInfo, rawPath)
+    }
+
+    private fun normalizePath(rawPath: String): String? {
+        if (rawPath.isEmpty()) return "/"
+        if (rawPath.any { it <= ' ' || it == '\\' }) return null
+        val parsed = try {
+            URI("https://example.invalid$rawPath").normalize()
+        } catch (_: URISyntaxException) {
+            return null
+        }
+        return "/" + (parsed.path ?: "").trimStart('/').lowercase(Locale.ROOT)
+    }
+
+    private fun queryParam(uri: Uri, name: String): String? {
+        val query = uri.encodedQuery ?: return null
+        for (pair in query.split('&')) {
+            if (pair.isEmpty()) continue
+            val eq = pair.indexOf('=')
+            if (eq <= 0) continue
+            if (Uri.decode(pair.substring(0, eq)) != name) continue
+            // Use Uri.decode instead of Uri.getQueryParameter so literal '+' in target URLs is preserved.
+            val value = Uri.decode(pair.substring(eq + 1)).trim()
+            if (value.isNotEmpty()) return value
+        }
+        return null
+    }
 }
