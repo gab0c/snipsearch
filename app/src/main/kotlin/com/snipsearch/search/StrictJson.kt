@@ -44,6 +44,7 @@ internal object StrictJson {
 
     /** Maximum array items. */
     const val MAX_ARRAY_ITEMS = 64
+    private const val MAX_RESPONSE_COLLECTION_ITEMS = 1024
 
     private const val HEX = "0123456789abcdef"
 
@@ -191,7 +192,7 @@ internal object StrictJson {
                     fail(ProviderConfigErrorCode.DUPLICATE_KEY, "A duplicate JSON key is present at offset $i.")
                 }
                 members[key] = value
-                if (members.size > MAX_MEMBERS) {
+                if (members.size > if (responseNumbers) MAX_RESPONSE_COLLECTION_ITEMS else MAX_MEMBERS) {
                     fail(ProviderConfigErrorCode.TOO_MANY_FIELDS, "Too many fields are present.")
                 }
                 skipWs()
@@ -220,7 +221,7 @@ internal object StrictJson {
             }
             while (true) {
                 items += parseValue(depth)
-                if (items.size > MAX_ARRAY_ITEMS) {
+                if (items.size > if (responseNumbers) MAX_RESPONSE_COLLECTION_ITEMS else MAX_ARRAY_ITEMS) {
                     fail(ProviderConfigErrorCode.TOO_MANY_FIELDS, "Too many fields are present.")
                 }
                 skipWs()

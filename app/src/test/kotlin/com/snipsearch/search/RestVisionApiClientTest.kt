@@ -123,7 +123,7 @@ class RestVisionApiClientTest {
 
     @Test fun malformedOversizedAndUnsafeResponses() {
         for (body in listOf("not JSON", "{\"choices\":[]}", "{\"a\":1,\"a\":2}",
-            "[".repeat(7) + "0" + "]".repeat(7),
+            "[".repeat(17) + "0" + "]".repeat(17),
             """{"choices":[{"message":{"content":42}}]}""",
             """{"choices":[{"message":{"content":""}}]}""")) {
             assertFailure(RestVisionError.INVALID_RESPONSE, client(Fake(body)).newCall(config(), image()).execute())
@@ -327,7 +327,7 @@ class RestVisionApiClientTest {
     }
 
     @Test fun keystoreAssociatedDataDigestAndRoundTrip() {
-        val longUrl = "https://api.example.com/v1/vision?" + "q=".padEnd(1500, 'a')
+        val longUrl = "https://api.example.com/v1/vision/" + "a".repeat(1500)
         val provider = config().copy(
             endpointUrl = longUrl,
             credential = CredentialBinding("ref-1", "Authorization", CredentialScheme.BEARER),
@@ -387,6 +387,37 @@ class RestVisionApiClientTest {
         } catch (_: IOException) {
             assertTrue(underlying.isClosed)
         }
+    }
+
+    @Test fun completedCallClosesTrackedTlsSocketAndDisablesKeepAlive() {
+        val conn = Fake(chat)
+        lateinit var socket: Socket
+        conn.onGetOutputStream = { socket = conn.sslSocketFactory.createSocket() }
+        assertEquals(RestVisionResult.Text("A result"), client(conn).newCall(config(), image()).execute())
+        assertEquals("close", conn.getRequestProperty("Connection"))
+        assertTrue(socket.isClosed)
+    }
+
+    @Test fun cancellationBeforeTlsCreationSendsNoBody() {
+        val conn = Fake(chat)
+        val call = client(conn).newCall(config(), image())
+        conn.onGetOutputStream = {
+            call.close()
+            conn.sslSocketFactory.createSocket()
+        }
+        assertFailure(RestVisionError.CANCELLED, call.execute())
+        assertEquals(0, conn.sent.size())
+    }
+
+    @Test fun responseAllowsBoundedTokenArraysAndBase64SpansMultipleChunks() {
+        val tokens = List(100) { "1" }.joinToString(",")
+        val conn = Fake("{\"tokens\":[$tokens],\"choices\":[{\"message\":{\"content\":\"ok\"}}]}")
+        val pixels = ByteArray(7001) { (it % 251).toByte() }
+        val expected = pixels.copyOf()
+        assertEquals(RestVisionResult.Text("ok"), client(conn).newCall(config(), image(pixels)).execute())
+        val payload = conn.sent.toString("UTF-8").substringAfter(";base64,").substringBefore('"')
+        assertArrayEquals(expected, java.util.Base64.getDecoder().decode(payload))
+        assertTrue(pixels.all { it == 0.toByte() })
     }
 
     private fun assertFailure(error: RestVisionError, result: RestVisionResult) =

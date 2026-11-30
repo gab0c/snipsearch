@@ -91,6 +91,31 @@ internal class KeystoreVisionSecretResolver(
     }
 }
 
+/** Holds no Call, provider, prompt, or client reference when retained by a platform TLS pool. */
+private class VisionCallSockets : TlsSocketTracker {
+    val lock = Any()
+    @Volatile var cancelled = false
+    val sockets = LinkedHashSet<Socket>()
+
+    override fun checkNotCancelled() {
+        if (cancelled) throw IOException("Cancelled")
+    }
+
+    override fun track(socket: Socket) {
+        val shouldClose = synchronized(lock) {
+            if (cancelled) true else { sockets.add(socket); false }
+        }
+        if (shouldClose) {
+            runCatching { socket.close() }
+            throw IOException("Cancelled")
+        }
+    }
+
+    override fun untrack(socket: Socket) {
+        synchronized(lock) { sockets.remove(socket) }
+    }
+}
+
 /**
  * Explicit-submit, blocking worker API. No automatic uploads, navigation, logging, or disk I/O.
  * newCall takes ownership of an already freshly re-encoded image (UploadImageEncoder).
@@ -133,38 +158,14 @@ internal class RestVisionApiClient(
         private val image: UploadEncodedImage,
         private val prompt: String?,
     ) : AutoCloseable {
-        private val resourceLock = Any()
-        @Volatile private var cancelled = false
+        private val socketTracker = VisionCallSockets()
+        private val resourceLock get() = socketTracker.lock
+        private var cancelled: Boolean
+            get() = socketTracker.cancelled
+            set(value) { socketTracker.cancelled = value }
+        private val sockets get() = socketTracker.sockets
         private var executed = false
         private var connection: HttpsURLConnection? = null
-        private val sockets = LinkedHashSet<Socket>()
-
-        private val socketTracker = object : TlsSocketTracker {
-            override fun checkNotCancelled() {
-                if (cancelled) throw IOException("Cancelled")
-            }
-
-            override fun track(socket: Socket) {
-                val shouldClose = synchronized(resourceLock) {
-                    if (cancelled) {
-                        true
-                    } else {
-                        sockets.add(socket)
-                        false
-                    }
-                }
-                if (shouldClose) {
-                    runCatching { socket.close() }
-                    throw IOException("Cancelled")
-                }
-            }
-
-            override fun untrack(socket: Socket) {
-                synchronized(resourceLock) {
-                    sockets.remove(socket)
-                }
-            }
-        }
 
         val isCurrent: Boolean get() = synchronized(lock) { active === this && !cancelled }
 
@@ -186,12 +187,14 @@ internal class RestVisionApiClient(
 
         private fun checkCancelled() { if (cancelled) throw Cancelled() }
 
-        private fun attach(value: HttpsURLConnection) = synchronized(resourceLock) {
-            if (cancelled) {
+        private fun attach(value: HttpsURLConnection) {
+            val rejected = synchronized(resourceLock) {
+                if (cancelled) true else { connection = value; false }
+            }
+            if (rejected) {
                 runCatching { value.disconnect() }
                 throw Cancelled()
             }
-            connection = value
         }
 
         fun execute(): RestVisionResult {
@@ -242,12 +245,14 @@ internal class RestVisionApiClient(
                 conn.doOutput = true
                 conn.sslSocketFactory = VisionTlsSocketFactory(conn.sslSocketFactory, socketTracker)
                 conn.setRequestProperty("Accept", "application/json")
+                conn.setRequestProperty("Connection", "close")
                 conn.setRequestProperty("Content-Type", if (provider.requestFormat == VisionRequestFormat.OPENAI_CHAT_COMPLETIONS)
                     "application/json; charset=utf-8" else "multipart/form-data; boundary=$boundary")
                 conn.setFixedLengthStreamingMode(request.size)
                 val binding = provider.credential
                 if (binding != null) {
                     try {
+                        checkCancelled()
                         secrets.resolve(provider).use { secret ->
                             secret.read { bytes ->
                                 if (bytes.size !in 1..4096 || bytes.any { it.toInt() !in 0x20..0x7e } || bytes.all { it == 0x20.toByte() } ||
@@ -255,6 +260,7 @@ internal class RestVisionApiClient(
                                 ) {
                                     throw IllegalArgumentException()
                                 }
+                                checkCancelled()
                                 // HttpsURLConnection requires an immutable String; never retained by this client.
                                 conn.setRequestProperty(binding.headerName,
                                     (if (binding.scheme == CredentialScheme.BEARER) "Bearer " else "") +
@@ -309,8 +315,12 @@ internal class RestVisionApiClient(
                 request?.fill(0)
                 response?.fill(0)
                 image.close()
+                val remaining = synchronized(resourceLock) {
+                    connection = null
+                    sockets.toList().also { sockets.clear() }
+                }
+                remaining.forEach { socket -> runCatching { socket.close() } }
                 runCatching { conn?.disconnect() }
-                synchronized(resourceLock) { connection = null; sockets.clear() }
             }
         }
 
@@ -375,21 +385,17 @@ internal class RestVisionApiClient(
                 }
                 text("{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:${format.mimeType};base64,")
                 // Encoding chunks to bytes avoids creating an immutable image data URI String.
-                val chunk = ByteArray(3 * 2048)
-                try {
-                    var offset = 0
-                    while (offset < image.size) {
-                        val count = minOf(chunk.size, image.size - offset)
-                        System.arraycopy(image, offset, chunk, 0, count)
-                        val slice = chunk.copyOf(count)
-                        val encoded = try { Base64.getEncoder().encode(slice) } finally { slice.fill(0) }
-                        try { out.write(encoded) } finally { encoded.fill(0) }
-                        offset += count
-                    }
-                } finally { chunk.fill(0) }
+                var offset = 0
+                while (offset < image.size) {
+                    val count = minOf(3 * 2048, image.size - offset)
+                    val slice = image.copyOfRange(offset, offset + count)
+                    val encoded = try { Base64.getEncoder().encode(slice) } finally { slice.fill(0) }
+                    try { out.write(encoded) } finally { encoded.fill(0) }
+                    offset += count
+                }
                 text("\"}}]}]}")
             } else {
-                text("--$boundary\r\nContent-Disposition: form-data; name=\"${config.fileFormFieldName}\"; filename=\"crop.${if (format == UploadImageFormat.PNG) "png" else "webp"}\"\r\nContent-Type: ${format.mimeType}\r\n\r\n")
+                text("--$boundary\r\nContent-Disposition: form-data; name=\"${config.fileFormFieldName}\"; filename=\"${format.uploadFilename}\"\r\nContent-Type: ${format.mimeType}\r\n\r\n")
                 out.write(image)
                 text("\r\n--$boundary--\r\n")
             }
