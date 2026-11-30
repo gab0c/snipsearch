@@ -75,7 +75,7 @@ class TextSearchSessionTest {
             override fun remove(done: () -> Unit) { callbacks.addLast(done) }
             override fun seed(origin: String, done: (Boolean) -> Unit) { callbacks.addLast { done(true) } }
             override fun clearStorage() = Unit
-        }, { false }, { 60_000L }, { System.currentTimeMillis() }, {})
+        }, { false }, { 60_000L }, { 1_000L }, {}, { 1_500L })
         val session = TextSearchSession(context, online = { true }, cookies = cookies)
         session.warm()
         val web = requireNotNull(session.webView)
@@ -102,7 +102,7 @@ class TextSearchSessionTest {
             override fun remove(done: () -> Unit) { callbacks.addLast(done) }
             override fun seed(origin: String, done: (Boolean) -> Unit) { callbacks.addLast { done(true) } }
             override fun clearStorage() = Unit
-        }, { false }, { 60_000L }, { System.currentTimeMillis() }, {})
+        }, { false }, { 60_000L }, { 1_000L }, {}, { 1_500L })
         val session = TextSearchSession(context, online = { online }, cookies = cookies)
         session.submit("synthetic offline")
         online = false

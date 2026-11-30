@@ -16,5 +16,5 @@ internal fun immediateCookies() = com.snipsearch.search.CookieSessionManager(
         override fun remove(done: () -> Unit) = done()
         override fun seed(origin: String, done: (Boolean) -> Unit) = done(true)
         override fun clearStorage() = Unit
-    }, { false }, { 60_000L }, { System.currentTimeMillis() }, {},
+    }, { false }, { 60_000L }, { 1_000L }, {}, { 1_500L },
 )
