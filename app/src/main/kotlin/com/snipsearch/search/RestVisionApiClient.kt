@@ -3,13 +3,17 @@ package com.snipsearch.search
 import android.os.Looper
 import com.snipsearch.security.KeystoreSecretCipher
 import com.snipsearch.security.SecretBytes
-import java.io.Closeable
+import java.io.IOException
 import java.io.InputStream
+import java.net.Socket
 import java.net.SocketException
 import java.net.URL
+import java.net.UnknownHostException
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
+import java.security.MessageDigest
 import java.util.Base64
+import java.util.Locale
 import java.util.UUID
 import javax.net.ssl.HttpsURLConnection
 
@@ -46,12 +50,43 @@ internal class KeystoreVisionSecretResolver(
     }
 
     companion object {
-        /** Use this exact AAD when encrypting: binds ref, destination, header and scheme. */
+        private const val AAD_DOMAIN = "snipsearch-rest-v2"
+
+        /**
+         * Use this exact AAD when encrypting: returns a versioned 32-byte SHA-256 digest over
+         * length-prefixed UTF-8 fields (domain, credential ref, canonical endpoint URL,
+         * lowercased header name, and scheme).
+         */
         fun associatedData(provider: SearchProviderConfig.RestVisionProvider): ByteArray {
             val binding = requireNotNull(provider.credential)
-            return listOf("snipsearch-rest-v1", binding.ref, provider.endpointUrl,
-                binding.headerName.lowercase(java.util.Locale.ROOT), binding.scheme.name)
-                .joinToString("\n").toByteArray(Charsets.UTF_8)
+            val digest = MessageDigest.getInstance("SHA-256")
+            val lenBuf = ByteArray(4)
+            val fields = arrayOf(
+                AAD_DOMAIN,
+                binding.ref,
+                provider.endpointUrl,
+                binding.headerName.lowercase(Locale.ROOT),
+                binding.scheme.name,
+            )
+            try {
+                for (field in fields) {
+                    val bytes = field.toByteArray(Charsets.UTF_8)
+                    try {
+                        val len = bytes.size
+                        lenBuf[0] = (len ushr 24).toByte()
+                        lenBuf[1] = (len ushr 16).toByte()
+                        lenBuf[2] = (len ushr 8).toByte()
+                        lenBuf[3] = len.toByte()
+                        digest.update(lenBuf)
+                        digest.update(bytes)
+                    } finally {
+                        bytes.fill(0)
+                    }
+                }
+                return digest.digest()
+            } finally {
+                lenBuf.fill(0)
+            }
         }
     }
 }
@@ -77,12 +112,21 @@ internal class RestVisionApiClient(
         provider: SearchProviderConfig.RestVisionProvider,
         image: UploadEncodedImage,
         prompt: String? = null,
-    ): Call = synchronized(lock) {
-        active?.close()
-        Call(provider, image, prompt).also { active = it }
+    ): Call {
+        val next = Call(provider, image, prompt)
+        val previous = synchronized(lock) {
+            active.also { active = next }
+        }
+        previous?.close()
+        return next
     }
 
-    override fun close() = synchronized(lock) { active?.close(); active = null }
+    override fun close() {
+        val previous = synchronized(lock) {
+            active.also { active = null }
+        }
+        previous?.close()
+    }
 
     inner class Call internal constructor(
         private val provider: SearchProviderConfig.RestVisionProvider,
@@ -93,34 +137,61 @@ internal class RestVisionApiClient(
         @Volatile private var cancelled = false
         private var executed = false
         private var connection: HttpsURLConnection? = null
-        private var stream: Closeable? = null
+        private val sockets = LinkedHashSet<Socket>()
+
+        private val socketTracker = object : TlsSocketTracker {
+            override fun checkNotCancelled() {
+                if (cancelled) throw IOException("Cancelled")
+            }
+
+            override fun track(socket: Socket) {
+                val shouldClose = synchronized(resourceLock) {
+                    if (cancelled) {
+                        true
+                    } else {
+                        sockets.add(socket)
+                        false
+                    }
+                }
+                if (shouldClose) {
+                    runCatching { socket.close() }
+                    throw IOException("Cancelled")
+                }
+            }
+
+            override fun untrack(socket: Socket) {
+                synchronized(resourceLock) {
+                    sockets.remove(socket)
+                }
+            }
+        }
 
         val isCurrent: Boolean get() = synchronized(lock) { active === this && !cancelled }
 
         override fun close() {
-            val resources = synchronized(resourceLock) {
+            val (conn, trackedSockets) = synchronized(resourceLock) {
                 cancelled = true
-                val pair = connection to stream
+                val pair = connection to sockets.toList()
                 connection = null
-                stream = null
+                sockets.clear()
                 pair
             }
-            // Disconnect first to unblock a concurrent read/write before closing its stream.
-            runCatching { resources.first?.disconnect() }
-            runCatching { resources.second?.close() }
+            // Close tracked sockets and disconnect outside locks to avoid lock-held blocking.
+            for (socket in trackedSockets) {
+                runCatching { socket.close() }
+            }
+            runCatching { conn?.disconnect() }
             image.close()
         }
 
         private fun checkCancelled() { if (cancelled) throw Cancelled() }
 
         private fun attach(value: HttpsURLConnection) = synchronized(resourceLock) {
-            if (cancelled) { value.disconnect(); throw Cancelled() }
+            if (cancelled) {
+                runCatching { value.disconnect() }
+                throw Cancelled()
+            }
             connection = value
-        }
-
-        private fun attach(value: Closeable) = synchronized(resourceLock) {
-            if (cancelled) { value.close(); throw Cancelled() }
-            stream = value
         }
 
         fun execute(): RestVisionResult {
@@ -136,15 +207,29 @@ internal class RestVisionApiClient(
                 checkCancelled()
                 if (isMainThread()) return failure(RestVisionError.MAIN_THREAD)
                 if (ProviderValidator.validate(provider, allowReservedIds = true).isNotEmpty() ||
-                    image.width !in 1..8192 || image.height !in 1..8192 || image.size !in 1..MAX_IMAGE_BYTES ||
-                    (prompt != null && (prompt.length > MAX_PROMPT_CHARS ||
-                        !ProviderEndpointPolicy.isWellFormedUtf16(prompt) ||
-                        prompt.any { Character.isISOControl(it) && it != '\n' && it != '\t' })) ||
-                    (prompt != null && provider.requestFormat != VisionRequestFormat.OPENAI_CHAT_COMPLETIONS)
+                    image.width !in 1..8192 || image.height !in 1..8192 || image.size !in 1..MAX_IMAGE_BYTES
                 ) return failure(RestVisionError.INVALID_INPUT)
+                val normalizedPrompt = if (prompt == null) {
+                    null
+                } else {
+                    if (prompt.length > MAX_PROMPT_CHARS || !ProviderEndpointPolicy.isWellFormedUtf16(prompt)) {
+                        return failure(RestVisionError.INVALID_INPUT)
+                    }
+                    val lfPrompt = prompt.replace("\r\n", "\n").replace("\r", "\n")
+                    if (lfPrompt.isBlank()) {
+                        null
+                    } else {
+                        if (lfPrompt.any { Character.isISOControl(it) && it != '\n' && it != '\t' } ||
+                            provider.requestFormat != VisionRequestFormat.OPENAI_CHAT_COMPLETIONS
+                        ) {
+                            return failure(RestVisionError.INVALID_INPUT)
+                        }
+                        lfPrompt
+                    }
+                }
                 pixels = image.detachBytes() ?: return failure(RestVisionError.INVALID_INPUT)
                 val boundary = "snipsearch-${UUID.randomUUID()}"
-                request = requestBody(provider, pixels, image.format, prompt, boundary)
+                request = requestBody(provider, pixels, image.format, normalizedPrompt, boundary)
                 pixels.fill(0)
                 checkCancelled()
                 conn = connections(URL(provider.endpointUrl))
@@ -155,7 +240,7 @@ internal class RestVisionApiClient(
                 conn.useCaches = false
                 conn.requestMethod = "POST"
                 conn.doOutput = true
-                conn.sslSocketFactory = VisionTlsSocketFactory(conn.sslSocketFactory)
+                conn.sslSocketFactory = VisionTlsSocketFactory(conn.sslSocketFactory, socketTracker)
                 conn.setRequestProperty("Accept", "application/json")
                 conn.setRequestProperty("Content-Type", if (provider.requestFormat == VisionRequestFormat.OPENAI_CHAT_COMPLETIONS)
                     "application/json; charset=utf-8" else "multipart/form-data; boundary=$boundary")
@@ -165,7 +250,9 @@ internal class RestVisionApiClient(
                     try {
                         secrets.resolve(provider).use { secret ->
                             secret.read { bytes ->
-                                if (bytes.size !in 1..4096 || bytes.any { it.toInt() !in 0x20..0x7e } || bytes.all { it == 0x20.toByte() }) {
+                                if (bytes.size !in 1..4096 || bytes.any { it.toInt() !in 0x20..0x7e } || bytes.all { it == 0x20.toByte() } ||
+                                    (binding.scheme == CredentialScheme.BEARER && bytes.any { it == 0x20.toByte() })
+                                ) {
                                     throw IllegalArgumentException()
                                 }
                                 // HttpsURLConnection requires an immutable String; never retained by this client.
@@ -179,7 +266,7 @@ internal class RestVisionApiClient(
                     }
                 }
                 checkCancelled()
-                conn.outputStream.also { attach(it) }.use { out ->
+                conn.outputStream.use { out ->
                     var offset = 0
                     while (offset < request.size) {
                         checkCancelled()
@@ -194,7 +281,7 @@ internal class RestVisionApiClient(
                 if (status in 300..399) return failure(RestVisionError.HTTP_REDIRECT)
                 if (status !in 200..299) return failure(RestVisionError.HTTP_STATUS)
                 if (conn.contentLengthLong > MAX_RESPONSE_BYTES) return failure(RestVisionError.RESPONSE_TOO_LARGE)
-                response = conn.inputStream.also { attach(it) }.use { readResponse(it) }
+                response = conn.inputStream.use { readResponse(it) }
                 checkCancelled()
                 val decoded = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
                     .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(response)).toString()
@@ -213,6 +300,8 @@ internal class RestVisionApiClient(
                 return failure(RestVisionError.NETWORK_UNAVAILABLE)
             } catch (_: SocketException) {
                 return failure(RestVisionError.NETWORK_UNAVAILABLE)
+            } catch (_: UnknownHostException) {
+                return failure(RestVisionError.NETWORK_UNAVAILABLE)
             } catch (_: Exception) {
                 return failure(RestVisionError.TRANSPORT)
             } finally {
@@ -221,7 +310,7 @@ internal class RestVisionApiClient(
                 response?.fill(0)
                 image.close()
                 runCatching { conn?.disconnect() }
-                synchronized(resourceLock) { connection = null; stream = null }
+                synchronized(resourceLock) { connection = null; sockets.clear() }
             }
         }
 
@@ -255,6 +344,7 @@ internal class RestVisionApiClient(
         const val MAX_RESPONSE_BYTES = StrictJson.MAX_INPUT_CHARS
         const val MAX_PROMPT_CHARS = 4000
         private const val MAX_REQUEST_BYTES = 12 * 1024 * 1024
+        private val PATH_TOKEN_REGEX = Regex("[A-Za-z_][A-Za-z0-9_]*|\\[[0-9]+\\]")
 
         private fun requestBody(
             config: SearchProviderConfig.RestVisionProvider,
@@ -310,7 +400,7 @@ internal class RestVisionApiClient(
             val path = if (config.requestFormat == VisionRequestFormat.OPENAI_CHAT_COMPLETIONS)
                 "choices[0].message.content" else requireNotNull(config.jsonRedirectPath)
             var value: JsonValue? = root
-            for (token in Regex("[A-Za-z_][A-Za-z0-9_]*|\\[[0-9]+\\]").findAll(path)) {
+            for (token in PATH_TOKEN_REGEX.findAll(path)) {
                 val part = token.value
                 value = if (part.startsWith('[')) {
                     (value as? JsonValue.JArray)?.items?.getOrNull(part.drop(1).dropLast(1).toInt())

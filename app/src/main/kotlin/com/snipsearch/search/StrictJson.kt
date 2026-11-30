@@ -114,15 +114,31 @@ internal object StrictJson {
         out.append('"')
     }
 
+    /** Maximum nesting of objects and arrays for response payloads. */
+    const val MAX_RESPONSE_DEPTH = 16
+
+    /** Maximum decoded string length for response payloads. */
+    const val MAX_RESPONSE_STRING_CHARS = MAX_INPUT_CHARS
+
     /** Response metadata numbers are syntax-checked but discarded; only string results are consumed. */
     fun parseResponse(text: String): JsonValue {
         if (text.length > MAX_INPUT_CHARS) {
             throw StrictJsonException(ProviderConfigErrorCode.INPUT_TOO_LARGE, "The input exceeds the maximum size.")
         }
-        return Parser(text, responseNumbers = true).parse()
+        return Parser(
+            text = text,
+            maxDepth = MAX_RESPONSE_DEPTH,
+            maxStringChars = MAX_RESPONSE_STRING_CHARS,
+            responseNumbers = true,
+        ).parse()
     }
 
-    private class Parser(private val text: String, private val responseNumbers: Boolean = false) {
+    private class Parser(
+        private val text: String,
+        private val maxDepth: Int = MAX_DEPTH,
+        private val maxStringChars: Int = MAX_STRING_CHARS,
+        private val responseNumbers: Boolean = false,
+    ) {
         private var i = 0
 
         fun parse(): JsonValue {
@@ -139,7 +155,7 @@ internal object StrictJson {
             return when (val ch = text[i]) {
                 '{', '[' -> {
                     val next = depth + 1
-                    if (next > MAX_DEPTH) {
+                    if (next > maxDepth) {
                         fail(ProviderConfigErrorCode.NESTING_TOO_DEEP, "The JSON nesting is too deep.")
                     }
                     if (ch == '{') parseObject(next) else parseArray(next)
@@ -224,11 +240,37 @@ internal object StrictJson {
         }
 
         private fun parseResponseNumber(): JsonValue {
-            val match = Regex("-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?").find(text, i)
-            if (match == null || match.range.first != i || match.value.length > 128) {
+            val start = i
+            if (i < text.length && text[i] == '-') i += 1
+            if (i >= text.length) fail(ProviderConfigErrorCode.MALFORMED_JSON, "Invalid response number.")
+            if (text[i] == '0') {
+                i += 1
+                if (i < text.length && isAsciiDigit(text[i])) {
+                    fail(ProviderConfigErrorCode.MALFORMED_JSON, "Invalid response number.")
+                }
+            } else if (text[i] in '1'..'9') {
+                while (i < text.length && isAsciiDigit(text[i])) i += 1
+            } else {
                 fail(ProviderConfigErrorCode.MALFORMED_JSON, "Invalid response number.")
             }
-            i = match.range.last + 1
+            if (i < text.length && text[i] == '.') {
+                i += 1
+                if (i >= text.length || !isAsciiDigit(text[i])) {
+                    fail(ProviderConfigErrorCode.MALFORMED_JSON, "Invalid response number.")
+                }
+                while (i < text.length && isAsciiDigit(text[i])) i += 1
+            }
+            if (i < text.length && (text[i] == 'e' || text[i] == 'E')) {
+                i += 1
+                if (i < text.length && (text[i] == '+' || text[i] == '-')) i += 1
+                if (i >= text.length || !isAsciiDigit(text[i])) {
+                    fail(ProviderConfigErrorCode.MALFORMED_JSON, "Invalid response number.")
+                }
+                while (i < text.length && isAsciiDigit(text[i])) i += 1
+            }
+            if (i - start > 128) {
+                fail(ProviderConfigErrorCode.MALFORMED_JSON, "Invalid response number.")
+            }
             return JsonValue.JNull
         }
 
@@ -275,7 +317,7 @@ internal object StrictJson {
                         if (!ProviderEndpointPolicy.isWellFormedUtf16(value)) {
                             fail(ProviderConfigErrorCode.MALFORMED_TEXT, "The text is not well-formed.")
                         }
-                        if (value.length > MAX_STRING_CHARS) {
+                        if (value.length > maxStringChars) {
                             fail(ProviderConfigErrorCode.VALUE_TOO_LONG, "The field value exceeds the maximum length.")
                         }
                         return value

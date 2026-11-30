@@ -1,16 +1,22 @@
 package com.snipsearch.search
 
+import com.snipsearch.security.KeystoreSecretCipher
 import com.snipsearch.security.SecretBytes
+import com.snipsearch.security.SecretTestKeyBackend
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.net.Socket
 import java.net.SocketException
 import java.net.URL
+import java.net.UnknownHostException
 import java.security.cert.Certificate
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -226,7 +232,7 @@ class RestVisionApiClientTest {
     @Test fun aadBindsCredentialToDestinationAndPlacement() {
         val base = config().copy(credential = CredentialBinding("key"))
         val aad = KeystoreVisionSecretResolver.associatedData(base)
-        assertTrue(String(aad).startsWith("snipsearch-rest-v1\nkey\nhttps://"))
+        assertEquals(32, aad.size)
         for (changed in listOf(base.copy(endpointUrl = "https://other.example.com/v1"),
             base.copy(credential = CredentialBinding("other")),
             base.copy(credential = CredentialBinding("key", "X-Key")),
@@ -255,8 +261,131 @@ class RestVisionApiClientTest {
             assertEquals(JsonValue.JNull, StrictJson.parseResponse(number))
             try { StrictJson.parse(number); fail("configuration accepted number") } catch (_: StrictJsonException) { }
         }
-        for (number in listOf("01", "1.", "1e", "--1", "+1", "NaN")) {
+        for (number in listOf("01", "1.", "1e", "--1", "+1", "NaN", "1e+", "-", "0.")) {
             try { StrictJson.parseResponse(number); fail("invalid number accepted") } catch (_: StrictJsonException) { }
+        }
+    }
+
+    @Test fun responseJsonAllowsLongStringsAndDepthUpTo16WhileConfigStaysStrict() {
+        val longText = "a".repeat(5000)
+        val responseJson = """{"choices":[{"message":{"content":"$longText"}}]}"""
+        val parsed = StrictJson.parseResponse(responseJson) as JsonValue.JObject
+        assertNotNull(parsed.members["choices"])
+        try { StrictJson.parse(responseJson); fail("config should reject >4096") } catch (_: StrictJsonException) { }
+
+        // Depth 7 (e.g. nested annotations/logprobs)
+        val depth7 = """{"a":{"b":{"c":{"d":{"e":{"f":{"g":"ok"}}}}}}}"""
+        assertNotNull(StrictJson.parseResponse(depth7))
+        try { StrictJson.parse(depth7); fail("config should reject depth 7") } catch (_: StrictJsonException) { }
+
+        // Depth 17 rejected in response
+        val depth17 = "{".repeat(17) + "}" .repeat(17)
+        try { StrictJson.parseResponse(depth17); fail("response should reject depth 17") } catch (_: StrictJsonException) { }
+    }
+
+    @Test fun unknownHostMapsToNetworkUnavailableAndRespectsCancellation() {
+        val conn = Fake(chat).apply { onConnectThrow = UnknownHostException("offline") }
+        assertFailure(RestVisionError.NETWORK_UNAVAILABLE, client(conn).newCall(config(), image()).execute())
+
+        lateinit var call: RestVisionApiClient.Call
+        val cancelConn = Fake(chat).apply {
+            onGetOutputStream = { call.close() }
+        }
+        call = client(cancelConn).newCall(config(), image())
+        assertFailure(RestVisionError.CANCELLED, call.execute())
+    }
+
+    @Test fun promptNormalizationBearerWhitespaceAndAcceptHeader() {
+        // Blank prompt normalized to absent (works on multipart too)
+        val mpConn = Fake("""{"data":{"items":[{"url":"https://results.example.com/ok"}]}}""")
+        assertEquals(
+            RestVisionResult.Redirect("https://results.example.com/ok"),
+            client(mpConn).newCall(multipart(), image(), "   \r\n\t  ").execute(),
+        )
+
+        // CRLF -> LF in chat prompt
+        val chatConn = Fake(chat)
+        assertEquals(
+            RestVisionResult.Text("A result"),
+            client(chatConn).newCall(config(), image(), "line1\r\nline2").execute(),
+        )
+        assertTrue(chatConn.sent.toString("UTF-8").contains("line1\\nline2"))
+
+        // Bearer whitespace rejected
+        val bearerProvider = config().copy(credential = CredentialBinding("key", "Authorization", CredentialScheme.BEARER))
+        val bearerConn = Fake(chat)
+        assertFailure(
+            RestVisionError.CREDENTIAL_UNAVAILABLE,
+            client(bearerConn, VisionSecretResolver { SecretBytes.adopt("tok en".toByteArray()) })
+                .newCall(bearerProvider, image()).execute(),
+        )
+
+        // Accept header forbidden
+        val acceptProvider = config().copy(credential = CredentialBinding("key", "Accept", CredentialScheme.RAW))
+        assertTrue(ProviderValidator.validate(acceptProvider, allowReservedIds = true).isNotEmpty())
+        assertFailure(RestVisionError.INVALID_INPUT, client(Fake(chat)).newCall(acceptProvider, image()).execute())
+    }
+
+    @Test fun keystoreAssociatedDataDigestAndRoundTrip() {
+        val longUrl = "https://api.example.com/v1/vision?" + "q=".padEnd(1500, 'a')
+        val provider = config().copy(
+            endpointUrl = longUrl,
+            credential = CredentialBinding("ref-1", "Authorization", CredentialScheme.BEARER),
+        )
+        val aad = KeystoreVisionSecretResolver.associatedData(provider)
+        assertEquals(32, aad.size)
+
+        val cipher = KeystoreSecretCipher(SecretTestKeyBackend(), strongBoxAvailable = { false })
+        val envelope = cipher.encrypt(SecretBytes.adopt("secret-token".toByteArray()), aad)
+        val resolver = KeystoreVisionSecretResolver(cipher) { if (it == "ref-1") envelope else null }
+        resolver.resolve(provider).use { resolved ->
+            resolved.read { bytes -> assertEquals("secret-token", String(bytes, Charsets.US_ASCII)) }
+        }
+
+        // Wrong AAD (changed endpoint) fails
+        val wrongProvider = provider.copy(endpointUrl = longUrl + "b")
+        try {
+            resolver.resolve(wrongProvider)
+            fail("expected AAD mismatch")
+        } catch (_: Exception) {
+        }
+    }
+
+    @Test fun tlsSocketTrackerCancelsDuringLayeringAndRejectsAfterCancel() {
+        val cancelledFlags = booleanArrayOf(false)
+        val tracked = mutableListOf<Socket>()
+        val tracker = object : TlsSocketTracker {
+            override fun checkNotCancelled() { if (cancelledFlags[0]) throw IOException("Cancelled") }
+            override fun track(socket: Socket) {
+                if (cancelledFlags[0]) {
+                    socket.close()
+                    throw IOException("Cancelled")
+                }
+                tracked += socket
+            }
+            override fun untrack(socket: Socket) { tracked.remove(socket) }
+        }
+        val underlying = Socket()
+        val delegate = object : SSLSocketFactory() {
+            override fun getDefaultCipherSuites() = emptyArray<String>()
+            override fun getSupportedCipherSuites() = emptyArray<String>()
+            override fun createSocket(s: Socket, host: String, port: Int, autoClose: Boolean): Socket {
+                assertTrue(tracked.contains(s))
+                cancelledFlags[0] = true
+                return SSLContext.getDefault().socketFactory.createSocket()
+            }
+            override fun createSocket() = throw UnsupportedOperationException()
+            override fun createSocket(host: String, port: Int) = throw UnsupportedOperationException()
+            override fun createSocket(host: String, port: Int, local: java.net.InetAddress, localPort: Int) = throw UnsupportedOperationException()
+            override fun createSocket(host: java.net.InetAddress, port: Int) = throw UnsupportedOperationException()
+            override fun createSocket(host: java.net.InetAddress, port: Int, local: java.net.InetAddress, localPort: Int) = throw UnsupportedOperationException()
+        }
+        val factory = VisionTlsSocketFactory(delegate, tracker)
+        try {
+            factory.createSocket(underlying, "api.example.com", 443, true)
+            fail("expected cancellation")
+        } catch (_: IOException) {
+            assertTrue(underlying.isClosed)
         }
     }
 
@@ -276,14 +405,20 @@ class RestVisionApiClientTest {
         var onWrite: () -> Unit = {}
         var onRead: () -> Unit = {}
         var onDisconnect: () -> Unit = {}
-        override fun getOutputStream(): OutputStream = object : OutputStream() {
-            override fun write(b: Int) { sent.write(b) }
-            override fun write(b: ByteArray, off: Int, len: Int) {
-                writtenArrays += b
-                sent.write(b, off, len)
-                onWrite()
+        var onGetOutputStream: () -> Unit = {}
+        var onConnectThrow: Exception? = null
+        override fun getOutputStream(): OutputStream {
+            onConnectThrow?.let { throw it }
+            onGetOutputStream()
+            return object : OutputStream() {
+                override fun write(b: Int) { sent.write(b) }
+                override fun write(b: ByteArray, off: Int, len: Int) {
+                    writtenArrays += b
+                    sent.write(b, off, len)
+                    onWrite()
+                }
+                override fun close() { outputClosed = true }
             }
-            override fun close() { outputClosed = true }
         }
         override fun getInputStream(): InputStream {
             inputOpens++

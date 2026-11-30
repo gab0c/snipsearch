@@ -43,6 +43,7 @@ internal object ProviderValidator {
         "trailer",
         "origin",
         "referer",
+        "accept",
         "accept-encoding",
         "user-agent",
         "via",
