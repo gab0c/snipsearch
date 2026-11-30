@@ -114,7 +114,15 @@ internal object StrictJson {
         out.append('"')
     }
 
-    private class Parser(private val text: String) {
+    /** Response metadata numbers are syntax-checked but discarded; only string results are consumed. */
+    fun parseResponse(text: String): JsonValue {
+        if (text.length > MAX_INPUT_CHARS) {
+            throw StrictJsonException(ProviderConfigErrorCode.INPUT_TOO_LARGE, "The input exceeds the maximum size.")
+        }
+        return Parser(text, responseNumbers = true).parse()
+    }
+
+    private class Parser(private val text: String, private val responseNumbers: Boolean = false) {
         private var i = 0
 
         fun parse(): JsonValue {
@@ -140,7 +148,7 @@ internal object StrictJson {
                 't' -> literal("true", JsonValue.JBool(true))
                 'f' -> literal("false", JsonValue.JBool(false))
                 'n' -> literal("null", JsonValue.JNull)
-                in '0'..'9' -> parseNumber()
+                in '0'..'9', '-' -> if (responseNumbers) parseResponseNumber() else parseNumber()
                 else -> fail(ProviderConfigErrorCode.MALFORMED_JSON, "Malformed JSON at offset $i.")
             }
         }
@@ -213,6 +221,15 @@ internal object StrictJson {
                     else -> fail(ProviderConfigErrorCode.MALFORMED_JSON, "Malformed JSON at offset $i.")
                 }
             }
+        }
+
+        private fun parseResponseNumber(): JsonValue {
+            val match = Regex("-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?").find(text, i)
+            if (match == null || match.range.first != i || match.value.length > 128) {
+                fail(ProviderConfigErrorCode.MALFORMED_JSON, "Invalid response number.")
+            }
+            i = match.range.last + 1
+            return JsonValue.JNull
         }
 
         private fun parseNumber(): JsonValue.JInt {

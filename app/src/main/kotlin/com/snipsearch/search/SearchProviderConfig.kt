@@ -1,9 +1,8 @@
 package com.snipsearch.search
 
 /**
- * Schema-only foundation for search providers. Transport (embedded browser form upload,
- * REST client), settings persistence, credential cipher, and UI wiring are deferred.
- * Nothing in this package performs network I/O or navigation.
+ * Declarative foundation for search providers. Configurations themselves perform no I/O.
+ * REST execution is explicit through RestVisionApiClient; UI wiring is independent.
  */
 
 /** What a configured provider can do once its transport exists. */
@@ -16,7 +15,7 @@ internal enum class ProviderCapability {
     MULTIMODAL_PROMPT,
 }
 
-/** Wire shape of a deferred REST vision call. */
+/** Wire shape of a REST vision call. */
 internal enum class VisionRequestFormat {
     /** JSON chat-completions body with image content. */
     OPENAI_CHAT_COMPLETIONS,
@@ -24,7 +23,7 @@ internal enum class VisionRequestFormat {
     MULTIPART_REDIRECT_JSON,
 }
 
-/** How a stored secret is placed in the deferred request header. */
+/** How a stored secret is placed in the request header. */
 internal enum class CredentialScheme {
     /** Prefix the secret with a bearer scheme. */
     BEARER,
@@ -91,7 +90,7 @@ internal sealed interface SearchProviderConfig {
             get() = ProviderEndpointPolicy.originOf(uploadEndpointUrl)
     }
 
-    /** Mode 2 (AGENTS.md §4.1): scoped HTTPS REST/JSON vision API. Transport deferred. */
+    /** Mode 2 (AGENTS.md §4.1): scoped HTTPS REST/JSON vision API via RestVisionApiClient. */
     data class RestVisionProvider(
         override val id: String,
         override val displayName: String,
