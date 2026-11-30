@@ -86,6 +86,90 @@ class BrowserLinkLauncherTest {
         session.close()
     }
 
+    @Test fun searchEngineNavigationsStayInEmbeddedWebViewWithoutLaunchingCustomTab() {
+        val launches = mutableListOf<Intent>()
+        val context = object : ContextWrapper(app) {
+            override fun startActivity(intent: Intent) { launches += intent }
+        }
+        val session = TextSearchSession(context, online = { true })
+        session.submit("initial query")
+        val web = requireNotNull(session.webView)
+        val client = shadowOf(web).webViewClient
+        val embeddedRequests = listOf(
+            "https://www.google.com/search?q=modified+query",
+            "https://www.google.com/search?q=modified&udm=2",
+            "https://consent.google.com/m",
+            "https://sorry.google.com/sorry/index",
+        )
+        for (url in embeddedRequests) {
+            val req = request(gesture = true, redirect = false, mainFrame = true, method = "GET", uri = Uri.parse(url))
+            assertFalse(url, client.shouldOverrideUrlLoading(web, req))
+            assertNull(url, client.shouldInterceptRequest(web, req))
+        }
+        assertTrue(launches.isEmpty())
+        assertEquals(TextSearchPolicy.googleUrl("initial query"), session.target)
+        session.close()
+    }
+
+    @Test fun userClickedNonSearchAndGoogleOutboundLinksOpenCustomTabWithResolvedTarget() {
+        val cases = listOf(
+            "https://example.org/article" to "https://example.org/article",
+            "https://maps.google.com/maps?q=cafe" to "https://maps.google.com/maps?q=cafe",
+            "https://www.google.com/url?q=https%3A%2F%2Fexample.org%2Farticle&sa=U" to "https://example.org/article",
+            "https://www.google.com/url?q=&url=https%3A%2F%2Fexample.org%2Fsearch%3Fq%3Da%2Bb" to "https://example.org/search?q=a+b",
+            "https://www.google.com/aclk?sa=L&adurl=https%3A%2F%2Fshop.example.org%2Fitem" to "https://shop.example.org/item",
+            "https://www.google.com/amp/s/example.org/article" to "https://www.google.com/amp/s/example.org/article",
+            "https://www.google.com/maps/place/Cafe" to "https://www.google.com/maps/place/Cafe",
+        )
+        for ((clickedUrl, expectedTarget) in cases) {
+            val launches = mutableListOf<Intent>()
+            val context = object : ContextWrapper(app) {
+                override fun startActivity(intent: Intent) { launches += intent }
+            }
+            val session = TextSearchSession(context, online = { true })
+            session.submit("initial query")
+            val web = requireNotNull(session.webView)
+            val client = shadowOf(web).webViewClient
+            val req = request(gesture = true, redirect = false, mainFrame = true, method = "GET", uri = Uri.parse(clickedUrl))
+            assertTrue(clickedUrl, client.shouldOverrideUrlLoading(web, req))
+            assertEquals(clickedUrl, 1, launches.size)
+            assertEquals(clickedUrl, Uri.parse(expectedTarget), launches.single().data)
+            assertTrue(clickedUrl, launches.single().hasExtra(BrowserLinkLauncher.SESSION))
+            session.close()
+        }
+    }
+
+    @Test fun nonGestureRedirectPostAndUnsafeOutboundLinksAreBlockedWithoutLaunching() {
+        val launches = mutableListOf<Intent>()
+        val context = object : ContextWrapper(app) {
+            override fun startActivity(intent: Intent) { launches += intent }
+        }
+        val session = TextSearchSession(context, online = { true })
+        session.submit("initial query")
+        val web = requireNotNull(session.webView)
+        val client = shadowOf(web).webViewClient
+        val outboundWrapper = Uri.parse("https://www.google.com/url?q=https%3A%2F%2Fexample.org%2Farticle")
+        val blockedRequests = listOf(
+            request(gesture = false, uri = clicked),
+            request(redirect = true, uri = clicked),
+            request(method = "POST", uri = clicked),
+            request(gesture = false, uri = outboundWrapper),
+            request(redirect = true, uri = outboundWrapper),
+            request(method = "POST", uri = outboundWrapper),
+        )
+        for (req in blockedRequests) {
+            assertTrue(client.shouldOverrideUrlLoading(web, req))
+            assertNotNull(client.shouldInterceptRequest(web, req))
+        }
+        for (badUrl in listOf("https://www.google.com/url?q=javascript:alert(1)", "intent://bad")) {
+            val badReq = request(gesture = true, redirect = false, mainFrame = true, method = "GET", uri = Uri.parse(badUrl))
+            assertTrue(badUrl, client.shouldOverrideUrlLoading(web, badReq))
+            assertNotNull(badUrl, client.shouldInterceptRequest(web, badReq))
+        }
+        assertTrue(launches.isEmpty())
+        session.close()
+    }
+
     private fun request(gesture: Boolean = true, redirect: Boolean = false, mainFrame: Boolean = true, method: String = "GET", uri: Uri? = null) = object : WebResourceRequest {
         override fun getUrl() = uri ?: if (!gesture || redirect || method == "POST") android.net.Uri.parse("https://www.google.com/search?q=next") else clicked
         override fun isForMainFrame() = mainFrame
