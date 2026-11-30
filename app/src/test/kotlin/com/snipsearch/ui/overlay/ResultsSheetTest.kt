@@ -45,7 +45,7 @@ class ResultsSheetTest {
     private class Fixture(online: Boolean = true) {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         val page = Page(activity)
-        val session = TextSearchSession(activity, online = { online }, createWebView = { page })
+        val session = TextSearchSession(activity, cookies = immediateCookies(), online = { online }, createWebView = { page })
         var dismissals = 0
         val sheet: ResultsSheet
         private var time = 1000L
@@ -69,6 +69,23 @@ class ResultsSheetTest {
             event.recycle()
         }
         fun idle() { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300)) }
+    }
+
+    @Test fun clearButtonReceivesHeaderTapAndRevokesPageWithoutReload() {
+        val f = Fixture()
+        val column = f.sheet.getChildAt(0) as android.view.ViewGroup
+        val header = column.getChildAt(0) as android.view.ViewGroup
+        val clear = header.getChildAt(1)
+        assertTrue(clear.isEnabled)
+        val x = (clear.left + clear.right) / 2f
+        val y = f.sheet.sheetOffset + header.height / 2f
+        f.touch(MotionEvent.ACTION_DOWN, y, x)
+        f.touch(MotionEvent.ACTION_UP, y, x)
+        f.idle() // View posts touch-triggered performClick on the main looper.
+        assertTrue(f.page.settings.blockNetworkLoads)
+        assertEquals(1, f.page.loads)
+        assertEquals(ResultsPaneMode.REDUCED, f.sheet.mode)
+        f.session.close()
     }
 
     @Test fun reducedTapReachesPageBeforeExpansionAndDoesNotReload() {

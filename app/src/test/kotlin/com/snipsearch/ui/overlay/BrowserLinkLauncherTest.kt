@@ -64,7 +64,7 @@ class BrowserLinkLauncherTest {
         val context = object : ContextWrapper(app) {
             override fun startActivity(intent: Intent) { launches += intent }
         }
-        val session = TextSearchSession(context, online = { true })
+        val session = TextSearchSession(context, cookies = immediateCookies(), online = { true })
         session.warm()
         val web = requireNotNull(session.webView)
         val client = shadowOf(web).webViewClient
@@ -91,7 +91,7 @@ class BrowserLinkLauncherTest {
         val context = object : ContextWrapper(app) {
             override fun startActivity(intent: Intent) { launches += intent }
         }
-        val session = TextSearchSession(context, online = { true })
+        val session = TextSearchSession(context, cookies = immediateCookies(), online = { true })
         session.submit("initial query")
         val web = requireNotNull(session.webView)
         val client = shadowOf(web).webViewClient
@@ -126,7 +126,7 @@ class BrowserLinkLauncherTest {
             val context = object : ContextWrapper(app) {
                 override fun startActivity(intent: Intent) { launches += intent }
             }
-            val session = TextSearchSession(context, online = { true })
+            val session = TextSearchSession(context, cookies = immediateCookies(), online = { true })
             session.submit("initial query")
             val web = requireNotNull(session.webView)
             val client = shadowOf(web).webViewClient
@@ -144,7 +144,7 @@ class BrowserLinkLauncherTest {
         val context = object : ContextWrapper(app) {
             override fun startActivity(intent: Intent) { launches += intent }
         }
-        val session = TextSearchSession(context, online = { true })
+        val session = TextSearchSession(context, cookies = immediateCookies(), online = { true })
         session.submit("initial query")
         val web = requireNotNull(session.webView)
         val client = shadowOf(web).webViewClient

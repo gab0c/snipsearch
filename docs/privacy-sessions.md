@@ -1,0 +1,45 @@
+# Cookie sessions
+
+Open **SnipSearch Privacy** from the launcher to choose Smart Retention (default,
+30 minute idle timeout, configurable from 1 minute to 24 hours) or Strict Ephemeral
+mode. Upload confirmation defaults to enabled. These controls share the nonsecret
+`snipsearch_settings` preferences file. No query, screen text, image, URL, or
+credential is stored there.
+
+Smart Retention keeps CAPTCHA cookies between searches. Last-use metadata survives
+process restart. Before the next authorized network load, expired or missing
+metadata, or a clock rollback, causes cleanup. Expiry is enforced before reuse;
+it does not schedule background work while the app is stopped. Strict mode clears
+cookies, WebStorage and each registered WebView's cache on hide. Changing modes
+revokes all current gates and clears global state. Clear Session also revokes all
+views and requires another explicit search action to continue.
+
+## WebView integration
+
+Use the process singleton `CookieSessionManager.get(context)` on the main thread.
+Do not create a second manager for another WebView: Android cookie and WebStorage
+state is process-wide.
+
+1. Construct a hardened WebView with network loads blocked. Register `block`,
+   `clearCache`, and `unblock` callbacks. `block` must revoke the request-interception
+   gate, set `blockNetworkLoads=true` and stop loading. `unblock` may restore that
+   gate but must not submit or upload again.
+2. Only after explicit user action call `session.authorize(providerOrigin) { ... }`.
+   The callback can enable network loads and execute the requested navigation or
+   upload. It runs once for that request, after all prior cleanup and any approved
+   Google consent seeding complete. Origins outside the exact Google allowlist
+   receive no consent cookie.
+3. Call `session.close()` before destroying its WebView on hide/disposal. If no
+   WebView was constructed, call `manager.onHide()` once for that lifecycle.
+4. Read `manager.busy` for the Clear Session button's enabled state. The manager
+   exposes observable Compose state; disable the action while a barrier is pending.
+
+A newer request supersedes an older pending callback. Clear or a mode change
+invalidates all pending callbacks. Strict hide pauses other views and places their
+pending requests behind cleanup. Views whose explicit request already completed
+receive only `unblock` after cleanup/seed, never a repeated upload/navigation.
+A failed seed leaves its network gate closed. Delayed callbacks cannot bypass a
+newer generation or append cookie writes after the cleanup that invalidated them.
+
+The standalone visual bridge is not wired here; its owner should use these hooks
+when integrating the shared process cookie policy.

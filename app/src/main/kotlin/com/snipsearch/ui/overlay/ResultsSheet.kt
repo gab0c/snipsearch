@@ -33,6 +33,12 @@ internal class ResultsSheet(
     private val sheet = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val header = FrameLayout(context)
     private val grip = View(context)
+    private val clear = TextView(context).apply {
+        setText(R.string.privacy_clear_session)
+        gravity = Gravity.CENTER
+        setPadding(dp(12), 0, dp(12), 0)
+        setOnClickListener { session.clearSession() }
+    }
     private val body = FrameLayout(context)
     private val failure = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val message = TextView(context).apply { setText(R.string.overlay_search_unavailable); setPadding(dp(16), dp(16), dp(16), dp(8)) }
@@ -69,7 +75,8 @@ internal class ResultsSheet(
         // Keyboard/accessibility activation expands the pane without introducing visible controls.
         header.setOnClickListener { settle(if (mode == ResultsPaneMode.REDUCED) ResultsPaneMode.FULL else ResultsPaneMode.REDUCED) }
         header.addView(grip, LayoutParams(dp(40), dp(4), Gravity.CENTER))
-        sheet.addView(header, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(32)))
+        header.addView(clear, LayoutParams(LayoutParams.WRAP_CONTENT, dp(48), Gravity.END))
+        sheet.addView(header, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(48)))
         sheet.addView(body, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         failure.addView(message)
         failure.addView(browser)
@@ -83,6 +90,9 @@ internal class ResultsSheet(
         grip.background = GradientDrawable().apply { setColor(foreground); cornerRadius = dp(2).toFloat() }
         message.setTextColor(foreground)
         browser.setTextColor(link)
+        clear.setTextColor(link)
+        clear.isEnabled = session.canClearSession
+        clear.alpha = if (clear.isEnabled) 1f else .4f
         session.renderInto(body, failure)
     }
 
@@ -144,7 +154,10 @@ internal class ResultsSheet(
     }
 
     override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) return fromTab
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            val onClear = fromTab && event.x >= clear.left && event.x <= clear.right
+            return fromTab && !onClear
+        }
         if (event.actionMasked != MotionEvent.ACTION_MOVE || !gestureActive || pageOwnsGesture) return dragging
         val dx = event.x - startX
         val dy = event.y - startY

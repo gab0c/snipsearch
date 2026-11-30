@@ -1,5 +1,6 @@
 package com.snipsearch.ui.overlay
 
+import com.snipsearch.search.CookieSessionManager
 import android.annotation.SuppressLint
 import android.content.Context
 import android.net.ConnectivityManager
@@ -29,8 +30,13 @@ internal class TextSearchSession(
     private val online: () -> Boolean = { hasNetwork(context) },
     private val createWebView: () -> WebView = { WebView(context) },
     private val clock: () -> Long = SystemClock::elapsedRealtime,
+    private val cookies: CookieSessionManager = CookieSessionManager.get(context),
 ) {
     private var webView: WebView? = null
+    private var disposed = false
+    private var cookieSession: CookieSessionManager.Session? = null
+    val canClearSession: Boolean get() = isOpen && !cookies.busy
+    fun clearSession() { cookies.clearSession() }
     var target by mutableStateOf<String?>(null); private set
     var isOpen by mutableStateOf(false); private set
     var failed by mutableStateOf(false); private set
@@ -42,8 +48,21 @@ internal class TextSearchSession(
     fun warm() {
         if (webView != null || !online()) return
         try {
+            disposed = false
             val web = createWebView()
             webView = web
+            cookieSession = cookies.register(block = {
+                authorized = false
+                web.settings.blockNetworkLoads = true
+                web.stopLoading()
+            }, clearCache = { web.clearCache(true) }, unblock = {
+                if (webView === web && isOpen) {
+                    if (!online()) fail() else try {
+                        authorized = true
+                        web.settings.blockNetworkLoads = false
+                    } catch (_: RuntimeException) { fail() }
+                }
+            })
             val settings = web.settings
             settings.allowContentAccess = false
             settings.allowFileAccess = false
@@ -105,16 +124,22 @@ internal class TextSearchSession(
 
     fun submit(query: String) {
         val url = TextSearchPolicy.googleUrl(query) ?: return
+        disposed = false
         target = url; isOpen = true; failed = false; redirectArmedAt = null
         if (!online()) { fail(); return }
         warm()
         val web = webView ?: run { fail(); return }
-        try {
-            authorized = true
-            web.settings.blockNetworkLoads = false
-            web.onResume()
-            web.loadUrl(url)
-        } catch (_: RuntimeException) { fail() }
+        val origin = android.net.Uri.parse(url).run { "$scheme://$encodedAuthority" }
+        cookieSession?.authorize(origin) {
+            if (webView === web && isOpen) {
+                if (!online()) fail() else try {
+                    authorized = true
+                    web.settings.blockNetworkLoads = false
+                    web.onResume()
+                    web.loadUrl(url)
+                } catch (_: RuntimeException) { fail() }
+            }
+        }
     }
 
     fun canScrollPageUp(): Boolean = webView?.canScrollVertically(-1) == true
@@ -147,6 +172,8 @@ internal class TextSearchSession(
 
     private fun releaseWebView() {
         val web = webView ?: return
+        cookieSession?.close()
+        cookieSession = null
         webView = null
         web.settings.blockNetworkLoads = true
         web.stopLoading()
@@ -159,6 +186,9 @@ internal class TextSearchSession(
     }
 
     fun close() {
+        if (disposed) return
+        disposed = true
+        if (cookieSession == null) cookies.onHide()
         authorized = false; redirectArmedAt = null; target = null; isOpen = false; failed = false
         releaseWebView()
     }

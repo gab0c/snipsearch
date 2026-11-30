@@ -18,7 +18,7 @@ class TextSearchSessionTest {
     private val context get() = RuntimeEnvironment.getApplication()
 
     @Test fun warmHasNoNavigationAndLocksDownWebView() {
-        val session = TextSearchSession(context, online = { true })
+        val session = TextSearchSession(context, cookies = immediateCookies(), online = { true })
         session.warm()
         val web = requireNotNull(session.webView)
         assertNull(shadowOf(web).lastLoadedUrl)
@@ -37,7 +37,7 @@ class TextSearchSessionTest {
     }
 
     @Test fun singleSubmitLoadsSnapshotAndCloseReleasesIt() {
-        val session = TextSearchSession(context, online = { true })
+        val session = TextSearchSession(context, cookies = immediateCookies(), online = { true })
         session.warm()
         session.submit("hello & goodbye")
         val target = TextSearchPolicy.googleUrl("hello & goodbye")
@@ -59,13 +59,59 @@ class TextSearchSessionTest {
 
     @Test fun revokedNetworkDoesNotConstructOrLoadWebViewButRetainsExplicitBrowserTarget() {
         var constructed = false
-        val session = TextSearchSession(context, online = { false }, createWebView = { constructed = true; WebView(context) })
+        val session = TextSearchSession(context, cookies = immediateCookies(), online = { false }, createWebView = { constructed = true; WebView(context) })
         session.warm()
         session.submit("offline text")
         assertFalse(constructed)
         assertTrue(session.failed)
         assertTrue(session.isOpen)
         assertEquals(TextSearchPolicy.googleUrl("offline text"), session.target)
+        session.close()
+    }
+
+    @Test fun pendingCookieBarrierBlocksNetworkAndCloseCancelsLoad() {
+        val callbacks = ArrayDeque<() -> Unit>()
+        val cookies = com.snipsearch.search.CookieSessionManager(object : com.snipsearch.search.CookieSessionManager.Backend {
+            override fun remove(done: () -> Unit) { callbacks.addLast(done) }
+            override fun seed(origin: String, done: (Boolean) -> Unit) { callbacks.addLast { done(true) } }
+            override fun clearStorage() = Unit
+        }, { false }, { 60_000L }, { System.currentTimeMillis() }, {})
+        val session = TextSearchSession(context, online = { true }, cookies = cookies)
+        session.warm()
+        val web = requireNotNull(session.webView)
+        session.submit("synthetic")
+        assertTrue(web.settings.blockNetworkLoads)
+        assertNull(shadowOf(web).lastLoadedUrl)
+        assertFalse(session.canClearSession)
+        callbacks.removeFirst()()
+        assertFalse(web.settings.blockNetworkLoads)
+        assertTrue(session.canClearSession)
+        session.clearSession()
+        assertTrue(web.settings.blockNetworkLoads)
+        session.submit("second synthetic")
+        session.close()
+        while (callbacks.isNotEmpty()) callbacks.removeFirst()()
+        assertEquals(TextSearchPolicy.googleUrl("synthetic"), shadowOf(web).lastLoadedUrl)
+        assertTrue(shadowOf(web).wasDestroyCalled())
+    }
+
+    @Test fun networkRevokedWhileCookieSeedPendingFallsBackWithoutLoading() {
+        var online = true
+        val callbacks = ArrayDeque<() -> Unit>()
+        val cookies = com.snipsearch.search.CookieSessionManager(object : com.snipsearch.search.CookieSessionManager.Backend {
+            override fun remove(done: () -> Unit) { callbacks.addLast(done) }
+            override fun seed(origin: String, done: (Boolean) -> Unit) { callbacks.addLast { done(true) } }
+            override fun clearStorage() = Unit
+        }, { false }, { 60_000L }, { System.currentTimeMillis() }, {})
+        val session = TextSearchSession(context, online = { online }, cookies = cookies)
+        session.submit("synthetic offline")
+        online = false
+        while (callbacks.isNotEmpty()) callbacks.removeFirst()()
+        val web = requireNotNull(session.webView)
+        assertTrue(session.failed)
+        assertTrue(web.settings.blockNetworkLoads)
+        assertNull(shadowOf(web).lastLoadedUrl)
+        assertEquals(TextSearchPolicy.googleUrl("synthetic offline"), session.target)
         session.close()
     }
 
@@ -79,7 +125,7 @@ class TextSearchSessionTest {
     }
 
     @Test fun requestGateBlocksWarmTrafficAndFileAccessAndRevokesOnLoadError() {
-        val session = TextSearchSession(context, online = { true })
+        val session = TextSearchSession(context, cookies = immediateCookies(), online = { true })
         session.warm()
         val web = requireNotNull(session.webView)
         val client = shadowOf(web).webViewClient
@@ -97,7 +143,7 @@ class TextSearchSessionTest {
     }
 
     @Test fun unavailableWebViewProviderDegradesWithoutCrash() {
-        val session = TextSearchSession(context, online = { true }, createWebView = { throw IllegalStateException("unavailable") })
+        val session = TextSearchSession(context, cookies = immediateCookies(), online = { true }, createWebView = { throw IllegalStateException("unavailable") })
         session.warm()
         session.submit("hello")
         assertTrue(session.failed)
@@ -144,7 +190,7 @@ class TextSearchSessionTest {
 
     @Test fun heightChangesRetainAuthorizedQueryAndNewSearchIsExplicit() {
         var loadCount = 0
-        val session = TextSearchSession(context, online = { true }, createWebView = {
+        val session = TextSearchSession(context, cookies = immediateCookies(), online = { true }, createWebView = {
             object : WebView(context) {
                 override fun loadUrl(url: String) { loadCount++; super.loadUrl(url) }
             }
