@@ -53,7 +53,12 @@ class CookieSessionManager internal constructor(
     private var cleanups = 0
     var busy by mutableStateOf(false); private set
 
-    inner class Session internal constructor(private val block: () -> Unit, private val clearCache: () -> Unit, private val unblock: () -> Unit) {
+    inner class Session internal constructor(
+        private val block: () -> Unit,
+        private val clearCache: () -> Unit,
+        private val unblock: () -> Unit,
+        private val onRevoke: () -> Unit = {},
+    ) {
         private var generation = 0L
         private var origin: String? = null
         private var ready: (() -> Unit)? = null
@@ -68,7 +73,7 @@ class CookieSessionManager internal constructor(
             val last = readLastUse()
             if (!initialized || (clients.none { it.hasRequest } && (last <= 0 || time < last || time - last >= ttlMillis()))) {
                 initialized = true
-                if (cleanups == 0 && (mode || last <= 0 || time < last || time - last >= ttlMillis())) cleanup(false)
+                if (cleanups == 0 && (mode || last <= 0 || time < last || time - last >= ttlMillis())) cleanup(false, preservingRequester = this)
             }
             this.origin = origin
             this.ready = ready
@@ -95,7 +100,7 @@ class CookieSessionManager internal constructor(
                 if (approvedGoogleOrigin(targetOrigin)) backend.seed(targetOrigin, ::finish) else finish(true)
             }
         }
-        internal fun revoke() { generation++; origin = null; ready = null; pause() }
+        internal fun revoke() { generation++; origin = null; ready = null; pause(); onRevoke() }
         internal fun suspendRequest() { generation++; pause(); clearCache() }
         internal fun resumeRequest() { prepare() }
         fun close() {
@@ -109,7 +114,12 @@ class CookieSessionManager internal constructor(
         }
     }
 
-    fun register(block: () -> Unit, clearCache: () -> Unit, unblock: () -> Unit = {}): Session = Session(block, clearCache, unblock).also { clients.add(it); block() }
+    fun register(
+        block: () -> Unit,
+        clearCache: () -> Unit,
+        unblock: () -> Unit = {},
+        onRevoke: () -> Unit = {},
+    ): Session = Session(block, clearCache, unblock, onRevoke).also { clients.add(it); block() }
     fun clearSession() { cleanup(false) }
     /** Hide without a constructed WebView still enforces strict process-wide cleanup. */
     fun onHide() { if (mode || strict()) cleanup(true) }
@@ -117,10 +127,12 @@ class CookieSessionManager internal constructor(
         val current = strict()
         if (current != mode) { mode = current; cleanup(false) }
     }
-    private fun cleanup(resume: Boolean) {
+    private fun cleanup(resume: Boolean, preservingRequester: Session? = null) {
         epoch++
         cleanups++
-        clients.toList().forEach { if (resume) it.suspendRequest() else { it.revoke(); it.suspendRequest() } }
+        clients.toList().forEach {
+            if (resume || it === preservingRequester) it.suspendRequest() else { it.revoke(); it.suspendRequest() }
+        }
         writeLastUse(0)
         enqueue { done -> backend.remove { backend.clearStorage(); cleanups--; done() } }
         if (resume) clients.toList().forEach { it.resumeRequest() }

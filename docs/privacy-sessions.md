@@ -41,5 +41,6 @@ receive only `unblock` after cleanup/seed, never a repeated upload/navigation.
 A failed seed leaves its network gate closed. Delayed callbacks cannot bypass a
 newer generation or append cookie writes after the cleanup that invalidated them.
 
-The standalone visual bridge is not wired here; its owner should use these hooks
-when integrating the shared process cookie policy.
+Both `TextSearchSession` and `WebViewFormUploadBridge` register with the shared
+process-wide `CookieSessionManager`, so Clear Session, mode changes, and strict
+hides coordinate both text and visual WebViews.

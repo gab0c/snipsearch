@@ -33,6 +33,7 @@ class WebViewFormUploadBridge(
     private val imageEncoder: UploadImageEncoder = DefaultUploadImageEncoder(),
     private val onExternalNavigation: ((Uri) -> Boolean)? = null,
     private val onStateChanged: ((UploadBridgeState) -> Unit)? = null,
+    private val cookieSessionManager: () -> CookieSessionManager = { CookieSessionManager.get(context) },
 ) : AutoCloseable {
     private enum class Phase {
         IDLE,
@@ -46,6 +47,8 @@ class WebViewFormUploadBridge(
     private val blobStore = UploadBlobStore(random)
 
     private var ownedWebView: WebView? = null
+    @Volatile
+    private var cookieSession: CookieSessionManager.Session? = null
     @Volatile
     private var ownerHandler = Handler(Looper.myLooper() ?: Looper.getMainLooper())
     private var webAssigned = false
@@ -114,6 +117,12 @@ class WebViewFormUploadBridge(
             return failInvalidRequest(UploadFailureReason.INVALID_IMAGE)
         }
 
+        try {
+            cookieSessionManager().refreshPolicy()
+        } catch (_: RuntimeException) {
+            return failInvalidRequest(UploadFailureReason.WEBVIEW_UNAVAILABLE)
+        }
+
         val submissionId: Long
         var pendingState: UploadBridgeState? = null
         synchronized(lock) {
@@ -180,16 +189,20 @@ class WebViewFormUploadBridge(
                     else -> {
                         val previousParent = if (webAssigned) {
                             val retired = ownedWebView
+                            val retiredSession = cookieSession
                             ownedWebView = null
+                            cookieSession = null
                             webAssigned = false
                             val parent = retired?.parent as? ViewGroup
+                            retiredSession?.close()
                             retired?.let(UploadWebViewHardening::release)
                             parent
                         } else null
                         val warmOutcome = warmLocked()
                         if (warmOutcome.success && previousParent != null) attachTo(previousParent)
                         val web = ownedWebView
-                        if (!warmOutcome.success || web == null) {
+                        val session = cookieSession
+                        if (!warmOutcome.success || web == null || session == null) {
                             activeSubmissionId = 0L
                             activeRequest = null
                             phase = Phase.FAILED
@@ -231,6 +244,7 @@ class WebViewFormUploadBridge(
                                 currentState = bootstrapState
                                 PrepareOutcome.Ready(
                                     webView = web,
+                                    session = session,
                                     bootstrapHtml = bootstrapHtml,
                                     registeredBlob = registeredBlob,
                                     bootstrapState = bootstrapState,
@@ -249,39 +263,64 @@ class WebViewFormUploadBridge(
             }
             is PrepareOutcome.Ready -> {
                 notifyState(prepared.bootstrapState)
-                val dispatchFailure = synchronized(lock) {
+                val preAuthFailure = synchronized(lock) {
                     when {
-                        closed -> return UploadSubmissionResult.Failed(UploadFailureReason.CLOSED)
+                        closed -> UploadFailureReason.CLOSED
                         generation != submissionId ||
                             activeSubmissionId != submissionId ||
                             phase != Phase.BOOTSTRAP_PENDING ||
-                            ownedWebView !== prepared.webView ->
-                            return UploadSubmissionResult.Failed(UploadFailureReason.SUBMISSION_CANCELLED)
-                    }
-                    try {
-                        // Keep validation and WebView dispatch in one critical section so a
-                        // concurrent cancel or replacement cannot invalidate this submission
-                        // between the ownership check and re-enabling network loads.
-                        prepared.webView.stopLoading()
-                        prepared.webView.settings.blockNetworkLoads = false
-                        prepared.webView.onResume()
-                        prepared.webView.loadDataWithBaseURL(
-                            UploadOriginPolicy.baseUrlForOrigin(validated.canonicalOrigin),
-                            prepared.bootstrapHtml,
-                            "text/html",
-                            "UTF-8",
-                            null,
-                        )
-                        null
-                    } catch (_: SecurityException) {
-                        UploadFailureReason.LOAD_ERROR
-                    } catch (_: RuntimeException) {
-                        UploadFailureReason.LOAD_ERROR
+                            ownedWebView !== prepared.webView -> UploadFailureReason.SUBMISSION_CANCELLED
+                        else -> null
                     }
                 }
-                if (dispatchFailure != null) {
-                    failActiveSubmission(submissionId, dispatchFailure)
-                    UploadSubmissionResult.Failed(dispatchFailure)
+                if (preAuthFailure != null) {
+                    return UploadSubmissionResult.Failed(preAuthFailure)
+                }
+                var immediateFailure: UploadFailureReason? = null
+                try {
+                    prepared.session.authorize(validated.canonicalOrigin) {
+                        val dispatchFailure = synchronized(lock) {
+                            when {
+                                closed -> return@authorize
+                                generation != submissionId ||
+                                    activeSubmissionId != submissionId ||
+                                    phase != Phase.BOOTSTRAP_PENDING ||
+                                    ownedWebView !== prepared.webView -> return@authorize
+                                !isNetworkAvailable() -> UploadFailureReason.OFFLINE
+                                else -> try {
+                                    // Keep validation and WebView dispatch in one critical section so a
+                                    // concurrent cancel or replacement cannot invalidate this submission
+                                    // between the ownership check and re-enabling network loads.
+                                    prepared.webView.stopLoading()
+                                    prepared.webView.settings.blockNetworkLoads = false
+                                    prepared.webView.onResume()
+                                    prepared.webView.loadDataWithBaseURL(
+                                        UploadOriginPolicy.baseUrlForOrigin(validated.canonicalOrigin),
+                                        prepared.bootstrapHtml,
+                                        "text/html",
+                                        "UTF-8",
+                                        null,
+                                    )
+                                    null
+                                } catch (_: SecurityException) {
+                                    UploadFailureReason.LOAD_ERROR
+                                } catch (_: RuntimeException) {
+                                    UploadFailureReason.LOAD_ERROR
+                                }
+                            }
+                        }
+                        if (dispatchFailure != null) {
+                            immediateFailure = dispatchFailure
+                            failActiveSubmission(submissionId, dispatchFailure)
+                        }
+                    }
+                } catch (_: RuntimeException) {
+                    immediateFailure = UploadFailureReason.LOAD_ERROR
+                    failActiveSubmission(submissionId, UploadFailureReason.LOAD_ERROR)
+                }
+                val failure = immediateFailure
+                if (failure != null) {
+                    UploadSubmissionResult.Failed(failure)
                 } else {
                     UploadSubmissionResult.Dispatched(
                         submissionId = submissionId,
@@ -341,6 +380,7 @@ class WebViewFormUploadBridge(
      */
     override fun close() {
         val webToRelease: WebView?
+        val sessionToClose: CookieSessionManager.Session?
         synchronized(lock) {
             if (closed) return
             closed = true
@@ -350,9 +390,16 @@ class WebViewFormUploadBridge(
             phase = Phase.FAILED
             webToRelease = ownedWebView
             ownedWebView = null
+            sessionToClose = cookieSession
+            cookieSession = null
             currentState = UploadBridgeState.Closed
         }
         blobStore.scrubAll()
+        if (sessionToClose != null) {
+            sessionToClose.close()
+        } else {
+            cookieSessionManager().onHide()
+        }
         webToRelease?.let(UploadWebViewHardening::release)
         notifyState(UploadBridgeState.Closed)
     }
@@ -367,6 +414,9 @@ class WebViewFormUploadBridge(
     internal fun activeStreamCount(): Int = blobStore.activeStreamCount()
 
     internal fun handleInterceptRequest(request: WebResourceRequest?): WebResourceResponse? {
+        if (cookieSession?.allowed != true) {
+            return blobStore.blockedBlobResponse()
+        }
         when (val blobOutcome = blobStore.intercept(request)) {
             is BlobInterceptOutcome.Blocked -> return blobOutcome.response
             is BlobInterceptOutcome.Served -> {
@@ -428,6 +478,9 @@ class WebViewFormUploadBridge(
     }
 
     internal fun handleOverrideUrlLoading(request: WebResourceRequest?): Boolean {
+        if (cookieSession?.allowed != true) {
+            return true
+        }
         if (request == null || UploadOriginPolicy.isInternalBlobUrl(request.url)) {
             return true
         }
@@ -516,18 +569,57 @@ class WebViewFormUploadBridge(
     }
 
     private fun warmLocked(): WarmResult {
-        if (ownedWebView != null) {
+        if (ownedWebView != null && cookieSession != null) {
             return WarmResult(success = true, stateUpdate = null)
         }
+        var createdWeb: WebView? = null
         return try {
             val web = createWebView()
+            createdWeb = web
             ownerHandler = Handler(requireNotNull(Looper.myLooper()))
             UploadWebViewHardening.harden(web)
             web.webViewClient = BridgeWebViewClient()
             ownedWebView = web
+            cookieSession = cookieSessionManager().register(
+                block = {
+                    synchronized(lock) {
+                        if (!closed && ownedWebView === web) {
+                            web.settings.blockNetworkLoads = true
+                            web.stopLoading()
+                        }
+                    }
+                },
+                clearCache = { web.clearCache(true) },
+                unblock = {
+                    synchronized(lock) {
+                        if (!closed && ownedWebView === web && (phase == Phase.BOOTSTRAP_PENDING || phase == Phase.SUBMITTED)) {
+                            web.settings.blockNetworkLoads = false
+                        }
+                    }
+                },
+                onRevoke = {
+                    var nextState: UploadBridgeState? = null
+                    synchronized(lock) {
+                        if (closed || ownedWebView !== web) return@register
+                        generation++
+                        activeSubmissionId = 0L
+                        activeRequest = null
+                        phase = Phase.IDLE
+                        web.settings.blockNetworkLoads = true
+                        web.stopLoading()
+                        blobStore.scrubAll()
+                        nextState = UploadBridgeState.Idle
+                        currentState = nextState
+                    }
+                    nextState?.let(::notifyState)
+                },
+            )
             WarmResult(success = true, stateUpdate = null)
         } catch (_: RuntimeException) {
+            cookieSession?.close()
+            cookieSession = null
             ownedWebView = null
+            createdWeb?.let(UploadWebViewHardening::release)
             phase = Phase.FAILED
             val failed = UploadBridgeState.Failed(UploadFailureReason.WEBVIEW_UNAVAILABLE)
             currentState = failed
@@ -668,6 +760,7 @@ class WebViewFormUploadBridge(
 
         data class Ready(
             val webView: WebView,
+            val session: CookieSessionManager.Session,
             val bootstrapHtml: String,
             val registeredBlob: RegisteredUploadBlob,
             val bootstrapState: UploadBridgeState,
