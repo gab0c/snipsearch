@@ -533,6 +533,43 @@ class WebViewFormUploadBridgeTest {
         fileFormFieldName = "encoded_image",
     )
 
+    @Test fun refusedSeedScrubsPayloadAndCannotReplayOnStrictHide() {
+        val callbacks = ArrayDeque<(Boolean) -> Unit>()
+        var last = 1000L
+        val manager = CookieSessionManager(object : CookieSessionManager.Backend {
+            override fun remove(done: () -> Unit) = done()
+            override fun clearStorage() {}
+            override fun seed(origin: String, done: (Boolean) -> Unit) { callbacks.add(done) }
+        }, { true }, { 60000L }, { last }, { last = it }, { 1500L })
+        val bytes = byteArrayOf(1, 2, 3)
+        val bridge = WebViewFormUploadBridge(context, isNetworkAvailable = { true }, cookieSessionManager = { manager },
+            imageEncoder = UploadImageEncoder { _, _, format, _ -> UploadEncodedImage(bytes, format, 8, 8) })
+        val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        try {
+            bridge.submit(UploadFormRequest(origin, endpoint, "encoded_image"), bitmap)
+            callbacks.removeFirst()(false)
+            assertEquals(UploadBridgeState.Failed(UploadFailureReason.LOAD_ERROR), bridge.state)
+            assertFalse(bridge.hasActiveBlob())
+            assertTrue(bytes.all { it == 0.toByte() })
+            manager.onHide()
+            assertTrue(callbacks.isEmpty())
+        } finally { bridge.close(); bitmap.recycle() }
+    }
+
+    @Test fun strictPauseDuringBootstrapFailsAndScrubsWithoutRepeatingPost() {
+        val manager = immediateCookieManager { true }
+        val bridge = WebViewFormUploadBridge(context, isNetworkAvailable = { true }, cookieSessionManager = { manager })
+        val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        try {
+            bridge.submit(UploadFormRequest(origin, endpoint, "encoded_image"), bitmap)
+            assertTrue(bridge.hasActiveBlob())
+            manager.onHide()
+            assertEquals(UploadBridgeState.Failed(UploadFailureReason.LOAD_ERROR), bridge.state)
+            assertFalse(bridge.hasActiveBlob())
+            assertEquals(403, bridge.handleInterceptRequest(request(endpoint, "POST", mainFrame = true))?.statusCode)
+        } finally { bridge.close(); bitmap.recycle() }
+    }
+
     private fun extractBlobUrl(html: String): String {
         val match = Regex("""fetch\("([^"]+)"""").find(html)
         assertNotNull("Expected fetch URL in bootstrap HTML", match)
@@ -635,6 +672,9 @@ class WebViewFormUploadBridgeTest {
             val initialLoad = shadowOf(web).lastLoadDataWithBaseURL
             assertNotNull(initialLoad)
             assertFalse(web.settings.blockNetworkLoads)
+            // Completed form submission can resume its page without repeating the upload.
+            bridge.handleInterceptRequest(request(extractBlobUrl(initialLoad!!.data), "GET", mainFrame = false))?.data?.close()
+            assertNull(bridge.handleInterceptRequest(request(endpoint, "POST", mainFrame = true)))
 
             textSession.close()
             assertTrue(web.settings.blockNetworkLoads)

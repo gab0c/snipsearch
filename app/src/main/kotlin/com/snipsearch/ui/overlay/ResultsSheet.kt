@@ -11,6 +11,7 @@ import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
+import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -33,11 +34,14 @@ internal class ResultsSheet(
     private val sheet = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val header = FrameLayout(context)
     private val grip = View(context)
-    private val clear = TextView(context).apply {
-        setText(R.string.privacy_clear_session)
+    private val clear = Button(context, null, android.R.attr.borderlessButtonStyle).apply {
+        text = "🧹"
+        contentDescription = context.getString(R.string.privacy_clear_session)
+        minWidth = dp(48)
+        minHeight = dp(48)
         gravity = Gravity.CENTER
         setPadding(dp(12), 0, dp(12), 0)
-        setOnClickListener { session.clearSession() }
+        setOnClickListener { session.clearSession(); Toast.makeText(context, R.string.privacy_clearing, Toast.LENGTH_SHORT).show() }
     }
     private val body = FrameLayout(context)
     private val failure = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }

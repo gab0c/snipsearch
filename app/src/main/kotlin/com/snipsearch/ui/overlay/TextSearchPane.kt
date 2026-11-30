@@ -53,16 +53,18 @@ internal class TextSearchSession(
             webView = web
             cookieSession = cookies.register(block = {
                 authorized = false
-                web.settings.blockNetworkLoads = true
-                web.stopLoading()
-            }, clearCache = { web.clearCache(true) }, unblock = {
-                if (webView === web && isOpen) {
+                if (webView === web) {
+                    web.settings.blockNetworkLoads = true
+                    web.stopLoading()
+                }
+            }, clearCache = { if (webView === web) web.clearCache(true) }, unblock = {
+                if (webView === web && isOpen && !failed) {
                     if (!online()) fail() else try {
                         authorized = true
                         web.settings.blockNetworkLoads = false
                     } catch (_: RuntimeException) { fail() }
                 }
-            })
+            }, onRevoke = { if (webView === web) close() })
             val settings = web.settings
             settings.allowContentAccess = false
             settings.allowFileAccess = false
@@ -80,14 +82,14 @@ internal class TextSearchSession(
             settings.javaScriptEnabled = true
             web.webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
-                    if (!authorized || request == null || request.url.scheme != "https") return blockedResponse()
+                    if (view !== web || webView !== web || !authorized || request == null || request.url.scheme != "https") return blockedResponse()
                     if (request.isForMainFrame && !TextSearchPolicy.isEmbeddedPage(request.url) &&
                         !(TextSearchPolicy.isGoogleRedirector(request.url) && redirectArmed())
                     ) return blockedResponse()
                     return null
                 }
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                    if (!authorized || request == null) return true
+                    if (view !== web || webView !== web || !authorized || request == null) return true
                     if (!request.isForMainFrame) return request.url.scheme != "https"
                     val userClick = request.hasGesture() && !request.isRedirect && request.method == "GET"
                     if (TextSearchPolicy.isGoogleRedirector(request.url)) {
@@ -113,7 +115,7 @@ internal class TextSearchSession(
                     return true
                 }
                 override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
-                    if (request?.isForMainFrame == true && authorized) fail()
+                    if (view === web && webView === web && request?.isForMainFrame == true && authorized) fail()
                 }
             }
         } catch (_: RuntimeException) {
@@ -130,8 +132,8 @@ internal class TextSearchSession(
         warm()
         val web = webView ?: run { fail(); return }
         val origin = android.net.Uri.parse(url).run { "$scheme://$encodedAuthority" }
-        cookieSession?.authorize(origin) {
-            if (webView === web && isOpen) {
+        cookieSession?.authorize(origin, onDenied = { if (webView === web) fail() }) {
+            if (webView === web && isOpen && !failed) {
                 if (!online()) fail() else try {
                     authorized = true
                     web.settings.blockNetworkLoads = false
@@ -165,32 +167,36 @@ internal class TextSearchSession(
         authorized = false
         redirectArmedAt = null
         failed = true
+        cookieSession?.revokeRequest()
         val web = webView ?: return
-        web.settings.blockNetworkLoads = true
-        web.stopLoading()
+        runCatching { web.settings.blockNetworkLoads = true; web.stopLoading() }
     }
 
     private fun releaseWebView() {
         val web = webView ?: return
-        cookieSession?.close()
+        val session = cookieSession
         cookieSession = null
         webView = null
-        web.settings.blockNetworkLoads = true
-        web.stopLoading()
-        (web.parent as? ViewGroup)?.removeView(web)
-        web.clearHistory()
-        web.clearCache(true)
-        web.clearFormData()
-        web.removeAllViews()
-        web.destroy()
+        try { session?.close() }
+        catch (_: RuntimeException) { }
+        finally {
+            runCatching { web.settings.blockNetworkLoads = true; web.stopLoading() }
+            (web.parent as? ViewGroup)?.removeView(web)
+            runCatching { web.clearHistory() }
+            runCatching { web.clearCache(true) }
+            runCatching { web.clearFormData() }
+            runCatching { web.removeAllViews() }
+            runCatching { web.destroy() }
+        }
     }
 
     fun close() {
         if (disposed) return
         disposed = true
-        if (cookieSession == null) cookies.onHide()
         authorized = false; redirectArmedAt = null; target = null; isOpen = false; failed = false
-        releaseWebView()
+        try { if (cookieSession == null) cookies.onHide() }
+        catch (_: RuntimeException) { }
+        finally { releaseWebView() }
     }
 }
 

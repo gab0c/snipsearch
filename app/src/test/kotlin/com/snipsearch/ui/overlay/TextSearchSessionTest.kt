@@ -115,6 +115,31 @@ class TextSearchSessionTest {
         session.close()
     }
 
+    @Test fun deniedSeedShowsFallbackAndCannotReopenOnOtherStrictHide() {
+        var completion: ((Boolean) -> Unit)? = null
+        var strict = false
+        var seeds = 0
+        var last = 1000L
+        val cookies = com.snipsearch.search.CookieSessionManager(object : com.snipsearch.search.CookieSessionManager.Backend {
+            override fun remove(done: () -> Unit) = done()
+            override fun clearStorage() {}
+            override fun seed(origin: String, done: (Boolean) -> Unit) { seeds++; completion = done }
+        }, { strict }, { 60000L }, { last }, { last = it }, { 1500L })
+        val session = TextSearchSession(context, cookies = cookies, online = { true })
+        session.submit("synthetic query")
+        val web = requireNotNull(session.webView)
+        requireNotNull(completion)(false)
+        assertTrue(session.failed)
+        assertTrue(web.settings.blockNetworkLoads)
+        strict = true
+        cookies.onHide()
+        assertEquals(1, seeds)
+        assertTrue(session.failed)
+        assertTrue(web.settings.blockNetworkLoads)
+        session.close()
+        assertTrue(shadowOf(web).wasDestroyCalled())
+    }
+
     private fun request(url: String) = object : WebResourceRequest {
         override fun getUrl() = android.net.Uri.parse(url)
         override fun isForMainFrame() = true

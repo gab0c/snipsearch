@@ -13,16 +13,16 @@ import java.net.URI
 class PrivacyPreferences(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("snipsearch_settings", Context.MODE_PRIVATE)
     var strict: Boolean
-        get() = prefs.getBoolean("privacy_strict", false)
+        get() = try { prefs.getBoolean("privacy_strict", false) } catch (_: ClassCastException) { false }
         set(value) { prefs.edit().putBoolean("privacy_strict", value).apply() }
     var idleMinutes: Int
-        get() = prefs.getInt("privacy_idle_minutes", 30).coerceIn(1, 1440)
+        get() = try { prefs.getInt("privacy_idle_minutes", 30).coerceIn(1, 1440) } catch (_: ClassCastException) { 30 }
         set(value) { prefs.edit().putInt("privacy_idle_minutes", value.coerceIn(1, 1440)).apply() }
     var confirmBeforeUpload: Boolean
-        get() = prefs.getBoolean("confirm_before_upload", true)
+        get() = try { prefs.getBoolean("confirm_before_upload", true) } catch (_: ClassCastException) { true }
         set(value) { prefs.edit().putBoolean("confirm_before_upload", value).apply() }
     internal var lastUse: Long
-        get() = prefs.getLong("privacy_last_use", 0)
+        get() = try { prefs.getLong("privacy_last_use", 0) } catch (_: ClassCastException) { 0 }
         set(value) { prefs.edit().putLong("privacy_last_use", value).apply() }
 }
 
@@ -47,70 +47,136 @@ class CookieSessionManager internal constructor(
     private val clients = linkedSetOf<Session>()
     private val queue = ArrayDeque<(() -> Unit) -> Unit>()
     private var running = false
+    private var transactionDepth = 0
     private var epoch = 0L
     private var mode = strict()
     private var initialized = false
     private var cleanups = 0
     var busy by mutableStateOf(false); private set
+    var clearFailed by mutableStateOf(false); private set
+
+    private var cleanupHealthy = true
 
     inner class Session internal constructor(
         private val block: () -> Unit,
         private val clearCache: () -> Unit,
         private val unblock: () -> Unit,
-        private val onRevoke: () -> Unit = {},
+        private val onRevoke: () -> Unit,
     ) {
         private var generation = 0L
         private var origin: String? = null
         private var ready: (() -> Unit)? = null
+        private var denied: (() -> Unit)? = null
         private var closed = false
-        internal val hasRequest: Boolean get() = origin != null
+        internal val hasRequest: Boolean get() = !closed && origin != null
         @Volatile var allowed: Boolean = false; private set
-        private fun pause() { allowed = false; block() }
-        fun authorize(origin: String, ready: () -> Unit) {
+
+        private fun pause(): Boolean {
+            allowed = false
+            return runCatching { block() }.isSuccess
+        }
+
+        fun authorize(origin: String, onDenied: () -> Unit = {}, ready: () -> Unit) {
             if (closed) return
             refreshPolicy()
+            if (closed) return
             val time = now()
             val last = readLastUse()
-            if (!initialized || (clients.none { it.hasRequest } && (last <= 0 || time < last || time - last >= ttlMillis()))) {
+            val expired = last <= 0 || time < last || time - last >= ttlMillis()
+            if (!initialized || !cleanupHealthy || (clients.none { it !== this && it.hasRequest } && expired)) {
                 initialized = true
-                if (cleanups == 0 && (mode || last <= 0 || time < last || time - last >= ttlMillis())) cleanup(false, preservingRequester = this)
+                if (cleanups == 0 && (mode || expired || !cleanupHealthy)) cleanup(false, this)
             }
-            this.origin = origin
+            if (closed) return
+            this.origin = canonicalGoogleOrigin(origin) ?: origin
             this.ready = ready
+            this.denied = onDenied
             prepare()
         }
+
         private fun prepare() {
-            val targetOrigin = origin ?: return
-            pause()
+            if (closed) return
+            val target = origin ?: return
+            val before = generation
+            if (!pause()) { deny(); return }
+            // A block callback may synchronously close or cancel this request.
+            if (closed || generation != before || origin != target) return
             val token = ++generation
             val version = epoch
             enqueue { done ->
                 if (closed || token != generation || version != epoch) { done(); return@enqueue }
+                if (!cleanupHealthy && cleanups == 0) { deny(); done(); return@enqueue }
+                var completed = false
                 fun finish(ok: Boolean) {
-                    if (ok && !closed && token == generation && version == epoch) {
+                    if (completed) return
+                    completed = true
+                    try {
+                        if (closed || token != generation || version != epoch) return
+                        if (!ok) { deny(); return }
                         allowed = true
-                        writeLastUse(now())
                         val load = ready
                         ready = null
-                        try { if (load != null) load() else unblock() } finally { done() }
-                        return
-                    }
-                    done()
+                        try { if (load != null) load() else unblock() }
+                        catch (_: RuntimeException) { deny() }
+                        if (!closed && token == generation && version == epoch && allowed) writeLastUse(now())
+                    } finally { done() }
                 }
-                if (approvedGoogleOrigin(targetOrigin)) backend.seed(targetOrigin, ::finish) else finish(true)
+                try {
+                    if (approvedGoogleOrigin(target)) backend.seed(target, ::finish) else finish(true)
+                } catch (_: RuntimeException) { finish(false) }
             }
         }
-        internal fun revoke() { generation++; origin = null; ready = null; pause(); onRevoke() }
-        internal fun suspendRequest() { generation++; pause(); clearCache() }
-        internal fun resumeRequest() { prepare() }
+
+        /** Cancels only this request; does not recursively invoke its owner's revocation callback. */
+        fun revokeRequest() {
+            if (closed) return
+            generation++
+            origin = null
+            ready = null
+            denied = null
+            pause()
+        }
+
+        internal fun deny() {
+            if (closed) return
+            val callback = denied
+            revokeRequest()
+            runCatching { callback?.invoke() }
+        }
+
+        internal fun revoke() {
+            if (closed) return
+            revokeRequest()
+            if (!closed) runCatching { onRevoke() }
+        }
+
+        internal fun suspendRequest() {
+            if (closed) return
+            generation++
+            if (!pause()) { deny(); return }
+            if (!closed && runCatching { clearCache() }.isFailure) deny()
+        }
+        internal fun resumeRequest() { if (!closed) prepare() }
+
         fun close() {
             if (closed) return
             val wasActive = allowed
             closed = true
-            revoke()
+            generation++
+            origin = null
+            ready = null
+            denied = null
+            allowed = false
             clients.remove(this)
-            if (wasActive) writeLastUse(now())
-            if (mode || strict()) { clearCache(); onHide() }
+            runCatching { block() }
+            val time = now()
+            val last = readLastUse()
+            // Closing an already-expired view must not renew its cookie lifetime.
+            if (wasActive && last > 0 && time >= last && time - last < ttlMillis()) writeLastUse(time)
+            if (mode || strict()) {
+                runCatching { clearCache() }
+                onHide()
+            }
         }
     }
 
@@ -119,30 +185,79 @@ class CookieSessionManager internal constructor(
         clearCache: () -> Unit,
         unblock: () -> Unit = {},
         onRevoke: () -> Unit = {},
-    ): Session = Session(block, clearCache, unblock, onRevoke).also { clients.add(it); block() }
+    ): Session {
+        val session = Session(block, clearCache, unblock, onRevoke)
+        clients.add(session)
+        try { block() } catch (failure: RuntimeException) {
+            clients.remove(session)
+            throw failure
+        }
+        return session
+    }
+
     fun clearSession() { cleanup(false) }
-    /** Hide without a constructed WebView still enforces strict process-wide cleanup. */
     fun onHide() { if (mode || strict()) cleanup(true) }
     fun refreshPolicy() {
         val current = strict()
         if (current != mode) { mode = current; cleanup(false) }
     }
+
     private fun cleanup(resume: Boolean, preservingRequester: Session? = null) {
-        epoch++
-        cleanups++
-        clients.toList().forEach {
-            if (resume || it === preservingRequester) it.suspendRequest() else { it.revoke(); it.suspendRequest() }
-        }
-        writeLastUse(0)
-        enqueue { done -> backend.remove { backend.clearStorage(); cleanups--; done() } }
-        if (resume) clients.toList().forEach { it.resumeRequest() }
+        transactionDepth++
+        try {
+            epoch++
+            cleanups++
+            clearFailed = false
+            val snapshot = clients.toList()
+            // Cache callbacks run before external revocation callbacks, which may destroy views.
+            snapshot.forEach { it.suspendRequest() }
+            if (!resume) snapshot.filter { it !== preservingRequester }.forEach { it.revoke() }
+            runCatching { writeLastUse(0) }
+            enqueue { done ->
+                var completed = false
+                fun finish(removed: Boolean) {
+                    if (completed) return
+                    completed = true
+                    var success = removed
+                    try { if (success) backend.clearStorage() }
+                    catch (_: RuntimeException) { success = false }
+                    finally {
+                        cleanups--
+                        cleanupHealthy = success
+                        clearFailed = !success
+                        if (!success) {
+                            epoch++
+                            clients.toList().forEach { it.deny() }
+                        }
+                        done()
+                    }
+                }
+                try { backend.remove { finish(true) } }
+                catch (_: RuntimeException) { finish(false) }
+            }
+            if (resume) snapshot.forEach { it.resumeRequest() }
+        } finally { transactionDepth--; drain() }
     }
+
     private fun enqueue(job: (() -> Unit) -> Unit) { queue.addLast(job); busy = true; drain() }
     private fun drain() {
-        if (running) return
+        if (running || transactionDepth > 0) return
         val job = queue.removeFirstOrNull() ?: run { busy = false; return }
         running = true
-        job { running = false; drain() }
+        var completed = false
+        fun done() {
+            if (completed) return
+            completed = true
+            running = false
+            drain()
+        }
+        try { job(::done) }
+        catch (_: RuntimeException) {
+            cleanupHealthy = false
+            epoch++
+            clients.toList().forEach { it.deny() }
+            done()
+        }
     }
 
     companion object {
@@ -152,21 +267,25 @@ class CookieSessionManager internal constructor(
             return instance ?: run {
                 val prefs = PrivacyPreferences(context)
                 CookieSessionManager(object : Backend {
-                    override fun remove(done: () -> Unit) { CookieManager.getInstance().removeAllCookies { CookieManager.getInstance().flush(); done() } }
+                    override fun remove(done: () -> Unit) { CookieManager.getInstance().removeAllCookies { done() } }
                     override fun seed(origin: String, done: (Boolean) -> Unit) {
-                        // Host-only, Secure cookie: never set on arbitrary provider/custom origins.
-                        CookieManager.getInstance().setCookie(origin, "SOCS=CAI; Path=/; Secure; SameSite=Lax", done)
+                        // The exact allowlist is checked before this scoped parent-domain seed.
+                        CookieManager.getInstance().setCookie(origin, "SOCS=CAESHAgBEhJnd3NfMjAyMzA4MTAtMF9SQzIaAmVuIAEaBgiAo_CmBg; Domain=.google.com; Path=/; Secure; SameSite=Lax", done)
                     }
                     override fun clearStorage() { WebStorage.getInstance().deleteAllData() }
                 }, { prefs.strict }, { prefs.idleMinutes * 60_000L }, { prefs.lastUse }, { prefs.lastUse = it })
                     .also { instance = it }
             }
         }
-        internal fun approvedGoogleOrigin(origin: String): Boolean = try {
+        internal fun approvedGoogleOrigin(origin: String): Boolean = canonicalGoogleOrigin(origin) != null
+        internal fun canonicalGoogleOrigin(origin: String): String? = try {
             val uri = URI(origin)
-            uri.scheme == "https" && uri.rawUserInfo == null && uri.port == -1 &&
-                uri.host in setOf("google.com", "www.google.com", "lens.google.com", "consent.google.com", "accounts.google.com", "sorry.google.com") &&
+            val host = uri.host?.lowercase(java.util.Locale.ROOT)
+            if (uri.scheme.equals("https", ignoreCase = true) && uri.rawUserInfo == null &&
+                (uri.port == -1 || uri.port == 443) &&
+                host in setOf("google.com", "www.google.com", "lens.google.com", "consent.google.com", "sorry.google.com") &&
                 (uri.rawPath.isNullOrEmpty() || uri.rawPath == "/") && uri.rawQuery == null && uri.rawFragment == null
-        } catch (_: Exception) { false }
+            ) "https://$host" else null
+        } catch (_: Exception) { null }
     }
 }

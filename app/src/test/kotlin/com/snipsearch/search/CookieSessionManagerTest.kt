@@ -16,12 +16,15 @@ class CookieSessionManagerTest {
         var ttl = 60_000L
         var storageClears = 0
         var seedAccepted = true
+        var removeThrows = false
+        var seedThrows = false
+        var storageThrows = false
         val operations = mutableListOf<String>()
         val callbacks = ArrayDeque<() -> Unit>()
         val manager = CookieSessionManager(object : CookieSessionManager.Backend {
-            override fun remove(done: () -> Unit) { operations += "remove"; callbacks.addLast(done) }
-            override fun seed(origin: String, done: (Boolean) -> Unit) { operations += "seed:$origin"; callbacks.addLast { done(seedAccepted) } }
-            override fun clearStorage() { storageClears++ }
+            override fun remove(done: () -> Unit) { if (removeThrows) throw IllegalStateException(); operations += "remove"; callbacks.addLast(done) }
+            override fun seed(origin: String, done: (Boolean) -> Unit) { if (seedThrows) throw IllegalStateException(); operations += "seed:$origin"; callbacks.addLast { done(seedAccepted) } }
+            override fun clearStorage() { if (storageThrows) throw IllegalStateException(); storageClears++ }
         }, { strict }, { ttl }, { last }, { last = it }, { time })
         fun finish() { callbacks.removeFirst()() }
         fun drain() { while (callbacks.isNotEmpty()) finish() }
@@ -187,8 +190,135 @@ class CookieSessionManagerTest {
     @Test fun consentIsExactHttpsOriginOnly() {
         assertTrue(CookieSessionManager.approvedGoogleOrigin("https://www.google.com"))
         assertTrue(CookieSessionManager.approvedGoogleOrigin("https://lens.google.com"))
-        for (origin in listOf("http://www.google.com", "https://www.google.com:443", "https://www.google.com.evil.test", "https://evil@www.google.com", "https://www.google.com/search", "https://www.google.com?x=1")) {
+        for (origin in listOf("http://www.google.com", "https://www.google.com:444", "https://www.google.com.evil.test", "https://evil@www.google.com", "https://www.google.com/search", "https://www.google.com?x=1")) {
             assertFalse(origin, CookieSessionManager.approvedGoogleOrigin(origin))
         }
     }
+    @Test fun denialAndCancelRemoveArmedRequestWithoutTimestampOrReplay() {
+        val h = Harness().apply { seedAccepted = false }
+        var denied = 0
+        var loads = 0
+        val session = h.manager.register({}, {})
+        session.authorize("https://lens.google.com", onDenied = { denied++ }) { loads++ }
+        h.drain()
+        assertEquals(1, denied)
+        assertFalse(session.hasRequest)
+        h.strict = true
+        h.manager.onHide()
+        h.drain()
+        assertEquals(0, loads)
+        assertEquals(1, h.operations.count { it.startsWith("seed:") })
+        h.seedAccepted = true
+        h.manager.refreshPolicy()
+        h.drain()
+        h.last = h.time
+        session.authorize("https://lens.google.com") { loads++ }
+        session.revokeRequest()
+        h.time += 1000
+        h.drain()
+        assertFalse(session.allowed)
+        assertFalse(session.hasRequest)
+        assertEquals(h.time - 1000, h.last)
+    }
+
+    @Test fun expiredSameSessionAndExpiredCloseDoNotRenewTtl() {
+        val h = Harness()
+        val session = h.manager.register({}, {})
+        var loads = 0
+        session.authorize("https://example.org") { loads++ }
+        h.time += h.ttl + 1
+        session.authorize("https://example.org") { loads++ }
+        assertEquals(1, loads)
+        assertEquals("remove", h.operations.last())
+        h.drain()
+        assertEquals(2, loads)
+        val last = h.last
+        h.time += h.ttl + 1
+        session.close()
+        assertEquals(last, h.last)
+        h.manager.register({}, {}).authorize("https://example.org") { loads++ }
+        assertEquals("remove", h.operations.last())
+        h.drain()
+        assertEquals(3, loads)
+    }
+
+    @Test fun backendExceptionsUnwindAndNextExplicitActionCanRecover() {
+        for (kind in listOf("remove", "storage", "seed")) {
+            val h = Harness()
+            h.removeThrows = kind == "remove"
+            h.storageThrows = kind == "storage"
+            h.seedThrows = kind == "seed"
+            if (kind != "seed") h.last = 0
+            val session = h.manager.register({}, {})
+            var denied = 0
+            var loads = 0
+            session.authorize("https://www.google.com", onDenied = { denied++ }) { loads++ }
+            h.drain()
+            assertFalse(kind, h.manager.busy)
+            assertFalse(kind, session.allowed)
+            assertEquals(kind, 1, denied)
+            h.removeThrows = false; h.storageThrows = false; h.seedThrows = false
+            session.authorize("https://www.google.com") { loads++ }
+            h.drain()
+            assertTrue(kind, session.allowed)
+            assertFalse(kind, h.manager.busy)
+            assertEquals(kind, 1, loads)
+        }
+    }
+
+    @Test fun reentrantRevocationCannotCallDestroyedViewOrResumeEarly() {
+        val h = Harness()
+        var bClosed = false
+        var callsAfterClose = 0
+        lateinit var b: CookieSessionManager.Session
+        val a = h.manager.register({}, {}, onRevoke = { b.close(); bClosed = true })
+        b = h.manager.register({ if (bClosed) callsAfterClose++ }, { if (bClosed) callsAfterClose++ })
+        a.authorize("https://example.org") {}
+        b.authorize("https://example.org") {}
+        h.manager.clearSession()
+        h.drain()
+        assertTrue(bClosed)
+        assertEquals(0, callsAfterClose)
+        assertFalse(a.allowed || b.allowed)
+        assertFalse(h.manager.busy)
+    }
+
+    @Test fun cancelDuringReadyAndDuringBlockCannotRenewOrLoad() {
+        val h = Harness()
+        val session = h.manager.register({}, {})
+        h.time += 100
+        session.authorize("https://example.org") { session.revokeRequest() }
+        assertEquals(h.time - 100, h.last)
+        var cancelInBlock = false
+        lateinit var b: CookieSessionManager.Session
+        b = h.manager.register({ if (cancelInBlock) { cancelInBlock = false; b.revokeRequest() } }, {})
+        cancelInBlock = true
+        b.authorize("https://example.org") { fail("cancelled by block") }
+        assertFalse(b.allowed)
+        assertFalse(b.hasRequest)
+        assertFalse(h.manager.busy)
+    }
+
+    @Test fun duplicateBackendCompletionCannotUnwindNewerJob() {
+        val h = Harness()
+        var loads = 0
+        val a = h.manager.register({}, {})
+        a.authorize("https://www.google.com") { loads++ }
+        val old = h.callbacks.removeFirst()
+        old()
+        a.authorize("https://www.google.com") { loads++ }
+        assertTrue(h.manager.busy)
+        old()
+        assertTrue(h.manager.busy)
+        h.drain()
+        assertEquals(2, loads)
+        assertFalse(h.manager.busy)
+    }
+
+    @Test fun canonicalDefaultPortIsScopedButAccountsAndUserinfoAreNot() {
+        assertEquals("https://lens.google.com", CookieSessionManager.canonicalGoogleOrigin("HTTPS://LENS.GOOGLE.COM:443"))
+        assertFalse(CookieSessionManager.approvedGoogleOrigin("https://accounts.google.com"))
+        assertFalse(CookieSessionManager.approvedGoogleOrigin("https://lens.google.com.evil.test"))
+    }
+
 }

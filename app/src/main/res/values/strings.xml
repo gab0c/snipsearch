@@ -15,4 +15,7 @@
     <string name="privacy_confirm">Confirm before uploading pixels</string>
     <string name="privacy_save">Save privacy settings</string>
     <string name="privacy_saved">Privacy settings saved</string>
+    <string name="privacy_clearing">Clearing search session</string>
+    <string name="privacy_cleared">Search session cleared</string>
+    <string name="privacy_clear_failed">Could not clear the search session. Try again.</string>
 </resources>

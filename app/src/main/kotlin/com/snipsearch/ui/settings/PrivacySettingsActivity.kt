@@ -6,11 +6,15 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
@@ -28,21 +32,34 @@ class PrivacySettingsActivity : ComponentActivity() {
         val prefs = PrivacyPreferences(this)
         val cookies = CookieSessionManager.get(this)
         setContent {
-            var strict by remember { mutableStateOf(prefs.strict) }
-            var confirm by remember { mutableStateOf(prefs.confirmBeforeUpload) }
-            var minutes by remember { mutableStateOf(prefs.idleMinutes.toString()) }
+            var strict by rememberSaveable { mutableStateOf(prefs.strict) }
+            var confirm by rememberSaveable { mutableStateOf(prefs.confirmBeforeUpload) }
+            var minutes by rememberSaveable { mutableStateOf(prefs.idleMinutes.toString()) }
+            var clearRequested by remember { mutableStateOf(false) }
+            LaunchedEffect(cookies.busy, clearRequested) {
+                if (clearRequested && !cookies.busy) {
+                    Toast.makeText(this@PrivacySettingsActivity,
+                        if (cookies.clearFailed) R.string.privacy_clear_failed else R.string.privacy_cleared,
+                        Toast.LENGTH_SHORT).show()
+                    clearRequested = false
+                }
+            }
             SnipTheme {
                 Surface(Modifier.fillMaxSize()) {
                     Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         Text(stringResource(R.string.privacy_title), style = MaterialTheme.typography.headlineMedium)
                         Text(stringResource(R.string.privacy_smart))
-                        Text(stringResource(R.string.privacy_strict))
-                        Switch(strict, { strict = it })
+                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(strict, role = Role.Switch, onValueChange = { strict = it }), verticalAlignment = Alignment.CenterVertically) {
+                            Text(stringResource(R.string.privacy_strict), Modifier.weight(1f))
+                            Switch(strict, onCheckedChange = null)
+                        }
                         OutlinedTextField(minutes, { minutes = it }, label = { Text(stringResource(R.string.privacy_ttl)) },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true,
                             isError = minutes.toIntOrNull() !in 1..1440)
-                        Text(stringResource(R.string.privacy_confirm))
-                        Switch(confirm, { confirm = it })
+                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(confirm, role = Role.Switch, onValueChange = { confirm = it }), verticalAlignment = Alignment.CenterVertically) {
+                            Text(stringResource(R.string.privacy_confirm), Modifier.weight(1f))
+                            Switch(confirm, onCheckedChange = null)
+                        }
                         Button(enabled = minutes.toIntOrNull() in 1..1440, onClick = {
                             prefs.strict = strict
                             prefs.idleMinutes = minutes.toInt()
@@ -50,6 +67,9 @@ class PrivacySettingsActivity : ComponentActivity() {
                             cookies.refreshPolicy()
                             Toast.makeText(this@PrivacySettingsActivity, R.string.privacy_saved, Toast.LENGTH_SHORT).show()
                         }) { Text(stringResource(R.string.privacy_save)) }
+                        Button(enabled = !cookies.busy, onClick = { clearRequested = true; cookies.clearSession() }) {
+                            Text(stringResource(R.string.privacy_clear_session))
+                        }
                     }
                 }
             }
