@@ -47,6 +47,7 @@ class RestVisionDeviceInstrumentation : Instrumentation() {
         } else {
             verify("hardware_keystore_aad") { keystoreRoundTrip() }
             verify("real_https_layering_and_cleanup") { realHttps() }
+            verify("real_cancel_at_tls_layering") { realCancellation() }
             for ((name, endpoint) in listOf(
                 "reject_self_signed" to "https://self-signed.badssl.com/",
                 "reject_wrong_hostname" to "https://wrong.host.badssl.com/",
@@ -110,6 +111,30 @@ class RestVisionDeviceInstrumentation : Instrumentation() {
                             socket.enabledProtocols.all { protocol -> protocol == "TLSv1.2" || protocol == "TLSv1.3" }
                     }
                 }
+        }
+    }
+
+    private fun realCancellation(): Boolean {
+        lateinit var call: RestVisionApiClient.Call
+        var rawObserved = false
+        val observer = object : TlsSocketTracker {
+            override fun checkNotCancelled() {}
+            override fun track(socket: Socket) {
+                if (socket !is SSLSocket) {
+                    rawObserved = true
+                    call.close()
+                }
+            }
+            override fun untrack(socket: Socket) {}
+        }
+        return RestVisionApiClient(connections = { url ->
+            (url.openConnection() as HttpsURLConnection).also { connection ->
+                connection.sslSocketFactory = VisionTlsSocketFactory(connection.sslSocketFactory, observer)
+            }
+        }).use { client ->
+            call = client.newCall(provider(ECHO), syntheticImage())
+            val result = call.execute()
+            rawObserved && !call.isCurrent && result == RestVisionResult.Failure(RestVisionError.CANCELLED)
         }
     }
 
