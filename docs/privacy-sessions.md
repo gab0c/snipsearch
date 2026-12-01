@@ -64,3 +64,14 @@ The encoded top-level state is 1; do not replace it with the short CAI value, wh
 Google may change consent behavior. Shared hard-coded presets can also trigger CAPTCHA: [current uAssets implementation notes](https://github.com/uBlockOrigin/uAssets/blob/master/filters/annoyances-cookies.txt) now prefer interacting with the reject control for that reason. SnipSearch keeps the explicitly requested pre-seeding design, but never treats successful CookieManager insertion as proof that Google honored the intended choice. Consent/CAPTCHA remains visible in the hardened WebView; there is no automatic accept-all or alternate HTTP upload fallback. Native cookie-content and EU/VPN consent-outcome verification remain separate runtime evidence limits.
 
 Strict mode also clears the shared jar when a WebView session is retired or replaced, including an explicit image resubmission. This conservative lifetime boundary may require a new CAPTCHA even without hiding the assistant. Worker bridge close revokes ownership immediately; its Closed notification follows main-thread native teardown asynchronously.
+
+## Native device probe
+
+The androidTest-only `CookiePrivacyDeviceInstrumentation` runner exercises the production singleton/backend against Android's actual cookie jar. Invoke it explicitly on the selected physical phone after installing this revision's debug and androidTest APKs:
+
+```bash
+scripts/with-android-env.sh adb -s '<selected-serial>' shell am instrument -r -w \
+  com.snipsearch.test/com.snipsearch.search.CookiePrivacyDeviceInstrumentation
+```
+
+It loads no remote page and uses no screenshot, extracted text, account credential, or personal data. It checks actual scoped SOCS insertion, a generated synthetic cookie surviving Smart session replacement, manual removal plus blocked gates, and Strict session-close removal. It restores the original mode/TTL and clears the synthetic jar. Output contains only check names and booleans; no cookie value or device identifier is emitted. This proves native insertion and cleanup on the installed stack, not Google's interpretation of consent, EU/VPN consent outcomes, WebStorage contents, or behavior if a native callback is permanently lost. Its bounded test waits fail rather than advancing the production cookie queue.
