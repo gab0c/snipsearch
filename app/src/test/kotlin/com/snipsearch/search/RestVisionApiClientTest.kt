@@ -524,6 +524,110 @@ class RestVisionApiClientTest {
         }
     }
 
+    @Test fun totalDeadlineClosesRawSocketBeforeTlsAndUnblocksStalledRead() {
+        val clock = ManualDeadline()
+        val conn = Fake(chat)
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val released = java.util.concurrent.CountDownLatch(1)
+        val platform = SSLContext.getDefault().socketFactory
+        lateinit var tls: Socket
+        val rawFirst = java.util.concurrent.atomic.AtomicBoolean(false)
+        val raw = object : Socket() {
+            override fun close() {
+                rawFirst.set(!tls.isClosed)
+                super.close()
+                released.countDown()
+            }
+        }
+        conn.sslSocketFactory = object : SSLSocketFactory() {
+            override fun getDefaultCipherSuites() = platform.defaultCipherSuites
+            override fun getSupportedCipherSuites() = platform.supportedCipherSuites
+            override fun createSocket(s: Socket, host: String, port: Int, autoClose: Boolean): Socket =
+                platform.createSocket().also { tls = it }
+            override fun createSocket() = throw UnsupportedOperationException()
+            override fun createSocket(host: String, port: Int) = throw UnsupportedOperationException()
+            override fun createSocket(host: String, port: Int, local: java.net.InetAddress, localPort: Int) = throw UnsupportedOperationException()
+            override fun createSocket(host: java.net.InetAddress, port: Int) = throw UnsupportedOperationException()
+            override fun createSocket(host: java.net.InetAddress, port: Int, local: java.net.InetAddress, localPort: Int) = throw UnsupportedOperationException()
+        }
+        conn.onGetOutputStream = { conn.sslSocketFactory.createSocket(raw, "api.example.com", 443, true) }
+        conn.onRead = { entered.countDown(); check(released.await(5, java.util.concurrent.TimeUnit.SECONDS)) }
+        val c = RestVisionApiClient({ conn }, isMainThread = { false }, deadlines = clock)
+        val result = java.util.concurrent.atomic.AtomicReference<RestVisionResult>()
+        val worker = Thread { result.set(c.newCall(config(), image()).execute()) }
+        worker.start()
+        try {
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            clock.expire()
+            worker.join(5000)
+            assertFalse(worker.isAlive)
+            assertFailure(RestVisionError.TIMEOUT, result.get())
+            assertTrue(rawFirst.get())
+            assertTrue(raw.isClosed && tls.isClosed)
+            assertTrue(conn.readArrays.all { bytes -> bytes.all { it == 0.toByte() } })
+        } finally {
+            released.countDown()
+            c.close()
+            worker.join(5000)
+        }
+    }
+
+    @Test fun sessionCloseDoesNotBlockOnPlatformDisconnect() {
+        val clock = ManualDeadline()
+        val conn = Fake(chat)
+        val entered = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val disconnectEntered = java.util.concurrent.CountDownLatch(1)
+        conn.onWrite = { entered.countDown(); check(release.await(5, java.util.concurrent.TimeUnit.SECONDS)) }
+        conn.onDisconnect = { disconnectEntered.countDown(); check(release.await(5, java.util.concurrent.TimeUnit.SECONDS)) }
+        val c = RestVisionApiClient({ conn }, isMainThread = { false }, deadlines = clock)
+        val call = c.newCall(config(), image())
+        val worker = Thread { call.execute() }
+        worker.start()
+        try {
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            clock.expire()
+            // A timeout must leave the connection available for explicit session cancellation.
+            val closed = java.util.concurrent.CountDownLatch(1)
+            val closer = Thread { call.close(); closed.countDown() }
+            closer.start()
+            assertTrue(closed.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            assertTrue(disconnectEntered.await(2, java.util.concurrent.TimeUnit.SECONDS))
+            closer.join(2000)
+        } finally {
+            release.countDown()
+            c.close()
+            worker.join(5000)
+        }
+    }
+
+    @Test fun realDeadlineSchedulerFiresAndRemovesCancelledTasks() {
+        val executor = java.util.concurrent.ScheduledThreadPoolExecutor(1)
+        try {
+            val scheduler = SystemVisionDeadlineScheduler(executor)
+            val fired = java.util.concurrent.CountDownLatch(1)
+            scheduler.schedule(10L) { fired.countDown() }.use {
+                assertTrue(fired.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            }
+            val cancelled = scheduler.schedule(120_000L) { fail("cancelled timer fired") }
+            assertEquals(1, executor.queue.size)
+            cancelled.close()
+            assertEquals(0, executor.queue.size)
+            assertEquals(150L, executor.getKeepAliveTime(java.util.concurrent.TimeUnit.SECONDS))
+        } finally { executor.shutdownNow() }
+    }
+
+    @Test fun builtInVisionFactoryExecutesItsChatSchema() {
+        val result = BuiltInProviders.openAiCompatibleVision("https://api.example.com/v1/chat/completions", "synthetic-model")
+        val provider = (result as ProviderResult.Valid).value
+        val conn = Fake(chat)
+        assertEquals(RestVisionResult.Text("A result"), client(conn).newCall(provider, image(), "synthetic prompt").execute())
+        val body = conn.sent.toString("UTF-8")
+        assertTrue(body.contains("synthetic-model"))
+        assertTrue(body.contains("synthetic prompt"))
+        assertTrue(body.contains("data:image/png;base64,"))
+    }
+
     @Test fun explicitCancellationWinsOverTotalDeadline() {
         val clock = ManualDeadline()
         val conn = Fake(chat)

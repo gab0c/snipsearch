@@ -6,4 +6,8 @@
         android:label="SnipSearch Text Test &amp; Benchmark Suite" />
     <!-- Cookie privacy probe extension slot. Keep the configured runner first. -->
     <!-- REST vision probe extension slot. -->
+    <instrumentation
+        android:name="com.snipsearch.search.RestVisionDeviceInstrumentation"
+        android:targetPackage="com.snipsearch"
+        android:label="Synthetic REST vision device checks" />
 </manifest>

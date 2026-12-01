@@ -101,6 +101,8 @@ internal class KeystoreVisionSecretResolver(
 private class VisionCallSockets : TlsSocketTracker {
     val lock = Any()
     @Volatile var cancelled = false
+    // Preserve insertion order: the raw socket must close before its TLS wrapper,
+    // preventing a TLS close-alert write from blocking on a stalled peer.
     val sockets = LinkedHashSet<Socket>()
 
     override fun checkNotCancelled() {
@@ -126,17 +128,41 @@ internal fun interface VisionDeadlineScheduler {
     fun schedule(delayMillis: Long, expire: () -> Unit): AutoCloseable
 }
 
-private object SystemVisionDeadlines : VisionDeadlineScheduler {
-    private val executor = java.util.concurrent.ScheduledThreadPoolExecutor(1) { task ->
-        Thread(task, "snipsearch-vision-deadlines").apply { isDaemon = true }
-    }.apply {
+internal class SystemVisionDeadlineScheduler(
+    private val executor: java.util.concurrent.ScheduledThreadPoolExecutor =
+        java.util.concurrent.ScheduledThreadPoolExecutor(1) { task ->
+            Thread(task, "snipsearch-vision-deadlines").apply { isDaemon = true }
+        },
+) : VisionDeadlineScheduler {
+    init { executor.apply {
         removeOnCancelPolicy = true
-        setKeepAliveTime(1, java.util.concurrent.TimeUnit.SECONDS)
+        setKeepAliveTime(150, java.util.concurrent.TimeUnit.SECONDS)
         allowCoreThreadTimeOut(true)
-    }
+    } }
     override fun schedule(delayMillis: Long, expire: () -> Unit): AutoCloseable {
         val future = executor.schedule(Runnable { expire() }, delayMillis, java.util.concurrent.TimeUnit.MILLISECONDS)
         return AutoCloseable { future.cancel(false) }
+    }
+}
+
+private val SystemVisionDeadlines = SystemVisionDeadlineScheduler()
+
+/** Bounded cleanup workers: platform disconnect must never block session teardown or the timer. */
+private object VisionDisconnects {
+    private val executor = java.util.concurrent.ThreadPoolExecutor(
+        0, 2, 30L, java.util.concurrent.TimeUnit.SECONDS,
+        java.util.concurrent.SynchronousQueue<Runnable>(),
+        java.util.concurrent.ThreadFactory { task ->
+            Thread(task, "snipsearch-vision-disconnect").apply { isDaemon = true }
+        },
+    )
+    fun submit(connection: HttpsURLConnection) {
+        try {
+            executor.execute { runCatching { connection.disconnect() } }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            // All tracked sockets are already closed. execute() still owns the connection
+            // and disconnects it in its finally block; never queue unbounded cleanup work.
+        }
     }
 }
 
@@ -201,15 +227,16 @@ internal class RestVisionApiClient(
 
         val isCurrent: Boolean get() = synchronized(lock) { active === this && !cancelled }
 
-        override fun close() = stop(RestVisionError.CANCELLED, disconnect = true)
+        override fun close() = stop(RestVisionError.CANCELLED)
 
-        private fun stop(reason: RestVisionError, disconnect: Boolean) {
+        private fun stop(reason: RestVisionError) {
             val (conn, trackedSockets) = synchronized(resourceLock) {
                 if (reason == RestVisionError.TIMEOUT && (finished || cancelled)) return
+                if (reason == RestVisionError.CANCELLED && stopError == reason) return
                 stopError = reason
                 cancelled = true
                 val pair = connection to sockets.toList()
-                connection = null
+                // Keep ownership until execute finishes, including during DNS/TCP setup.
                 sockets.clear()
                 pair
             }
@@ -217,8 +244,8 @@ internal class RestVisionApiClient(
             for (socket in trackedSockets) {
                 runCatching { socket.close() }
             }
-            // A platform disconnect during DNS may block; never run it on the shared watchdog.
-            if (disconnect) runCatching { conn?.disconnect() }
+            // Only the connection is captured by a bounded cleanup worker, never this Call.
+            if (conn != null) VisionDisconnects.submit(conn)
             image.close()
         }
 
@@ -249,7 +276,7 @@ internal class RestVisionApiClient(
                 if (isMainThread()) return failure(RestVisionError.MAIN_THREAD)
                 deadline = deadlines.schedule(
                     if (provider.requestFormat == VisionRequestFormat.OPENAI_CHAT_COMPLETIONS) 120_000L else 30_000L,
-                ) { stop(RestVisionError.TIMEOUT, disconnect = false) }
+                ) { stop(RestVisionError.TIMEOUT) }
                 checkCancelled()
                 if (ProviderValidator.validate(provider, allowReservedIds = true).isNotEmpty() ||
                     image.width !in 1..8192 || image.height !in 1..8192 || image.size !in 1..MAX_IMAGE_BYTES
