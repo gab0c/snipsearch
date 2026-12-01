@@ -415,14 +415,20 @@ class WebViewFormUploadBridge(
             currentState = UploadBridgeState.Closed
         }
         blobStore.scrubAll()
-        try {
-            if (sessionToClose != null) sessionToClose.close() else cookieSessionManager().onHide()
-        } catch (_: RuntimeException) {
-            // The buffers are already scrubbed; provider failure must not prevent WebView teardown.
-        } finally {
-            webToRelease?.let(UploadWebViewHardening::release)
-            notifyState(UploadBridgeState.Closed)
+        // Revoke ownership and scrub bytes immediately, but CookieManager and WebView teardown
+        // must run on the main thread even when a worker initiates close.
+        val teardown = Runnable {
+            try {
+                if (sessionToClose != null) sessionToClose.close() else cookieSessionManager().onHide()
+            } catch (_: RuntimeException) {
+                // Buffers are already scrubbed; provider failure cannot prevent WebView teardown.
+            } finally {
+                try { webToRelease?.let(UploadWebViewHardening::release) }
+                finally { notifyState(UploadBridgeState.Closed) }
+            }
         }
+        if (Looper.myLooper() == Looper.getMainLooper()) teardown.run()
+        else Handler(Looper.getMainLooper()).post(teardown)
     }
 
     internal fun inspectWebView(inspect: (WebView?) -> Unit) {
@@ -601,6 +607,10 @@ class WebViewFormUploadBridge(
             ownerHandler = Handler(requireNotNull(Looper.myLooper()))
             UploadWebViewHardening.harden(web)
             web.webViewClient = BridgeWebViewClient()
+            web.setOnTouchListener { _, event ->
+                if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN && ownedWebView === web) cookieSession?.noteInteraction()
+                false
+            }
             ownedWebView = web
             cookieSession = cookieSessionManager().register(
                 block = {
@@ -641,7 +651,7 @@ class WebViewFormUploadBridge(
                         currentState = nextState
                     }
                     if (nextState != null) revokeCookieRequest()
-        nextState?.let(::notifyState)
+                    nextState?.let(::notifyState)
                 },
             )
             WarmResult(success = true, stateUpdate = null)

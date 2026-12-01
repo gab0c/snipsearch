@@ -128,6 +128,14 @@ class CookieSessionManager internal constructor(
             }
         }
 
+        /** Explicit user interaction renews a live jar; never resurrects expired/revoked authority. */
+        fun noteInteraction() {
+            if (closed || !allowed) return
+            val time = now()
+            val last = maxOf(readLastUse(), lastCleanupAt)
+            if (last > 0 && time >= last && time - last < ttlMillis()) writeLastUse(time)
+        }
+
         /** Cancels only this request; does not recursively invoke its owner's revocation callback. */
         fun revokeRequest() {
             if (closed) return
@@ -196,14 +204,14 @@ class CookieSessionManager internal constructor(
         return session
     }
 
-    fun clearSession() { cleanup(false) }
+    fun clearSession(onComplete: (Boolean) -> Unit = {}) { cleanup(false, onComplete = onComplete) }
     fun onHide() { if (mode || strict()) cleanup(true) }
     fun refreshPolicy() {
         val current = strict()
         if (current != mode) { mode = current; cleanup(false) }
     }
 
-    private fun cleanup(resume: Boolean, preservingRequester: Session? = null) {
+    private fun cleanup(resume: Boolean, preservingRequester: Session? = null, onComplete: (Boolean) -> Unit = {}) {
         transactionDepth++
         try {
             epoch++
@@ -232,6 +240,7 @@ class CookieSessionManager internal constructor(
                             clients.toList().forEach { it.deny() }
                         }
                         done()
+                        runCatching { onComplete(success) }
                     }
                 }
                 try { backend.remove { finish(true) } }
@@ -274,7 +283,10 @@ class CookieSessionManager internal constructor(
                         // The exact allowlist is checked before this scoped parent-domain seed.
                         CookieManager.getInstance().setCookie(origin, "SOCS=CAESHAgBEhJnd3NfMjAyMzA4MTAtMF9SQzIaAmVuIAEaBgiAo_CmBg; Domain=.google.com; Path=/; Secure; SameSite=Lax", done)
                     }
-                    override fun clearStorage() { WebStorage.getInstance().deleteAllData() }
+                    override fun clearStorage() {
+                        CookieManager.getInstance().flush()
+                        WebStorage.getInstance().deleteAllData()
+                    }
                 }, { prefs.strict }, { prefs.idleMinutes * 60_000L }, { prefs.lastUse }, { prefs.lastUse = it })
                     .also { instance = it }
             }

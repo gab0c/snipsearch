@@ -36,7 +36,7 @@ internal class TextSearchSession(
     private var disposed = false
     private var cookieSession: CookieSessionManager.Session? = null
     val canClearSession: Boolean get() = isOpen && !cookies.busy
-    fun clearSession() { cookies.clearSession() }
+    fun clearSession(onComplete: (Boolean) -> Unit = {}) { cookies.clearSession(onComplete) }
     var target by mutableStateOf<String?>(null); private set
     var isOpen by mutableStateOf(false); private set
     var failed by mutableStateOf(false); private set
@@ -144,6 +144,7 @@ internal class TextSearchSession(
         }
     }
 
+    fun noteInteraction() { cookieSession?.noteInteraction() }
     fun canScrollPageUp(): Boolean = webView?.canScrollVertically(-1) == true
 
     fun renderInto(parent: ViewGroup, fallback: View) {

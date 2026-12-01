@@ -344,4 +344,34 @@ class CookieSessionManagerTest {
         assertFalse(CookieSessionManager.approvedGoogleOrigin("https://lens.google.com.evil.test"))
     }
 
+    @Test fun activeInteractionRenewsIdleTimeButExpiredOrRevokedRequestsCannot() {
+        val h = Harness()
+        val session = h.manager.register({}, {})
+        session.authorize("https://example.org") {}
+        h.time += h.ttl / 2
+        session.noteInteraction()
+        assertEquals(h.time, h.last)
+        val renewed = h.last
+        h.time += h.ttl
+        session.noteInteraction()
+        assertEquals(renewed, h.last)
+        session.revokeRequest()
+        session.noteInteraction()
+        assertEquals(renewed, h.last)
+    }
+
+    @Test fun manualClearReportsCompletionAndFailureAfterAsyncBarrier() {
+        val h = Harness()
+        val results = mutableListOf<Boolean>()
+        h.manager.clearSession { results += it }
+        assertTrue(results.isEmpty())
+        h.drain()
+        assertEquals(listOf(true), results)
+        h.storageThrows = true
+        h.manager.clearSession { results += it }
+        h.drain()
+        assertEquals(listOf(true, false), results)
+        assertTrue(h.manager.clearFailed)
+    }
+
 }

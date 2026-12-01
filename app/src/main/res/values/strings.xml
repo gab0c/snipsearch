@@ -17,4 +17,5 @@
     <string name="privacy_clearing">Clearing search session</string>
     <string name="privacy_cleared">Search session cleared</string>
     <string name="privacy_clear_failed">Could not clear the search session. Try again.</string>
+    <string name="privacy_save_hint">Changes take effect only after you tap Save privacy settings.</string>
 </resources>

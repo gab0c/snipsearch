@@ -520,7 +520,8 @@ All GitHub Actions MUST be pinned to full 40-character commit SHAs with top-leve
 - Successful external activity launches dismiss the assistant window after launch, including Custom Tabs and URL/email/phone actions. The session observes visible-activity changes only while shown; after user interaction, another activity (such as the system clipboard editor) taking over dismisses and scrubs the overlay. Copy alone leaves selection available. Initial visibility callbacks and tile-capture startup transitions do not dismiss the session; callbacks are unregistered on hide/destroy.
 - User-tapped main-frame non-search-engine links (including Google outbound redirect links such as `/url`, `/aclk`, `/amp/`, and `/maps/`) open a Custom Tab in the default browser, with a regular browser-tab fallback. Search-engine navigations (modified queries, tabs, pagination, consent, and CAPTCHA on approved Google HTTPS origins), redirects, and subresources stay embedded; no browser prefetch or binding occurs during warm-up.
 - Offline or GrapheneOS Network-toggle-disabled state offers an explicit external-browser handoff.
-- Deferred: SearchProviderConfig, other text engines (Yandex, Bing, SearXNG, DuckDuckGo, Brave, Startpage), visual upload, REST vision, cookie retention, and the image-selection bottom bar replacement.
+- Cookie retention is implemented: Smart Retention uses a validated idle TTL renewed by explicit interaction, Strict Ephemeral clears on hide, and Clear Session reports asynchronous completion/failure. Privacy controls are reached from the main Settings screen.
+- Remaining integration: provider selection/routing for other text engines, visual upload UI, REST vision transport, and the image-selection bottom bar replacement. Provider schemas and built-in endpoint definitions already exist.
 - Implement `SearchProviderConfig` schema, `BuiltInProviders` (Google Lens, Yandex, Bing, SearXNG, Google, DuckDuckGo, Brave, Startpage, Vision LLM), and `KeystoreSecretCipher` (`AndroidKeyStore` AES-256-GCM).
 - Implement `WebViewFormUploadBridge` (`shouldInterceptRequest` in-memory multipart `<form>` submission), `RestVisionApiClient` (`HttpsURLConnection`), and `CookieSessionManager` (pre-seeded `SOCS` cookie + Smart Retention + 1-tap Clear Session).
 - REST vision delivery: the in-memory transport is implemented; provider editing, credential-envelope persistence and result UI remain deferred. See [REST vision verification](rest-vision-verification.md) for deadlines, platform DNS limits and host/device evidence.
@@ -528,7 +529,8 @@ All GitHub Actions MUST be pinned to full 40-character commit SHAs with top-leve
 - **Verification:** Unit tests for `KeystoreSecretCipher`, provider config serialization, one-time RAM blob interception, and offline degradation.
 
 ### Milestone 6: Settings UI, Onboarding & Release Hardening
-- Build `SettingsActivity`:
+- Current privacy entry point: the main Settings screen opens the privacy controls. Strict mode and idle TTL are edited with an explicit Save action; the confirmation toggle is supplied only by the visual-search build that consumes it.
+- Remaining settings work (provider and role controls are delivered independently):
   1. Digital Assistant role status card & 1-tap shortcut to `Settings.ACTION_VOICE_INPUT_SETTINGS`.
   2. Power Button Behavior selector (Ignore / Delegate to installed Voice Assistant / Trigger SnipSearch).
   3. Default Visual & Text Provider selector + Custom Provider / Vision API builder.

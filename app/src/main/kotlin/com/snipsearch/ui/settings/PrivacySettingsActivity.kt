@@ -48,6 +48,7 @@ class PrivacySettingsActivity : ComponentActivity() {
                     Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         Text(stringResource(R.string.privacy_title), style = MaterialTheme.typography.headlineMedium)
                         Text(stringResource(R.string.privacy_smart))
+                        Text(stringResource(R.string.privacy_save_hint), style = MaterialTheme.typography.bodySmall)
                         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(strict, role = Role.Switch, onValueChange = { strict = it }), verticalAlignment = Alignment.CenterVertically) {
                             Text(stringResource(R.string.privacy_strict), Modifier.weight(1f))
                             Switch(strict, onCheckedChange = null)

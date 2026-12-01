@@ -41,7 +41,11 @@ internal class ResultsSheet(
         minHeight = dp(48)
         gravity = Gravity.CENTER
         setPadding(dp(12), 0, dp(12), 0)
-        setOnClickListener { session.clearSession(); Toast.makeText(context, R.string.privacy_clearing, Toast.LENGTH_SHORT).show() }
+        setOnClickListener {
+            session.clearSession { success ->
+                Toast.makeText(context, if (success) R.string.privacy_cleared else R.string.privacy_clear_failed, Toast.LENGTH_SHORT).show()
+            }
+        }
     }
     private val body = FrameLayout(context)
     private val failure = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
@@ -131,6 +135,7 @@ internal class ResultsSheet(
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (event.y < sheet.translationY || dismissed) return false
+                session.noteInteraction()
                 generation++
                 animation?.cancel()
                 tracker?.recycle()

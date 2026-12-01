@@ -901,6 +901,36 @@ class WebViewFormUploadBridgeTest {
         }
     }
 
+    @org.robolectric.annotation.LooperMode(org.robolectric.annotation.LooperMode.Mode.PAUSED)
+    @Test fun workerCloseStillRunsStrictCleanupOnMainForWarmAndColdBridges() {
+        for (warm in listOf(false, true)) {
+            var removals = 0
+            var storageClears = 0
+            val manager = CookieSessionManager(object : CookieSessionManager.Backend {
+                override fun remove(done: () -> Unit) {
+                    assertSame(android.os.Looper.getMainLooper(), android.os.Looper.myLooper())
+                    removals++
+                    done()
+                }
+                override fun seed(origin: String, done: (Boolean) -> Unit) = done(true)
+                override fun clearStorage() { storageClears++ }
+            }, { true }, { 60_000L }, { 1_000L }, {}, { 1_500L })
+            val bridge = WebViewFormUploadBridge(context, isNetworkAvailable = { true }, cookieSessionManager = { manager })
+            if (warm) assertTrue(bridge.warm())
+            var web: WebView? = null
+            bridge.inspectWebView { web = it }
+            var failure: Throwable? = null
+            Thread { try { bridge.close() } catch (t: Throwable) { failure = t } }.apply { start(); join() }
+            assertNull(failure)
+            assertFalse(bridge.hasActiveBlob())
+            assertEquals(UploadBridgeState.Closed, bridge.state)
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertEquals(1, removals)
+            assertEquals(1, storageClears)
+            web?.let { assertTrue(shadowOf(it).wasDestroyCalled()) }
+        }
+    }
+
     private fun snapshotDir(dir: File): List<String> =
         dir.walkTopDown().filter { it.isFile }.map { it.relativeTo(dir).path }.sorted().toList()
 }
