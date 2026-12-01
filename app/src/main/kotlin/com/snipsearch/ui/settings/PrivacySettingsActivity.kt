@@ -31,18 +31,10 @@ class PrivacySettingsActivity : ComponentActivity() {
         enableEdgeToEdge()
         val prefs = PrivacyPreferences(this)
         val cookies = CookieSessionManager.get(this)
+        val appContext = applicationContext
         setContent {
             var strict by rememberSaveable { mutableStateOf(prefs.strict) }
             var minutes by rememberSaveable { mutableStateOf(prefs.idleMinutes.toString()) }
-            var clearRequested by remember { mutableStateOf(false) }
-            LaunchedEffect(cookies.busy, clearRequested) {
-                if (clearRequested && !cookies.busy) {
-                    Toast.makeText(this@PrivacySettingsActivity,
-                        if (cookies.clearFailed) R.string.privacy_clear_failed else R.string.privacy_cleared,
-                        Toast.LENGTH_SHORT).show()
-                    clearRequested = false
-                }
-            }
             SnipTheme {
                 Surface(Modifier.fillMaxSize()) {
                     Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -62,7 +54,13 @@ class PrivacySettingsActivity : ComponentActivity() {
                             cookies.refreshPolicy()
                             Toast.makeText(this@PrivacySettingsActivity, R.string.privacy_saved, Toast.LENGTH_SHORT).show()
                         }) { Text(stringResource(R.string.privacy_save)) }
-                        Button(enabled = !cookies.busy, onClick = { clearRequested = true; cookies.clearSession() }) {
+                        Button(enabled = !cookies.busy, onClick = {
+                            cookies.clearSession { success ->
+                                Toast.makeText(appContext,
+                                    if (success) R.string.privacy_cleared else R.string.privacy_clear_failed,
+                                    Toast.LENGTH_SHORT).show()
+                            }
+                        }) {
                             Text(stringResource(R.string.privacy_clear_session))
                         }
                     }

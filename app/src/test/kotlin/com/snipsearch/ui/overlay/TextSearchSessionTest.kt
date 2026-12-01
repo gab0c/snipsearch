@@ -36,6 +36,26 @@ class TextSearchSessionTest {
         assertNull(session.webView)
     }
 
+    @Test fun changedPolicyRefreshesBeforeNewSearchOwnership() {
+        var strict = false
+        val cookies = com.snipsearch.search.CookieSessionManager(object : com.snipsearch.search.CookieSessionManager.Backend {
+            override fun remove(done: () -> Unit) = done()
+            override fun seed(origin: String, done: (Boolean) -> Unit) = done(true)
+            override fun clearStorage() = Unit
+        }, { strict }, { 60_000L }, { 1_000L }, {}, { 1_500L })
+        val session = TextSearchSession(context, online = { true }, cookies = cookies)
+        session.submit("first synthetic")
+        val old = requireNotNull(session.webView)
+        strict = true // Simulates a writer that has not already called refreshPolicy.
+        session.submit("second synthetic")
+        assertTrue(shadowOf(old).wasDestroyCalled())
+        assertTrue(session.isOpen)
+        assertFalse(session.failed)
+        assertEquals(TextSearchPolicy.googleUrl("second synthetic"), session.target)
+        assertEquals(session.target, shadowOf(requireNotNull(session.webView)).lastLoadedUrl)
+        session.close()
+    }
+
     @Test fun singleSubmitLoadsSnapshotAndCloseReleasesIt() {
         val session = TextSearchSession(context, cookies = immediateCookies(), online = { true })
         session.warm()

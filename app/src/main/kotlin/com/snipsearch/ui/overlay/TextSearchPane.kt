@@ -126,9 +126,11 @@ internal class TextSearchSession(
 
     fun submit(query: String) {
         val url = TextSearchPolicy.googleUrl(query) ?: return
+        // Refresh before taking ownership: a changed policy revokes the old view.
+        val policyReady = try { cookies.refreshPolicy(); true } catch (_: RuntimeException) { false }
         disposed = false
         target = url; isOpen = true; failed = false; redirectArmedAt = null
-        if (!online()) { fail(); return }
+        if (!policyReady || !online()) { fail(); return }
         warm()
         val web = webView ?: run { fail(); return }
         val origin = android.net.Uri.parse(url).run { "$scheme://$encodedAuthority" }
