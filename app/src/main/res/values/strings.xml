@@ -12,7 +12,6 @@
     <string name="privacy_strict">Strict ephemeral cookies</string>
     <string name="privacy_smart">Smart retention keeps CAPTCHA clearance until the idle timeout. Strict mode clears cookies, web storage and cache on hide. Clear Session affects all open search views; search again to continue.</string>
     <string name="privacy_ttl">Smart retention idle timeout (minutes, 1–1440)</string>
-    <string name="privacy_confirm">Confirm before uploading pixels</string>
     <string name="privacy_save">Save privacy settings</string>
     <string name="privacy_saved">Privacy settings saved</string>
     <string name="privacy_clearing">Clearing search session</string>

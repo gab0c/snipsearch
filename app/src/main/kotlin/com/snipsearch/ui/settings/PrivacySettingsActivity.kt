@@ -33,7 +33,6 @@ class PrivacySettingsActivity : ComponentActivity() {
         val cookies = CookieSessionManager.get(this)
         setContent {
             var strict by rememberSaveable { mutableStateOf(prefs.strict) }
-            var confirm by rememberSaveable { mutableStateOf(prefs.confirmBeforeUpload) }
             var minutes by rememberSaveable { mutableStateOf(prefs.idleMinutes.toString()) }
             var clearRequested by remember { mutableStateOf(false) }
             LaunchedEffect(cookies.busy, clearRequested) {
@@ -56,14 +55,9 @@ class PrivacySettingsActivity : ComponentActivity() {
                         OutlinedTextField(minutes, { minutes = it }, label = { Text(stringResource(R.string.privacy_ttl)) },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true,
                             isError = minutes.toIntOrNull() !in 1..1440)
-                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(confirm, role = Role.Switch, onValueChange = { confirm = it }), verticalAlignment = Alignment.CenterVertically) {
-                            Text(stringResource(R.string.privacy_confirm), Modifier.weight(1f))
-                            Switch(confirm, onCheckedChange = null)
-                        }
                         Button(enabled = minutes.toIntOrNull() in 1..1440, onClick = {
                             prefs.strict = strict
                             prefs.idleMinutes = minutes.toInt()
-                            prefs.confirmBeforeUpload = confirm
                             cookies.refreshPolicy()
                             Toast.makeText(this@PrivacySettingsActivity, R.string.privacy_saved, Toast.LENGTH_SHORT).show()
                         }) { Text(stringResource(R.string.privacy_save)) }

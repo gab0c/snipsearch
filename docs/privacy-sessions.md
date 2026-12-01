@@ -44,3 +44,13 @@ newer generation or append cookie writes after the cleanup that invalidated them
 Both `TextSearchSession` and `WebViewFormUploadBridge` register with the shared
 process-wide `CookieSessionManager`, so Clear Session, mode changes, and strict
 hides coordinate both text and visual WebViews.
+
+## Authorization and UI observation
+
+TTL expiry applies even when another registered session remains authorized. A retained origin is needed for strict-mode resume; it is not evidence of recent user activity. Expiry revokes peers before the cleanup barrier and the next explicit load. A completed cleanup records a process-local freshness time so concurrent requests can share the fresh jar without an extra cleanup.
+
+`submit` returns `Pending` while cookie authorization is queued, `Dispatched` only after the bootstrap is handed to WebView, or `Failed` for an immediate error. `BootstrapPending` state covers preparation; endpoint POST interception produces `Submitted`. Callers must handle pending acceptance and observe later state changes, including denial or cancellation.
+
+Compose 1.12.1's AndroidViewHolder observes snapshot reads inside its update callback through OwnerSnapshotObserver. Mounted real-composition Robolectric regressions cover delayed busy completion and denied-seed fallback. These tests do not manually call ResultsSheet.updateContent after the callback.
+
+Upload confirmation is a visual-flow setting. Its control is supplied by the visual PR, not this standalone cookie build.

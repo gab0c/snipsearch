@@ -51,6 +51,7 @@ class CookieSessionManager internal constructor(
     private var epoch = 0L
     private var mode = strict()
     private var initialized = false
+    private var lastCleanupAt = 0L
     private var cleanups = 0
     var busy by mutableStateOf(false); private set
     var clearFailed by mutableStateOf(false); private set
@@ -81,9 +82,9 @@ class CookieSessionManager internal constructor(
             refreshPolicy()
             if (closed) return
             val time = now()
-            val last = readLastUse()
+            val last = maxOf(readLastUse(), lastCleanupAt)
             val expired = last <= 0 || time < last || time - last >= ttlMillis()
-            if (!initialized || !cleanupHealthy || (clients.none { it !== this && it.hasRequest } && expired)) {
+            if (!initialized || !cleanupHealthy || expired) {
                 initialized = true
                 if (cleanups == 0 && (mode || expired || !cleanupHealthy)) cleanup(false, this)
             }
@@ -223,6 +224,7 @@ class CookieSessionManager internal constructor(
                     catch (_: RuntimeException) { success = false }
                     finally {
                         cleanups--
+                        lastCleanupAt = if (success) now() else 0L
                         cleanupHealthy = success
                         clearFailed = !success
                         if (!success) {

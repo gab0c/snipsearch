@@ -92,7 +92,9 @@ class WebViewFormUploadBridge(
 
     /**
      * Re-encodes [bitmap] (or [cropRegion]) in RAM without metadata, registers a single-use
-     * exact-origin blob token, and dispatches the Chromium multipart `<form>` POST bootstrap.
+     * exact-origin blob token, and queues the Chromium multipart bootstrap behind cookie authorization.
+     * Pending means no bootstrap has loaded; Dispatched means loadDataWithBaseURL ran.
+     * Observe state for later failure, cancellation, and actual endpoint POST interception.
      */
     fun submit(
         request: UploadFormRequest,
@@ -285,6 +287,7 @@ class WebViewFormUploadBridge(
                     return UploadSubmissionResult.Failed(preAuthFailure)
                 }
                 var immediateFailure: UploadFailureReason? = null
+                var dispatched = false
                 try {
                     prepared.session.authorize(validated.canonicalOrigin, onDenied = {
                         immediateFailure = UploadFailureReason.LOAD_ERROR
@@ -306,6 +309,7 @@ class WebViewFormUploadBridge(
                                     prepared.webView.settings.blockNetworkLoads = false
                                     prepared.webView.onResume()
                                     bootstrapDispatched = true
+                                    dispatched = true
                                     prepared.webView.loadDataWithBaseURL(
                                         UploadOriginPolicy.baseUrlForOrigin(validated.canonicalOrigin),
                                         prepared.bootstrapHtml,
@@ -334,7 +338,9 @@ class WebViewFormUploadBridge(
                 if (failure != null) {
                     UploadSubmissionResult.Failed(failure)
                 } else {
-                    UploadSubmissionResult.Dispatched(
+                    if (!dispatched) UploadSubmissionResult.Pending(
+                        submissionId, validated.canonicalOrigin, validated.canonicalEndpointUrl, prepared.registeredBlob.byteCount,
+                    ) else UploadSubmissionResult.Dispatched(
                         submissionId = submissionId,
                         originUrl = validated.canonicalOrigin,
                         endpointUrl = validated.canonicalEndpointUrl,

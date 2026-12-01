@@ -29,6 +29,29 @@ class CookieSessionManagerTest {
         fun finish() { callbacks.removeFirst()() }
         fun drain() { while (callbacks.isNotEmpty()) finish() }
     }
+    @Test fun expiredJarRevokesAuthorizedPeerBeforeNewRequestLoads() {
+        val h = Harness()
+        var revoked = 0
+        val peer = h.manager.register({}, {}, onRevoke = { revoked++ })
+        peer.authorize("https://www.google.com") {}
+        h.drain()
+        assertTrue(peer.allowed)
+        h.time += h.ttl
+        var loads = 0
+        val next = h.manager.register({}, {})
+        next.authorize("https://www.google.com") { loads++ }
+        assertEquals(1, revoked)
+        assertFalse(peer.allowed)
+        assertFalse(next.allowed)
+        assertEquals("remove", h.operations.last())
+        assertEquals(0, loads)
+        h.finish()
+        assertEquals(0, loads)
+        h.drain()
+        assertEquals(1, loads)
+        assertTrue(next.allowed)
+    }
+
     @Test fun registrationNeverSeedsOrLoads() {
         val h = Harness()
         var blocks = 0

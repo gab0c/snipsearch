@@ -616,7 +616,7 @@ class WebViewFormUploadBridgeTest {
         try {
             val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
             val result = bridge.submit(UploadFormRequest(origin, endpoint, "encoded_image"), bitmap)
-            assertTrue(result is UploadSubmissionResult.Dispatched)
+            assertTrue(result is UploadSubmissionResult.Pending)
             assertTrue(bridge.state is UploadBridgeState.BootstrapPending)
             var captured: WebView? = null
             bridge.inspectWebView { captured = it }
@@ -822,7 +822,7 @@ class WebViewFormUploadBridgeTest {
         try {
             val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
             val result = bridge.submit(UploadFormRequest(origin, endpoint, "encoded_image"), bitmap)
-            assertTrue(result is UploadSubmissionResult.Dispatched)
+            assertTrue(result is UploadSubmissionResult.Pending)
             assertTrue(bridge.hasActiveBlob())
 
             assertEquals(1, pendingRemove.size)
@@ -880,7 +880,7 @@ class WebViewFormUploadBridgeTest {
             )
             try {
                 val second = secondBridge.submit(UploadFormRequest(origin, endpoint, "encoded_image"), bitmap)
-                assertTrue(second is UploadSubmissionResult.Dispatched)
+                assertTrue(second is UploadSubmissionResult.Pending)
                 assertTrue(secondBridge.hasActiveBlob())
 
                 assertEquals(1, pendingRemove.size)
