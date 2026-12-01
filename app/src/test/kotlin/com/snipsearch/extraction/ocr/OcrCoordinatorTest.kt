@@ -395,6 +395,39 @@ class OcrCoordinatorTest {
     }
 
     @Test
+    fun explicitWarmUpCancelsEvenAnOverdueIdleIntentWhileInferenceOwnsWorker() = runBlocking {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val made = mutableListOf<FakeEngine>()
+        val coordinator = OcrCoordinator(context, idleReleaseDelayMs = 0, engineFactory = {
+            FakeEngine(entered, release).also(made::add)
+        })
+        val bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        val pixels = OcrCoordinator.CropPixels.copy(bitmap)!!
+        try {
+            coordinator.warmUp()
+            val running = async(Dispatchers.Default) { coordinator.recognize(pixels) }
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            // A zero-delay idle request is already overdue, but native inference owns the worker.
+            coordinator.scheduleIdleRelease()
+            // UNDISPATCHED enters warmUp's synchronous retain before queuing on the busy worker.
+            val explicit = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { coordinator.warmUp() }
+            assertEquals(0, made.single().closed.get())
+            release.countDown()
+            running.await()
+            assertTrue(explicit.await().reused)
+            assertEquals(1, made.size)
+            assertEquals(0, made.single().closed.get())
+            // This is intentional for a new active session, but wrong for an eviction observer.
+        } finally {
+            release.countDown()
+            pixels.close()
+            bitmap.recycle()
+            coordinator.destroy()
+        }
+    }
+
+    @Test
     fun nonCancellingWarmUpLeavesIdleReleaseArmedAndObservesEviction() = runBlocking {
         val made = mutableListOf<FakeEngine>()
         val coordinator = OcrCoordinator(context, idleReleaseDelayMs = 40, engineFactory = {
