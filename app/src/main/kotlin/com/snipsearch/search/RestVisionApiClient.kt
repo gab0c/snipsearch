@@ -18,7 +18,7 @@ import java.util.UUID
 import javax.net.ssl.HttpsURLConnection
 
 internal enum class RestVisionError {
-    INVALID_INPUT, CREDENTIAL_UNAVAILABLE, NETWORK_UNAVAILABLE, TRANSPORT, TIMEOUT, HTTP_STATUS, AUTH, RATE_LIMITED, SERVER,
+    INVALID_INPUT, CREDENTIAL_UNAVAILABLE, NETWORK_UNAVAILABLE, TRANSPORT, TLS, TIMEOUT, HTTP_STATUS, AUTH, RATE_LIMITED, SERVER,
     HTTP_REDIRECT, INVALID_RESPONSE, RESPONSE_TOO_LARGE, CANCELLED, MAIN_THREAD,
 }
 
@@ -60,7 +60,7 @@ internal class KeystoreVisionSecretResolver(
 
         /**
          * Use this exact AAD when encrypting: returns a versioned 32-byte SHA-256 digest over
-         * length-prefixed UTF-8 fields (domain, credential ref, canonical endpoint URL,
+         * length-prefixed UTF-8 fields (domain, credential ref, exact endpoint URL,
          * lowercased header name, and scheme).
          */
         fun associatedData(provider: SearchProviderConfig.RestVisionProvider): ByteArray {
@@ -122,19 +122,39 @@ private class VisionCallSockets : TlsSocketTracker {
     }
 }
 
+internal fun interface VisionDeadlineScheduler {
+    fun schedule(delayMillis: Long, expire: () -> Unit): AutoCloseable
+}
+
+private object SystemVisionDeadlines : VisionDeadlineScheduler {
+    private val executor = java.util.concurrent.ScheduledThreadPoolExecutor(1) { task ->
+        Thread(task, "snipsearch-vision-deadlines").apply { isDaemon = true }
+    }.apply {
+        removeOnCancelPolicy = true
+        setKeepAliveTime(1, java.util.concurrent.TimeUnit.SECONDS)
+        allowCoreThreadTimeOut(true)
+    }
+    override fun schedule(delayMillis: Long, expire: () -> Unit): AutoCloseable {
+        val future = executor.schedule(Runnable { expire() }, delayMillis, java.util.concurrent.TimeUnit.MILLISECONDS)
+        return AutoCloseable { future.cancel(false) }
+    }
+}
+
 /**
  * Explicit-submit, blocking worker API. No automatic uploads, navigation, logging, or disk I/O.
  * newCall takes ownership of an already freshly re-encoded image (UploadImageEncoder).
  * Starting another call cancels the previous generation. Close on hide/destroy or crop changes.
  * execute must run on a background worker; its result must still be checked with isCurrent
- * on the consumer's dispatch thread before rendering. Cancellation closes streams/disconnects;
- * platform connection establishment remains bounded by the connection timeout.
+ * on the consumer's dispatch thread before rendering. Cancellation/deadline revokes the call and
+ * closes tracked sockets. A total budget prevents slow responses or stalled uploads from retaining
+ * authority. Platform DNS/address connection attempts may finish later; their result is discarded.
  * Owned byte arrays are scrubbed. JVM strings and platform TLS/header buffers cannot be zeroed.
  */
 internal class RestVisionApiClient(
     private val connections: (URL) -> HttpsURLConnection = { it.openConnection() as HttpsURLConnection },
     private val secrets: VisionSecretResolver = VisionSecretResolver { throw IllegalStateException() },
     private val isMainThread: () -> Boolean = { Looper.myLooper() == Looper.getMainLooper() },
+    private val deadlines: VisionDeadlineScheduler = SystemVisionDeadlines,
 ) : AutoCloseable {
     private val lock = Any()
     private var active: Call? = null
@@ -175,12 +195,18 @@ internal class RestVisionApiClient(
             set(value) { socketTracker.cancelled = value }
         private val sockets get() = socketTracker.sockets
         private var executed = false
+        private var finished = false
+        private var stopError: RestVisionError? = null
         private var connection: HttpsURLConnection? = null
 
         val isCurrent: Boolean get() = synchronized(lock) { active === this && !cancelled }
 
-        override fun close() {
+        override fun close() = stop(RestVisionError.CANCELLED, disconnect = true)
+
+        private fun stop(reason: RestVisionError, disconnect: Boolean) {
             val (conn, trackedSockets) = synchronized(resourceLock) {
+                if (reason == RestVisionError.TIMEOUT && (finished || cancelled)) return
+                stopError = reason
                 cancelled = true
                 val pair = connection to sockets.toList()
                 connection = null
@@ -191,7 +217,8 @@ internal class RestVisionApiClient(
             for (socket in trackedSockets) {
                 runCatching { socket.close() }
             }
-            runCatching { conn?.disconnect() }
+            // A platform disconnect during DNS may block; never run it on the shared watchdog.
+            if (disconnect) runCatching { conn?.disconnect() }
             image.close()
         }
 
@@ -212,6 +239,7 @@ internal class RestVisionApiClient(
                 if (executed) return RestVisionResult.Failure(RestVisionError.INVALID_INPUT)
                 executed = true
             }
+            var deadline: AutoCloseable? = null
             var pixels: ByteArray? = null
             var request: ByteArray? = null
             var response: ByteArray? = null
@@ -219,6 +247,10 @@ internal class RestVisionApiClient(
             try {
                 checkCancelled()
                 if (isMainThread()) return failure(RestVisionError.MAIN_THREAD)
+                deadline = deadlines.schedule(
+                    if (provider.requestFormat == VisionRequestFormat.OPENAI_CHAT_COMPLETIONS) 120_000L else 30_000L,
+                ) { stop(RestVisionError.TIMEOUT, disconnect = false) }
+                checkCancelled()
                 if (ProviderValidator.validate(provider, allowReservedIds = true).isNotEmpty() ||
                     image.width !in 1..8192 || image.height !in 1..8192 || image.size !in 1..MAX_IMAGE_BYTES
                 ) return failure(RestVisionError.INVALID_INPUT)
@@ -321,6 +353,8 @@ internal class RestVisionApiClient(
                 return failure(RestVisionError.INVALID_RESPONSE)
             } catch (_: SecurityException) {
                 return failure(RestVisionError.NETWORK_UNAVAILABLE)
+            } catch (_: javax.net.ssl.SSLException) {
+                return failure(RestVisionError.TLS)
             } catch (_: java.net.SocketTimeoutException) {
                 return failure(RestVisionError.TIMEOUT)
             } catch (_: SocketException) {
@@ -335,16 +369,18 @@ internal class RestVisionApiClient(
                 response?.fill(0)
                 image.close()
                 val remaining = synchronized(resourceLock) {
+                    finished = true
                     connection = null
                     sockets.toList().also { sockets.clear() }
                 }
+                runCatching { deadline?.close() }
                 remaining.forEach { socket -> runCatching { socket.close() } }
                 runCatching { conn?.disconnect() }
             }
         }
 
         private fun failure(error: RestVisionError) = RestVisionResult.Failure(
-            if (cancelled) RestVisionError.CANCELLED else error,
+            synchronized(resourceLock) { stopError ?: error },
         )
 
         private fun readResponse(input: InputStream): ByteArray {

@@ -1,10 +1,10 @@
 package com.snipsearch.search
 
-/** TEXT_SEARCH_READY: SearchQueryBuilder can build its text URL today (app wiring deferred). ROADMAP: schema/capabilities only; transport deferred. */
+/** Preset capability metadata; installed UI integrations determine whether users can invoke visual/REST transport. */
 internal enum class ProviderAvailability {
     /** A text URL can be built from the preset today. */
     TEXT_SEARCH_READY,
-    /** Only the schema is available; transport is deferred. */
+    /** Requires a visual/REST caller integration rather than text URL routing. */
     ROADMAP,
 }
 
@@ -130,7 +130,7 @@ internal object BuiltInProviders {
         ),
     )
 
-    /** Visual presets whose transport is deferred. */
+    /** Visual presets, with invocation supplied by the installed visual feature. */
     val roadmapPresets: List<BuiltInProvider> = listOf(
         BuiltInProvider(
             GOOGLE_LENS,
@@ -191,7 +191,7 @@ internal object BuiltInProviders {
             capabilities = setOf(ProviderCapability.VISUAL, ProviderCapability.MULTIMODAL_PROMPT),
             availability = ProviderAvailability.ROADMAP,
             endpointSource = EndpointSource.DOCUMENTED,
-            note = "OpenAI-compatible Chat Completions endpoint with image content parts on a public HTTPS host. REST transport is available through RestVisionApiClient; local-network hosts are rejected because local network permission is not requested.",
+            note = "OpenAI-compatible Chat Completions endpoint with image content parts on a public HTTPS host. REST transport is implemented through RestVisionApiClient; UI wiring is pending; local-network hosts are rejected because local network permission is not requested.",
         ),
     )
 
@@ -251,5 +251,5 @@ internal object BuiltInProviders {
     }
 
     private const val ROADMAP_NOTE =
-        "Unofficial browser upload endpoint used by the provider's own web client; not a public API and may change. Embedded browser form upload transport is deferred."
+        "Unofficial browser upload endpoint used by the provider's own web client; not a public API and may change. Invocation depends on the installed visual-search UI."
 }
