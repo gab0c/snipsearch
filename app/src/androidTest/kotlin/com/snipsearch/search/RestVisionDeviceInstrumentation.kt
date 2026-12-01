@@ -1,10 +1,13 @@
 package com.snipsearch.search
 
+import android.Manifest
 import android.app.Activity
 import android.app.Instrumentation
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Bundle
+import android.os.SystemClock
 import android.security.keystore.KeyInfo
 import android.security.keystore.KeyProperties
 import com.snipsearch.security.KeystoreSecretCipher
@@ -13,6 +16,9 @@ import com.snipsearch.security.SecretCipherException
 import java.net.Socket
 import java.net.URL
 import java.security.KeyStore
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.SecretKey
 import javax.crypto.SecretKeyFactory
 import javax.net.ssl.HttpsURLConnection
@@ -38,6 +44,7 @@ class RestVisionDeviceInstrumentation : Instrumentation() {
             sendStatus(0, Bundle().apply { putString("check", name); putBoolean("passed", ok) })
         }
         if (offline) {
+            verify("network_permission_denied") { targetContext.checkSelfPermission(Manifest.permission.INTERNET) == PackageManager.PERMISSION_DENIED }
             verify("network_revocation") {
                 RestVisionApiClient().use { client ->
                     client.newCall(provider(ECHO), syntheticImage()).execute() ==
@@ -48,6 +55,7 @@ class RestVisionDeviceInstrumentation : Instrumentation() {
             verify("hardware_keystore_aad") { keystoreRoundTrip() }
             verify("real_https_layering_and_cleanup") { realHttps() }
             verify("real_cancel_at_tls_layering") { realCancellation() }
+            verify("real_cross_thread_cancel_during_response") { realBlockedCancellation() }
             for ((name, endpoint) in listOf(
                 "reject_self_signed" to "https://self-signed.badssl.com/",
                 "reject_wrong_hostname" to "https://wrong.host.badssl.com/",
@@ -138,6 +146,42 @@ class RestVisionDeviceInstrumentation : Instrumentation() {
         }
     }
 
+    private fun realBlockedCancellation(): Boolean {
+        val handshake = CountDownLatch(1)
+        val sockets = mutableListOf<Socket>()
+        val observer = object : TlsSocketTracker {
+            override fun checkNotCancelled() {}
+            override fun track(socket: Socket) {
+                synchronized(sockets) { sockets.add(socket) }
+                if (socket is SSLSocket) socket.addHandshakeCompletedListener { handshake.countDown() }
+            }
+            override fun untrack(socket: Socket) {}
+        }
+        return RestVisionApiClient(connections = { url ->
+            (url.openConnection() as HttpsURLConnection).also { connection ->
+                connection.sslSocketFactory = VisionTlsSocketFactory(connection.sslSocketFactory, observer)
+            }
+        }).use { client ->
+            val call = client.newCall(provider("https://httpbin.org/delay/10"), syntheticImage())
+            val result = AtomicReference<RestVisionResult>()
+            val worker = Thread { result.set(call.execute()) }.apply { isDaemon = true }
+            worker.start()
+            try {
+                if (!handshake.await(10, TimeUnit.SECONDS)) return@use false
+                SystemClock.sleep(1000L)
+                val wasBlocked = worker.isAlive
+                val start = SystemClock.elapsedRealtime()
+                call.close() // This thread differs from the executing worker and TLS callback.
+                val closeMillis = SystemClock.elapsedRealtime() - start
+                worker.join(2000L)
+                val observed = synchronized(sockets) { sockets.toList() }
+                wasBlocked && closeMillis < 2000L && !worker.isAlive &&
+                    result.get() == RestVisionResult.Failure(RestVisionError.CANCELLED) &&
+                    observed.any { it !is SSLSocket } && observed.all { it.isClosed }
+            } finally { call.close(); worker.join(11_000L) }
+        }
+    }
+
     private fun keystoreRoundTrip(): Boolean {
         val cipher = KeystoreSecretCipher.create(targetContext)
         val bound = provider(ECHO).copy(credential = CredentialBinding("synthetic-device-probe"))
@@ -156,7 +200,14 @@ class RestVisionDeviceInstrumentation : Instrumentation() {
             .getKey(KeystoreSecretCipher.KEY_ALIAS, null) as SecretKey
         val info = SecretKeyFactory.getInstance(key.algorithm, "AndroidKeyStore")
             .getKeySpec(key, KeyInfo::class.java) as KeyInfo
-        return roundTrip && mismatchRejected && bytes.all { it == 0.toByte() } &&
+        val strongBoxAvailable = targetContext.packageManager.hasSystemFeature(PackageManager.FEATURE_STRONGBOX_KEYSTORE)
+        val strongBoxUsed = info.securityLevel == KeyProperties.SECURITY_LEVEL_STRONGBOX
+        sendStatus(0, Bundle().apply {
+            putString("check", "keystore_backing_observation")
+            putBoolean("strongbox_available", strongBoxAvailable)
+            putBoolean("strongbox_used", strongBoxUsed)
+        })
+        return (!strongBoxAvailable || strongBoxUsed) && roundTrip && mismatchRejected && bytes.all { it == 0.toByte() } &&
             info.isUnlockedDeviceRequired && info.keySize == 256 &&
             info.securityLevel in setOf(KeyProperties.SECURITY_LEVEL_STRONGBOX, KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT)
     }

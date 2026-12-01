@@ -601,6 +601,21 @@ class RestVisionApiClientTest {
         }
     }
 
+    @Test fun timeoutThenCancelHandsOffConnectionOnlyOnce() {
+        val clock = ManualDeadline()
+        val conn = Fake(chat)
+        var disconnects = 0
+        val client = RestVisionApiClient({ conn }, isMainThread = { false }, deadlines = clock,
+            disconnectAsync = { assertSame(conn, it); disconnects++ })
+        val call = client.newCall(config(), image())
+        conn.onWrite = { clock.expire(); call.close(); call.close() }
+        assertFailure(RestVisionError.CANCELLED, call.execute())
+        assertEquals(1, disconnects)
+        assertTrue(conn.disconnected)
+        client.close()
+        assertEquals(1, disconnects)
+    }
+
     @Test fun realDeadlineSchedulerFiresAndRemovesCancelledTasks() {
         val executor = java.util.concurrent.ScheduledThreadPoolExecutor(1)
         try {

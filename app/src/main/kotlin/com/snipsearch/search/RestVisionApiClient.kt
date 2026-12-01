@@ -181,6 +181,7 @@ internal class RestVisionApiClient(
     private val secrets: VisionSecretResolver = VisionSecretResolver { throw IllegalStateException() },
     private val isMainThread: () -> Boolean = { Looper.myLooper() == Looper.getMainLooper() },
     private val deadlines: VisionDeadlineScheduler = SystemVisionDeadlines,
+    private val disconnectAsync: (HttpsURLConnection) -> Unit = VisionDisconnects::submit,
 ) : AutoCloseable {
     private val lock = Any()
     private var active: Call? = null
@@ -224,6 +225,7 @@ internal class RestVisionApiClient(
         private var finished = false
         private var stopError: RestVisionError? = null
         private var connection: HttpsURLConnection? = null
+        private var disconnectScheduled = false
 
         val isCurrent: Boolean get() = synchronized(lock) { active === this && !cancelled }
 
@@ -235,7 +237,8 @@ internal class RestVisionApiClient(
                 if (reason == RestVisionError.CANCELLED && stopError == reason) return
                 stopError = reason
                 cancelled = true
-                val pair = connection to sockets.toList()
+                val disconnect = if (disconnectScheduled) null else connection?.also { disconnectScheduled = true }
+                val pair = disconnect to sockets.toList()
                 // Keep ownership until execute finishes, including during DNS/TCP setup.
                 sockets.clear()
                 pair
@@ -245,7 +248,7 @@ internal class RestVisionApiClient(
                 runCatching { socket.close() }
             }
             // Only the connection is captured by a bounded cleanup worker, never this Call.
-            if (conn != null) VisionDisconnects.submit(conn)
+            if (conn != null) disconnectAsync(conn)
             image.close()
         }
 
