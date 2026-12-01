@@ -50,6 +50,7 @@ class CookieSessionManager internal constructor(
     private var transactionDepth = 0
     private var epoch = 0L
     private var mode = strict()
+    private var idleLimit = ttlMillis()
     private var initialized = false
     private var lastCleanupAt = 0L
     private var cleanups = 0
@@ -83,7 +84,7 @@ class CookieSessionManager internal constructor(
             if (closed) return
             val time = now()
             val last = maxOf(readLastUse(), lastCleanupAt)
-            val expired = last <= 0 || time < last || time - last >= ttlMillis()
+            val expired = last <= 0 || time < last || time - last >= idleLimit
             if (!initialized || !cleanupHealthy || expired) {
                 initialized = true
                 if (cleanups == 0 && (mode || expired || !cleanupHealthy)) cleanup(false, this)
@@ -133,7 +134,9 @@ class CookieSessionManager internal constructor(
             if (closed || !allowed) return
             val time = now()
             val last = maxOf(readLastUse(), lastCleanupAt)
-            if (last > 0 && time >= last && time - last < ttlMillis()) writeLastUse(time)
+            if (last <= 0 || time < last || time - last >= idleLimit) {
+                cleanup(false)
+            } else writeLastUse(time)
         }
 
         /** Cancels only this request; does not recursively invoke its owner's revocation callback. */
@@ -181,7 +184,7 @@ class CookieSessionManager internal constructor(
             val time = now()
             val last = readLastUse()
             // Closing an already-expired view must not renew its cookie lifetime.
-            if (wasActive && last > 0 && time >= last && time - last < ttlMillis()) writeLastUse(time)
+            if (wasActive && last > 0 && time >= last && time - last < idleLimit) writeLastUse(time)
             if (mode || strict()) {
                 runCatching { clearCache() }
                 onHide()
@@ -208,7 +211,16 @@ class CookieSessionManager internal constructor(
     fun onHide() { if (mode || strict()) cleanup(true) }
     fun refreshPolicy() {
         val current = strict()
-        if (current != mode) { mode = current; cleanup(false) }
+        val nextLimit = ttlMillis()
+        val time = now()
+        val last = maxOf(readLastUse(), lastCleanupAt)
+        val expiredUnderOldLimit = last <= 0 || time < last || time - last >= idleLimit
+        val ttlChanged = nextLimit != idleLimit
+        idleLimit = nextLimit
+        if (current != mode || (ttlChanged && expiredUnderOldLimit)) {
+            mode = current
+            cleanup(false)
+        }
     }
 
     private fun cleanup(resume: Boolean, preservingRequester: Session? = null, onComplete: (Boolean) -> Unit = {}) {
@@ -281,7 +293,7 @@ class CookieSessionManager internal constructor(
                     override fun remove(done: () -> Unit) { CookieManager.getInstance().removeAllCookies { done() } }
                     override fun seed(origin: String, done: (Boolean) -> Unit) {
                         // The exact allowlist is checked before this scoped parent-domain seed.
-                        CookieManager.getInstance().setCookie(origin, "SOCS=CAESHAgBEhJnd3NfMjAyMzA4MTAtMF9SQzIaAmVuIAEaBgiAo_CmBg; Domain=.google.com; Path=/; Secure; SameSite=Lax", done)
+                        CookieManager.getInstance().setCookie(origin, GOOGLE_OPTOUT_CONSENT_COOKIE, done)
                     }
                     override fun clearStorage() {
                         CookieManager.getInstance().flush()
@@ -291,6 +303,10 @@ class CookieSessionManager internal constructor(
                     .also { instance = it }
             }
         }
+        // Intended reject-additional-cookies compatibility preset; not an official Google API.
+        // Provenance/limitations: docs/privacy-sessions.md. Never substitute an accept-all value.
+        internal const val GOOGLE_OPTOUT_CONSENT_COOKIE = "SOCS=CAESHAgBEhJnd3NfMjAyMzA4MTAtMF9SQzIaAmVuIAEaBgiAo_CmBg; Domain=.google.com; Path=/; Secure; SameSite=Lax"
+
         internal fun approvedGoogleOrigin(origin: String): Boolean = canonicalGoogleOrigin(origin) != null
         internal fun canonicalGoogleOrigin(origin: String): String? = try {
             val uri = URI(origin)

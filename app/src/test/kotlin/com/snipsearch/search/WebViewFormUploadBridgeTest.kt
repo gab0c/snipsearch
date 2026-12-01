@@ -931,6 +931,26 @@ class WebViewFormUploadBridgeTest {
         }
     }
 
+    @Test fun uiOperationsRejectWorkerCallsBeforeCreatingAWebView() {
+        var creations = 0
+        val bridge = WebViewFormUploadBridge(context, createWebView = { creations++; WebView(context) })
+        val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        val failures = mutableListOf<Throwable>()
+        Thread {
+            for (operation in listOf<() -> Unit>({ bridge.warm() },
+                { bridge.submit(UploadFormRequest(origin, endpoint, "encoded_image"), bitmap) },
+                { bridge.cancelActiveSubmission() })) {
+                try { operation() } catch (failure: Throwable) { failures += failure }
+            }
+        }.apply { start(); join() }
+        assertEquals(3, failures.size)
+        assertTrue(failures.all { it is IllegalStateException })
+        assertEquals(0, creations)
+        assertFalse(bridge.hasActiveBlob())
+        bridge.close()
+        bitmap.recycle()
+    }
+
     private fun snapshotDir(dir: File): List<String> =
         dir.walkTopDown().filter { it.isFile }.map { it.relativeTo(dir).path }.sorted().toList()
 }

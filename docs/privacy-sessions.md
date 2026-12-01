@@ -54,3 +54,11 @@ TTL expiry applies even when another registered session remains authorized. A re
 Compose 1.12.1's AndroidViewHolder observes snapshot reads inside its update callback through OwnerSnapshotObserver. Mounted real-composition Robolectric regressions cover delayed busy completion and denied-seed fallback. These tests do not manually call ResultsSheet.updateContent after the callback.
 
 Upload confirmation is a visual-flow setting. Its control is supplied by the visual PR, not this standalone cookie build.
+
+## Consent preset policy
+
+The scoped SOCS preset is intended to record rejection of additional cookies, not acceptance of advertising or account sign-in. The current value is a historical compatibility preset, not an official Google API contract. Google documents SOCS as storing cookie-choice state but does not publish its wire schema: [Google cookie policy](https://policies.google.com/technologies/cookies?hl=en). The reject-all family is documented by its implementers in [uAssets issue23701](https://github.com/uBlockOrigin/uAssets/issues/23701); this is observational provenance, not proof of future provider interpretation.
+
+The encoded top-level state is1; do not replace it with the short CAI value, which [yt-dlp explicitly uses for accept-all](https://github.com/yt-dlp/yt-dlp/blob/master/yt_dlp/extractor/youtube/_base.py). The preset carries no account identifier and adds no Expires or Max-Age. Application TTL/strict cleanup controls retention. Only the exact approved Google origins may request the scoped parent-domain seed.
+
+Google may change consent behavior. Shared hard-coded presets can also trigger CAPTCHA: [current uAssets implementation notes](https://github.com/uBlockOrigin/uAssets/blob/master/filters/annoyances-cookies.txt) now prefer interacting with the reject control for that reason. SnipSearch keeps the explicitly requested pre-seeding design, but never treats successful CookieManager insertion as proof that Google honored the intended choice. Consent/CAPTCHA remains visible in the hardened WebView; there is no automatic accept-all or alternate HTTP upload fallback. Native cookie-content and EU/VPN consent-outcome verification remain separate runtime evidence limits.

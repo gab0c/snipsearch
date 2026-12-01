@@ -22,6 +22,8 @@ import java.security.SecureRandom
  *   presentation, and `VoiceInteractionSession` integration are intentionally deferred.
  * - No automatic image upload or extracted-text submission occurs: uploads begin only when the
  *   caller invokes [submit].
+ * - [warm], [submit], and [cancelActiveSubmission] require the main thread; this is checked.
+ *   [close] can be called from a worker and marshals UI teardown after immediate buffer revocation.
  * - Callers must invoke [cancelActiveSubmission] on intermediate cancellation/hide and [close]
  *   on teardown so all in-RAM encoded blobs, active streams, and owned `WebView` instances are
  *   scrubbed and released promptly.
@@ -73,6 +75,7 @@ class WebViewFormUploadBridge(
      * or WebView construction fails.
      */
     fun warm(): Boolean {
+        check(Looper.myLooper() == Looper.getMainLooper()) { "warm requires the main thread" }
         val stateUpdate: UploadBridgeState?
         val warmed: Boolean
         synchronized(lock) {
@@ -101,6 +104,7 @@ class WebViewFormUploadBridge(
         bitmap: Bitmap,
         cropRegion: PixelRegion? = null,
     ): UploadSubmissionResult {
+        check(Looper.myLooper() == Looper.getMainLooper()) { "submit requires the main thread" }
         val validated = request.validate() ?: run {
             return failInvalidRequest(UploadFailureReason.INVALID_REQUEST)
         }
@@ -374,6 +378,7 @@ class WebViewFormUploadBridge(
      * streaming image buffers in RAM, blocks network loads, and resets state to [UploadBridgeState.Idle].
      */
     fun cancelActiveSubmission() {
+        check(Looper.myLooper() == Looper.getMainLooper()) { "cancelActiveSubmission requires the main thread" }
         var nextState: UploadBridgeState? = null
         synchronized(lock) {
             if (closed) return
@@ -608,8 +613,11 @@ class WebViewFormUploadBridge(
             UploadWebViewHardening.harden(web)
             web.webViewClient = BridgeWebViewClient()
             web.setOnTouchListener { _, event ->
-                if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN && ownedWebView === web) cookieSession?.noteInteraction()
-                false
+                if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN && ownedWebView === web) {
+                    val session = cookieSession
+                    session?.noteInteraction()
+                    session?.allowed != true // Consume the touch if expiry revoked/destroyed its page.
+                } else false
             }
             ownedWebView = web
             cookieSession = cookieSessionManager().register(

@@ -346,18 +346,39 @@ class CookieSessionManagerTest {
 
     @Test fun activeInteractionRenewsIdleTimeButExpiredOrRevokedRequestsCannot() {
         val h = Harness()
-        val session = h.manager.register({}, {})
+        var revoked = 0
+        val session = h.manager.register({}, {}, onRevoke = { revoked++ })
         session.authorize("https://example.org") {}
         h.time += h.ttl / 2
         session.noteInteraction()
         assertEquals(h.time, h.last)
-        val renewed = h.last
         h.time += h.ttl
         session.noteInteraction()
-        assertEquals(renewed, h.last)
-        session.revokeRequest()
+        assertEquals(1, revoked)
+        assertFalse(session.allowed)
+        assertEquals(0L, h.last)
+        h.drain()
         session.noteInteraction()
-        assertEquals(renewed, h.last)
+        assertEquals(0L, h.last)
+    }
+
+    @Test fun raisingTtlCannotReviveJarExpiredUnderPreviousLimit() {
+        val h = Harness()
+        var revoked = 0
+        val peer = h.manager.register({}, {}, onRevoke = { revoked++ })
+        peer.authorize("https://example.org") {}
+        h.time += h.ttl * 2
+        h.ttl *= 4
+        h.manager.refreshPolicy()
+        assertEquals(1, revoked)
+        assertFalse(peer.allowed)
+        assertTrue(h.manager.busy)
+        assertEquals(0L, h.last)
+        h.drain()
+        var loads = 0
+        h.manager.register({}, {}).authorize("https://example.org") { loads++ }
+        assertEquals(1, loads)
+        assertTrue(h.operations.contains("remove"))
     }
 
     @Test fun manualClearReportsCompletionAndFailureAfterAsyncBarrier() {
@@ -372,6 +393,18 @@ class CookieSessionManagerTest {
         h.drain()
         assertEquals(listOf(true, false), results)
         assertTrue(h.manager.clearFailed)
+    }
+
+    @Test fun consentPresetPreservesIntendedOptOutStateAndSessionScope() {
+        val header = CookieSessionManager.GOOGLE_OPTOUT_CONSENT_COOKIE
+        val parts = header.split("; ")
+        val bytes = java.util.Base64.getUrlDecoder().decode(parts.first().removePrefix("SOCS="))
+        // Regression guard for the intended state1 compatibility preset, not proof of Google's policy.
+        assertEquals(8, bytes[0].toInt())
+        assertEquals(1, bytes[1].toInt())
+        assertEquals(listOf("Domain=.google.com", "Path=/", "Secure", "SameSite=Lax"), parts.drop(1))
+        assertFalse(header.contains("Max-Age", ignoreCase = true))
+        assertFalse(header.contains("Expires", ignoreCase = true))
     }
 
 }
