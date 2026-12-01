@@ -191,7 +191,7 @@ internal object BuiltInProviders {
             capabilities = setOf(ProviderCapability.VISUAL, ProviderCapability.MULTIMODAL_PROMPT),
             availability = ProviderAvailability.ROADMAP,
             endpointSource = EndpointSource.DOCUMENTED,
-            note = "OpenAI-compatible Chat Completions endpoint with image content parts on a public HTTPS host. REST transport is deferred; local-network hosts are rejected because local network permission is not requested.",
+            note = "OpenAI-compatible Chat Completions endpoint with image content parts on a public HTTPS host. REST transport is available through RestVisionApiClient; local-network hosts are rejected because local network permission is not requested.",
         ),
     )
 

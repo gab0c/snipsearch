@@ -52,7 +52,7 @@ class RestVisionApiClientTest {
         assertFalse(conn.instanceFollowRedirects)
         assertFalse(conn.useCaches)
         assertEquals(10_000, conn.connectTimeout)
-        assertEquals(15_000, conn.readTimeout)
+        assertEquals(90_000, conn.readTimeout)
         assertTrue(conn.sslSocketFactory is VisionTlsSocketFactory)
         assertTrue(conn.disconnected && conn.inputClosed && conn.outputClosed)
         assertTrue(secret.isClosed)
@@ -112,9 +112,15 @@ class RestVisionApiClientTest {
     }
 
     @Test fun redirectsAndHttpErrorsAreNotReadOrFollowed() {
-        for (status in listOf(301, 302, 303, 307, 308, 401, 500)) {
+        for (status in listOf(301, 302, 303, 307, 308, 400, 401, 403, 429, 500)) {
             val conn = Fake("secret server body", status)
-            assertFailure(if (status < 400) RestVisionError.HTTP_REDIRECT else RestVisionError.HTTP_STATUS,
+            assertFailure(when (status) {
+                in 300..399 -> RestVisionError.HTTP_REDIRECT
+                401, 403 -> RestVisionError.AUTH
+                429 -> RestVisionError.RATE_LIMITED
+                in 500..599 -> RestVisionError.SERVER
+                else -> RestVisionError.HTTP_STATUS
+            },
                 client(conn).newCall(config(), image()).execute())
             assertFalse(conn.instanceFollowRedirects)
             assertEquals(0, conn.inputOpens)
@@ -320,6 +326,15 @@ class RestVisionApiClientTest {
                 .newCall(bearerProvider, image()).execute(),
         )
 
+        val rawProvider = config().copy(credential = CredentialBinding("key", "X-Api-Key", CredentialScheme.RAW))
+        for (value in listOf(" leading", "trailing ")) {
+            val rawConn = Fake(chat)
+            assertFailure(RestVisionError.CREDENTIAL_UNAVAILABLE,
+                client(rawConn, VisionSecretResolver { SecretBytes.adopt(value.toByteArray()) })
+                    .newCall(rawProvider, image()).execute())
+            assertEquals(0, rawConn.sent.size())
+        }
+
         // Accept header forbidden
         val acceptProvider = config().copy(credential = CredentialBinding("key", "Accept", CredentialScheme.RAW))
         assertTrue(ProviderValidator.validate(acceptProvider, allowReservedIds = true).isNotEmpty())
@@ -336,7 +351,9 @@ class RestVisionApiClientTest {
         assertEquals(32, aad.size)
 
         val cipher = KeystoreSecretCipher(SecretTestKeyBackend(), strongBoxAvailable = { false })
-        val envelope = cipher.encrypt(SecretBytes.adopt("secret-token".toByteArray()), aad)
+        val envelope = SecretBytes.adopt("secret-token".toByteArray()).use { secret ->
+            KeystoreVisionSecretResolver(cipher) { null }.seal(provider, secret)
+        }
         val resolver = KeystoreVisionSecretResolver(cipher) { if (it == "ref-1") envelope else null }
         resolver.resolve(provider).use { resolved ->
             resolved.read { bytes -> assertEquals("secret-token", String(bytes, Charsets.US_ASCII)) }
@@ -387,6 +404,52 @@ class RestVisionApiClientTest {
         } catch (_: IOException) {
             assertTrue(underlying.isClosed)
         }
+    }
+
+    @Test fun alreadyCancelledLayeringClosesUnderlyingSocketBeforeDelegateRuns() {
+        val raw = Socket()
+        val tracker = object : TlsSocketTracker {
+            override fun checkNotCancelled() { throw IOException("cancelled") }
+            override fun track(socket: Socket) { fail("must not track after cancellation") }
+            override fun untrack(socket: Socket) {}
+        }
+        try {
+            VisionTlsSocketFactory(SSLContext.getDefault().socketFactory, tracker)
+                .createSocket(raw, "api.example.com", 443, true)
+            fail("expected cancellation")
+        } catch (_: IOException) {
+            assertTrue(raw.isClosed)
+        }
+    }
+
+    @Test fun destroyedClientRejectsNewUploadsAndScrubsTheirImages() {
+        var connections = 0
+        val c = RestVisionApiClient(connections = { connections++; Fake(chat) }, isMainThread = { false })
+        c.close()
+        val payload = image()
+        val call = c.newCall(config(), payload)
+        assertFalse(call.isCurrent)
+        assertFailure(RestVisionError.CANCELLED, call.execute())
+        assertEquals(0, connections)
+        assertNull(payload.detachBytes())
+    }
+
+    @Test fun silentModelTimeoutHasSpecificSafeErrorAndCancellationWins() {
+        val conn = Fake(chat)
+        conn.onGetOutputStream = { throw java.net.SocketTimeoutException() }
+        assertFailure(RestVisionError.TIMEOUT, client(conn).newCall(config(), image()).execute())
+        val cancelled = Fake(chat)
+        val call = client(cancelled).newCall(config(), image())
+        cancelled.onGetOutputStream = { call.close(); throw java.net.SocketTimeoutException() }
+        assertFailure(RestVisionError.CANCELLED, call.execute())
+    }
+
+    @Test fun requestsRetainPlatformHostnameVerification() {
+        val conn = Fake(chat)
+        val platformVerifier = javax.net.ssl.HttpsURLConnection.getDefaultHostnameVerifier()
+        assertSame(platformVerifier, conn.hostnameVerifier)
+        assertEquals(RestVisionResult.Text("A result"), client(conn).newCall(config(), image()).execute())
+        assertSame(platformVerifier, conn.hostnameVerifier)
     }
 
     @Test fun completedCallClosesTrackedTlsSocketAndDisablesKeepAlive() {

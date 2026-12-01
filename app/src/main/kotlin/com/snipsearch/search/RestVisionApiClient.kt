@@ -18,7 +18,7 @@ import java.util.UUID
 import javax.net.ssl.HttpsURLConnection
 
 internal enum class RestVisionError {
-    INVALID_INPUT, CREDENTIAL_UNAVAILABLE, NETWORK_UNAVAILABLE, TRANSPORT, HTTP_STATUS,
+    INVALID_INPUT, CREDENTIAL_UNAVAILABLE, NETWORK_UNAVAILABLE, TRANSPORT, TIMEOUT, HTTP_STATUS, AUTH, RATE_LIMITED, SERVER,
     HTTP_REDIRECT, INVALID_RESPONSE, RESPONSE_TOO_LARGE, CANCELLED, MAIN_THREAD,
 }
 
@@ -39,6 +39,12 @@ internal class KeystoreVisionSecretResolver(
     private val cipher: KeystoreSecretCipher,
     private val envelope: (String) -> String?,
 ) : VisionSecretResolver {
+    /** Returns an envelope only; the caller owns storage and the supplied secret's lifetime. */
+    fun seal(provider: SearchProviderConfig.RestVisionProvider, secret: SecretBytes): String {
+        val aad = associatedData(provider)
+        return try { cipher.encrypt(secret, aad) } finally { aad.fill(0) }
+    }
+
     override fun resolve(provider: SearchProviderConfig.RestVisionProvider): SecretBytes {
         val binding = requireNotNull(provider.credential)
         val aad = associatedData(provider)
@@ -132,6 +138,7 @@ internal class RestVisionApiClient(
 ) : AutoCloseable {
     private val lock = Any()
     private var active: Call? = null
+    private var closed = false
 
     fun newCall(
         provider: SearchProviderConfig.RestVisionProvider,
@@ -139,15 +146,18 @@ internal class RestVisionApiClient(
         prompt: String? = null,
     ): Call {
         val next = Call(provider, image, prompt)
+        var rejected = false
         val previous = synchronized(lock) {
-            active.also { active = next }
+            if (closed) { rejected = true; null } else active.also { active = next }
         }
         previous?.close()
+        if (rejected) next.close()
         return next
     }
 
     override fun close() {
         val previous = synchronized(lock) {
+            closed = true
             active.also { active = null }
         }
         previous?.close()
@@ -239,7 +249,8 @@ internal class RestVisionApiClient(
                 attach(conn)
                 conn.instanceFollowRedirects = false
                 conn.connectTimeout = 10_000
-                conn.readTimeout = 15_000
+                // Non-streaming vision models may remain silent during inference; still bounded/cancellable.
+                conn.readTimeout = if (provider.requestFormat == VisionRequestFormat.OPENAI_CHAT_COMPLETIONS) 90_000 else 15_000
                 conn.useCaches = false
                 conn.requestMethod = "POST"
                 conn.doOutput = true
@@ -256,6 +267,7 @@ internal class RestVisionApiClient(
                         secrets.resolve(provider).use { secret ->
                             secret.read { bytes ->
                                 if (bytes.size !in 1..4096 || bytes.any { it.toInt() !in 0x20..0x7e } || bytes.all { it == 0x20.toByte() } ||
+                                    bytes.first() == 0x20.toByte() || bytes.last() == 0x20.toByte() ||
                                     (binding.scheme == CredentialScheme.BEARER && bytes.any { it == 0x20.toByte() })
                                 ) {
                                     throw IllegalArgumentException()
@@ -285,7 +297,12 @@ internal class RestVisionApiClient(
                 checkCancelled()
                 val status = conn.responseCode
                 if (status in 300..399) return failure(RestVisionError.HTTP_REDIRECT)
-                if (status !in 200..299) return failure(RestVisionError.HTTP_STATUS)
+                if (status !in 200..299) return failure(when (status) {
+                    401, 403 -> RestVisionError.AUTH
+                    429 -> RestVisionError.RATE_LIMITED
+                    in 500..599 -> RestVisionError.SERVER
+                    else -> RestVisionError.HTTP_STATUS
+                })
                 if (conn.contentLengthLong > MAX_RESPONSE_BYTES) return failure(RestVisionError.RESPONSE_TOO_LARGE)
                 response = conn.inputStream.use { readResponse(it) }
                 checkCancelled()
@@ -304,6 +321,8 @@ internal class RestVisionApiClient(
                 return failure(RestVisionError.INVALID_RESPONSE)
             } catch (_: SecurityException) {
                 return failure(RestVisionError.NETWORK_UNAVAILABLE)
+            } catch (_: java.net.SocketTimeoutException) {
+                return failure(RestVisionError.TIMEOUT)
             } catch (_: SocketException) {
                 return failure(RestVisionError.NETWORK_UNAVAILABLE)
             } catch (_: UnknownHostException) {

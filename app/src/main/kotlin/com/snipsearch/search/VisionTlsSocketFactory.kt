@@ -20,11 +20,9 @@ internal class VisionTlsSocketFactory(
         underlying: Socket? = null,
         block: () -> Socket,
     ): Socket {
-        tracker?.checkNotCancelled()
-        if (underlying != null) {
-            tracker?.track(underlying)
-        }
         val socket = try {
+            tracker?.checkNotCancelled()
+            if (underlying != null) tracker?.track(underlying)
             block()
         } catch (t: Throwable) {
             if (underlying != null) {
