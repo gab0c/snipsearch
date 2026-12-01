@@ -49,6 +49,7 @@ class RestVisionApiClientTest {
         assertTrue(body.contains("describe\\nthis"))
         assertEquals("Bearer abc-123", conn.getRequestProperty("Authorization"))
         assertEquals("POST", conn.requestMethod)
+        assertEquals("SnipSearch", conn.getRequestProperty("User-Agent"))
         assertFalse(conn.instanceFollowRedirects)
         assertFalse(conn.useCaches)
         assertEquals(10_000, conn.connectTimeout)

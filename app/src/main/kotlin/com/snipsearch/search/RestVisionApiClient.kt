@@ -317,6 +317,8 @@ internal class RestVisionApiClient(
                 conn.requestMethod = "POST"
                 conn.doOutput = true
                 conn.sslSocketFactory = VisionTlsSocketFactory(conn.sslSocketFactory, socketTracker)
+                // Suppress the platform default agent, which contains Android model/build metadata.
+                conn.setRequestProperty("User-Agent", "SnipSearch")
                 conn.setRequestProperty("Accept", "application/json")
                 conn.setRequestProperty("Connection", "close")
                 conn.setRequestProperty("Content-Type", if (provider.requestFormat == VisionRequestFormat.OPENAI_CHAT_COMPLETIONS)
