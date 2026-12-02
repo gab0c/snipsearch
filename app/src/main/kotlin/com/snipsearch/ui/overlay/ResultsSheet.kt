@@ -1,9 +1,7 @@
 package com.snipsearch.ui.overlay
 
 import android.animation.ValueAnimator
-import android.content.ActivityNotFoundException
 import android.content.Context
-import android.content.Intent
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.view.Gravity
@@ -218,10 +216,7 @@ internal class ResultsSheet(
 
     private fun openBrowser() {
         val target = session.target ?: return
-        try {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)).addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        } catch (_: ActivityNotFoundException) { Toast.makeText(context, R.string.overlay_no_action_app, Toast.LENGTH_SHORT).show() }
-        catch (_: SecurityException) { Toast.makeText(context, R.string.overlay_no_action_app, Toast.LENGTH_SHORT).show() }
+        BrowserLinkLauncher.openSearch(context, Uri.parse(target))
     }
 
     override fun onDetachedFromWindow() {

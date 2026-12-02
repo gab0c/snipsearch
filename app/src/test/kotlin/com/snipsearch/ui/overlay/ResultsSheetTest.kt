@@ -42,10 +42,10 @@ class ResultsSheetTest {
             return true
         }
     }
-    private class Fixture(online: Boolean = true) {
+    private class Fixture(webAvailable: Boolean = true) {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         val page = Page(activity)
-        val session = TextSearchSession(activity, cookies = immediateCookies(), online = { online }, createWebView = { page })
+        val session = TextSearchSession(activity, cookies = immediateCookies(), online = { true }, createWebView = { if (webAvailable) page else error("Unavailable") })
         var dismissals = 0
         val sheet: ResultsSheet
         private var time = 1000L
@@ -198,8 +198,8 @@ class ResultsSheetTest {
         assertEquals(480f, f.sheet.sheetOffset, .01f)
     }
 
-    @Test fun offlineBroomEndsTheSearchWithoutDismissingAndLeavesNothingToLaunch() {
-        val f = Fixture(online = false)
+    @Test fun fallbackBroomEndsTheSearchWithoutDismissingAndLeavesNothingToLaunch() {
+        val f = Fixture(webAvailable = false)
         val column = f.sheet.getChildAt(0) as android.view.ViewGroup
         val header = column.getChildAt(0) as android.view.ViewGroup
         val clear = header.getChildAt(1)
@@ -217,8 +217,8 @@ class ResultsSheetTest {
         assertNull(shadowOf(f.activity).nextStartedActivity)
     }
 
-    @Test fun offlinePaneHasFallbackAndCanDismissWithoutAWebView() {
-        val f = Fixture(online = false)
+    @Test fun failurePaneCanDismissWithoutAWebView() {
+        val f = Fixture(webAvailable = false)
         assertNull(f.session.webView)
         f.touch(MotionEvent.ACTION_DOWN, 750f)
         f.touch(MotionEvent.ACTION_MOVE, 900f)

@@ -1,8 +1,10 @@
 package com.snipsearch.ui.overlay
 
 import com.snipsearch.search.CookieSessionManager
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
@@ -134,20 +136,25 @@ internal class TextSearchSession(
     fun submit(query: String) {
         val url = TextSearchPolicy.googleUrl(query) ?: return
         val ticket = ++submission
+        if (!online()) { handOffOffline(url); return }
         // Refresh before taking ownership: a changed policy revokes the old view.
         val policyReady = try { cookies.refreshPolicy(); true } catch (_: RuntimeException) { false }
         if (submission != ticket) return
         disposed = false
         target = url; isOpen = true; failed = false; redirectArmedAt = null
-        if (!policyReady || !online()) { fail(); return }
+        if (!online()) { handOffOffline(url); return }
+        if (!policyReady) { fail(); return }
         warm()
-        val web = webView ?: run { fail(); return }
+        val web = webView ?: run {
+            if (!online()) handOffOffline(url) else fail()
+            return
+        }
         val grant = cookieSession ?: run { fail(); return }
         val origin = android.net.Uri.parse(url).run { "$scheme://$encodedAuthority" }
         try {
             grant.authorize(origin, onDenied = { if (webView === web) fail() }) {
                 if (webView === web && isOpen && !failed) {
-                    if (!online()) fail() else try {
+                    if (!online()) handOffOffline(url) else try {
                         authorized = true
                         web.settings.blockNetworkLoads = false
                         web.onResume()
@@ -158,6 +165,13 @@ internal class TextSearchSession(
         } catch (_: RuntimeException) {
             if (submission == ticket && cookieSession === grant) fail()
         }
+    }
+
+    private fun handOffOffline(url: String) {
+        // Clear the sheet and its grant even if Android refuses the launch. The selection stays
+        // available for another explicit Search because only a successful launch dismisses it.
+        close()
+        BrowserLinkLauncher.openSearch(context, Uri.parse(url))
     }
 
     fun noteInteraction() { cookieSession?.noteInteraction() }
@@ -224,11 +238,14 @@ internal class TextSearchSession(
 private const val REDIRECT_WINDOW_MS = 10_000L
 
 private fun blockedResponse() = WebResourceResponse("text/plain", "UTF-8", byteArrayOf().inputStream())
-private fun hasNetwork(context: Context): Boolean = try {
-    val manager = context.getSystemService(ConnectivityManager::class.java)
-    val network = manager?.activeNetwork
-    network != null && manager.getNetworkCapabilities(network)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
-} catch (_: RuntimeException) { false }
+private fun hasNetwork(context: Context): Boolean {
+    if (context.checkSelfPermission(Manifest.permission.INTERNET) != PackageManager.PERMISSION_GRANTED) return false
+    return try {
+        val manager = context.getSystemService(ConnectivityManager::class.java)
+        val network = manager?.activeNetwork
+        network != null && manager.getNetworkCapabilities(network)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+    } catch (_: RuntimeException) { false }
+}
 
 @Composable internal fun rememberTextSearchSession(): TextSearchSession {
     val context = LocalContext.current

@@ -127,19 +127,36 @@ class TextSearchSessionTest {
         session.close()
     }
 
-    @Test fun revokedNetworkDoesNotConstructOrLoadWebViewButRetainsExplicitBrowserTarget() {
-        var constructed = false
-        val session = TextSearchSession(context, cookies = immediateCookies(), online = { false }, createWebView = { constructed = true; WebView(context) })
+    @Test fun offlineSearchImmediatelyOpensTheBrowserWithoutAWebViewOrPane() {
+        val session = TextSearchSession(context, cookies = immediateCookies(), online = { false },
+            createWebView = { error("Offline search must not construct a WebView") })
         session.warm()
+        assertNull(shadowOf(context).nextStartedActivity)
         session.submit("offline text")
-        assertFalse(constructed)
-        assertTrue(session.failed)
-        assertTrue(session.isOpen)
-        assertEquals(TextSearchPolicy.googleUrl("offline text"), session.target)
-        session.close()
+        val intent = shadowOf(context).nextStartedActivity
+        assertEquals(android.content.Intent.ACTION_VIEW, intent.action)
+        assertEquals(TextSearchPolicy.googleUrl("offline text"), intent.dataString)
+        assertFalse(session.isOpen)
+        assertNull(session.target)
+        assertNull(session.webView)
+        assertNull(shadowOf(context).nextStartedActivity)
     }
 
-    @Test fun offlineClearEndsTheSearchWipesOnceAndOrdinaryHideStillWipes() {
+    @Test fun offlineBrowserRefusalShowsFeedbackAndLeavesNoPendingSearch() {
+        for (failure in listOf(android.content.ActivityNotFoundException(), SecurityException())) {
+            val refused = object : android.content.ContextWrapper(context) {
+                override fun startActivity(intent: android.content.Intent) { throw failure }
+            }
+            val session = TextSearchSession(refused, online = { false }, cookies = immediateCookies())
+            session.submit("offline query")
+            assertEquals(context.getString(com.snipsearch.R.string.overlay_no_action_app),
+                org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
+            assertFalse(session.isOpen)
+            assertNull(session.target)
+        }
+    }
+
+    @Test fun clearWithoutAWebViewWipesOnceAndOrdinaryHideStillWipes() {
         for (sync in listOf(true, false)) {
             val callbacks = ArrayDeque<() -> Unit>()
             var removes = 0
@@ -149,8 +166,8 @@ class TextSearchSessionTest {
                 override fun clearStorage() = Unit
             }, { true }, { 60_000L }, { 1_000L }, {}, { 1_500L })
             fun drain() { while (callbacks.isNotEmpty()) callbacks.removeFirst()() }
-            // Offline: the session never registers a WebView or cookie grant to revoke.
-            val cleared = TextSearchSession(context, online = { false }, cookies = cookies)
+            // A failed WebView creation leaves the fallback without a registered grant.
+            val cleared = TextSearchSession(context, online = { true }, cookies = cookies, createWebView = { error("Unavailable") })
             cleared.submit("offline text")
             assertTrue(cleared.failed)
             assertNotNull(cleared.target)
@@ -161,7 +178,7 @@ class TextSearchSessionTest {
             assertNull(cleared.target)
             assertEquals("sync=$sync clear", 1, removes)
             // An ordinary strict hide of such a session still wipes on its own.
-            val hidden = TextSearchSession(context, online = { false }, cookies = cookies)
+            val hidden = TextSearchSession(context, online = { true }, cookies = cookies, createWebView = { error("Unavailable") })
             hidden.submit("offline text")
             hidden.close()
             drain()
@@ -205,13 +222,15 @@ class TextSearchSessionTest {
         }, { false }, { 60_000L }, { 1_000L }, {}, { 1_500L })
         val session = TextSearchSession(context, online = { online }, cookies = cookies)
         session.submit("synthetic offline")
+        val web = requireNotNull(session.webView)
         online = false
         while (callbacks.isNotEmpty()) callbacks.removeFirst()()
-        val web = requireNotNull(session.webView)
-        assertTrue(session.failed)
         assertTrue(web.settings.blockNetworkLoads)
         assertNull(shadowOf(web).lastLoadedUrl)
-        assertEquals(TextSearchPolicy.googleUrl("synthetic offline"), session.target)
+        assertEquals(TextSearchPolicy.googleUrl("synthetic offline"), shadowOf(context).nextStartedActivity.dataString)
+        assertFalse(session.isOpen)
+        assertNull(session.target)
+        assertNull(shadowOf(context).nextStartedActivity)
         session.close()
     }
 
