@@ -587,6 +587,7 @@ class WebViewFormUploadBridge(
             activeSubmissionId = 0L
             activeRequest = null
             phase = Phase.FAILED
+            bootstrapDispatched = false
             ownedWebView?.let { web ->
                 web.settings.blockNetworkLoads = true
                 web.stopLoading()
@@ -652,6 +653,7 @@ class WebViewFormUploadBridge(
                         activeSubmissionId = 0L
                         activeRequest = null
                         phase = Phase.IDLE
+                        bootstrapDispatched = false
                         web.settings.blockNetworkLoads = true
                         web.stopLoading()
                         blobStore.scrubAll()
@@ -698,6 +700,7 @@ class WebViewFormUploadBridge(
             activeSubmissionId = 0L
             activeRequest = null
             phase = Phase.FAILED
+            bootstrapDispatched = false
             ownedWebView?.let { web ->
                 web.settings.blockNetworkLoads = true
                 web.stopLoading()
@@ -748,6 +751,7 @@ class WebViewFormUploadBridge(
             activeSubmissionId = 0L
             activeRequest = null
             phase = Phase.FAILED
+            bootstrapDispatched = false
             ownedWebView?.let { web ->
                 web.settings.blockNetworkLoads = true
                 web.stopLoading()

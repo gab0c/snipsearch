@@ -253,11 +253,8 @@ class CookieSessionManager internal constructor(
             cleanups++
             clearFailed = false
             val snapshot = clients.toList()
-            // Cache callbacks run before external revocation callbacks, which may destroy views.
-            val revoked = if (resume) emptyList() else snapshot.filter { it !== preservingRequester }
-            snapshot.forEach { if (it in revoked) it.suspendForRevoke() else it.suspendRequest() }
-            revoked.forEach { it.revoke() }
-            runCatching { writeLastUse(0) }
+            // Queue the wipe before any owner callback runs: a request those callbacks start
+            // (reentrant authorize, strict resume) is queued behind it and cannot seed or load first.
             enqueue { done ->
                 var completed = false
                 fun finish(removed: Boolean) {
@@ -282,6 +279,11 @@ class CookieSessionManager internal constructor(
                 try { backend.remove { finish(true) } }
                 catch (_: RuntimeException) { finish(false) }
             }
+            // Cache callbacks run before external revocation callbacks, which may destroy views.
+            val revoked = if (resume) emptyList() else snapshot.filter { it !== preservingRequester }
+            snapshot.forEach { if (it in revoked) it.suspendForRevoke() else it.suspendRequest() }
+            revoked.forEach { it.revoke() }
+            runCatching { writeLastUse(0) }
             if (resume) snapshot.forEach { it.resumeRequest() }
         } finally { transactionDepth--; drain() }
     }

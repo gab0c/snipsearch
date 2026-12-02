@@ -112,6 +112,39 @@ class CookieSessionManagerTest {
         }
     }
 
+    @Test fun authorizationStartedByARevocationCallbackWaitsForTheWipe() {
+        for (sync in listOf(true, false)) {
+            val h = Harness()
+            h.sync = sync
+            val old = h.manager.register({}, {})
+            old.authorize("https://www.google.com") {}
+            h.drain()
+            h.operations.clear()
+            var loads = 0
+            var loadedAfterWipe = false
+            val removesBefore = h.storageClears
+            // An owner reacting to revocation immediately starts a new explicit request.
+            h.manager.register({}, {}, onRevoke = {
+                h.manager.register({}, {}).authorize("https://lens.google.com") {
+                    loads++
+                    loadedAfterWipe = h.storageClears > removesBefore
+                }
+            }).authorize("https://www.google.com") {}
+            h.drain()
+            h.operations.clear()
+            h.manager.clearSession()
+            if (!sync) {
+                assertEquals(listOf("remove"), h.operations)
+                h.finish()
+                assertEquals(0, loads)
+            }
+            h.drain()
+            assertEquals("sync=$sync", listOf("remove", "seed:https://lens.google.com"), h.operations)
+            assertEquals("sync=$sync", 1, loads)
+            assertTrue("sync=$sync", loadedAfterWipe)
+        }
+    }
+
     @Test fun strictCloseOutsideCleanupStillHidesWithoutRenewingLastUse() {
         val h = Harness()
         h.strict = true

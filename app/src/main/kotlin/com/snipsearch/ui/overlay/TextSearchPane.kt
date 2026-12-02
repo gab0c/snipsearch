@@ -34,7 +34,7 @@ internal class TextSearchSession(
 ) {
     private var webView: WebView? = null
     private var disposed = false
-    private var cookieSession: CookieSessionManager.Session? = null
+    @Volatile private var cookieSession: CookieSessionManager.Session? = null
     val canClearSession: Boolean get() = isOpen && !cookies.busy
     fun clearSession(onComplete: (Boolean) -> Unit = {}) { cookies.clearSession(onComplete) }
     var target by mutableStateOf<String?>(null); private set
@@ -85,14 +85,15 @@ internal class TextSearchSession(
             }, onRevoke = { if (webView === web) close() })
             web.webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
-                    if (view !== web || webView !== web || !authorized || request == null || request.url.scheme != "https") return blockedResponse()
+                    // The grant's volatile flag closes the gate the moment the manager suspends or revokes it.
+                    if (view !== web || webView !== web || !authorized || !granted() || request == null || request.url.scheme != "https") return blockedResponse()
                     if (request.isForMainFrame && !TextSearchPolicy.isEmbeddedPage(request.url) &&
                         !(TextSearchPolicy.isGoogleRedirector(request.url) && redirectArmed())
                     ) return blockedResponse()
                     return null
                 }
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                    if (view !== web || webView !== web || !authorized || request == null) return true
+                    if (view !== web || webView !== web || !authorized || !granted() || request == null) return true
                     if (!request.isForMainFrame) return request.url.scheme != "https"
                     val userClick = request.hasGesture() && !request.isRedirect && request.method == "GET"
                     if (TextSearchPolicy.isGoogleRedirector(request.url)) {
@@ -164,6 +165,8 @@ internal class TextSearchSession(
 
     /** Allows test inspection without exposing raw WebView getters throughout the UI. */
     internal fun inspectWebView(inspect: (WebView?) -> Unit) { inspect(webView) }
+
+    private fun granted(): Boolean = cookieSession?.allowed == true
 
     private fun redirectArmed(): Boolean = redirectArmedAt?.let { clock() - it in 0..REDIRECT_WINDOW_MS } == true
 

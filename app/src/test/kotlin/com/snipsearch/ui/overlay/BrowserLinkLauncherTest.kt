@@ -252,6 +252,29 @@ class BrowserLinkLauncherTest {
         session.close()
     }
 
+    @Test fun managerRevocationClosesTextGatesBeforeTheOwnerCallbackRuns() {
+        val cookies = immediateCookies()
+        var intercepted: android.webkit.WebResourceResponse? = null
+        var overridden: Boolean? = null
+        lateinit var observe: () -> Unit
+        // Registered first, so its revocation callback runs while the text view is only suspended.
+        cookies.register({}, {}, onRevoke = { observe() })
+        val session = TextSearchSession(app, cookies = cookies, online = { true })
+        session.submit("SnipSearch")
+        val web = requireNotNull(session.webView)
+        val client = shadowOf(web).webViewClient
+        val next = Uri.parse("https://www.google.com/search?q=next")
+        assertNull(client.shouldInterceptRequest(web, request(uri = next)))
+        observe = {
+            intercepted = client.shouldInterceptRequest(web, request(uri = next))
+            overridden = client.shouldOverrideUrlLoading(web, request(uri = next))
+        }
+        cookies.clearSession()
+        assertNotNull(intercepted)
+        assertEquals(true, overridden)
+        session.close()
+    }
+
     private fun request(gesture: Boolean = true, redirect: Boolean = false, mainFrame: Boolean = true, method: String = "GET", uri: Uri? = null) = object : WebResourceRequest {
         override fun getUrl() = uri ?: if (!gesture || redirect || method == "POST") android.net.Uri.parse("https://www.google.com/search?q=next") else clicked
         override fun isForMainFrame() = mainFrame
