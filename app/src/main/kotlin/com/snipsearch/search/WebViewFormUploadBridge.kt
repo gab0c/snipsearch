@@ -145,6 +145,7 @@ class WebViewFormUploadBridge(
                 activeSubmissionId = 0L
                 activeRequest = null
                 phase = Phase.FAILED
+                bootstrapDispatched = false
                 ownedWebView?.let { web ->
                     web.settings.blockNetworkLoads = true
                     web.stopLoading()
@@ -338,7 +339,15 @@ class WebViewFormUploadBridge(
                     immediateFailure = UploadFailureReason.LOAD_ERROR
                     failActiveSubmission(submissionId, UploadFailureReason.LOAD_ERROR)
                 }
-                val failure = immediateFailure
+                // authorize may run a cleanup whose owner callbacks close or cancel this bridge
+                // without denying the grant; such a submission is gone, not pending.
+                val failure = immediateFailure ?: if (dispatched) null else synchronized(lock) {
+                    when {
+                        closed -> UploadFailureReason.CLOSED
+                        generation != submissionId || activeSubmissionId != submissionId -> UploadFailureReason.SUBMISSION_CANCELLED
+                        else -> null
+                    }
+                }
                 if (failure != null) {
                     UploadSubmissionResult.Failed(failure)
                 } else {
@@ -413,6 +422,7 @@ class WebViewFormUploadBridge(
             activeSubmissionId = 0L
             activeRequest = null
             phase = Phase.FAILED
+            bootstrapDispatched = false
             webToRelease = ownedWebView
             ownedWebView = null
             sessionToClose = cookieSession
@@ -729,6 +739,7 @@ class WebViewFormUploadBridge(
                 activeSubmissionId = 0L
                 activeRequest = null
                 phase = Phase.FAILED
+                bootstrapDispatched = false
                 ownedWebView?.let { web ->
                     web.settings.blockNetworkLoads = true
                     web.stopLoading()

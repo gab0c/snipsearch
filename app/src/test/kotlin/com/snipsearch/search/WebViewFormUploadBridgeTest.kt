@@ -592,6 +592,28 @@ class WebViewFormUploadBridgeTest {
         }
     }
 
+    @Test fun closeOrCancelFromACleanupInsideAuthorizationIsNotReportedPending() {
+        for (cancelOnly in listOf(false, true)) {
+            // A never-used or expired jar makes authorize wipe first, revoking other owners.
+            val manager = CookieSessionManager(object : CookieSessionManager.Backend {
+                override fun remove(done: () -> Unit) = done()
+                override fun seed(origin: String, done: (Boolean) -> Unit) = done(true)
+                override fun clearStorage() {}
+            }, { false }, { 30 * 60_000L }, { 0L }, {}, { 1_500L })
+            lateinit var bridge: WebViewFormUploadBridge
+            manager.register({}, {}, onRevoke = { if (cancelOnly) bridge.cancelActiveSubmission() else bridge.close() })
+            bridge = WebViewFormUploadBridge(context, isNetworkAvailable = { true }, cookieSessionManager = { manager })
+            val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+            try {
+                val result = bridge.submit(UploadFormRequest(origin, endpoint, "encoded_image"), bitmap)
+                assertEquals("cancelOnly=$cancelOnly", UploadSubmissionResult.Failed(
+                    if (cancelOnly) UploadFailureReason.SUBMISSION_CANCELLED else UploadFailureReason.CLOSED), result)
+                assertFalse(bridge.hasActiveBlob())
+                assertEquals(403, bridge.handleInterceptRequest(request(endpoint, "POST", mainFrame = true))?.statusCode)
+            } finally { bridge.close(); bitmap.recycle() }
+        }
+    }
+
     private fun extractBlobUrl(html: String): String {
         val match = Regex("""fetch\("([^"]+)"""").find(html)
         assertNotNull("Expected fetch URL in bootstrap HTML", match)

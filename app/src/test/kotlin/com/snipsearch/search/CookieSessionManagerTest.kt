@@ -169,6 +169,21 @@ class CookieSessionManagerTest {
         assertEquals(clearsBefore + 3, h.storageClears)
     }
 
+    @Test fun aPolicyChangeWipeAlsoServesAsTheFirstUseWipe() {
+        for (sync in listOf(true, false)) {
+            val h = Harness()
+            h.sync = sync
+            val session = h.manager.register({}, {})
+            h.strict = true // Changed after the manager read its policy, before first use.
+            var loads = 0
+            session.authorize("https://www.google.com") { loads++ }
+            h.drain()
+            assertEquals("sync=$sync", listOf("remove", "seed:https://www.google.com"), h.operations)
+            assertEquals(1, loads)
+            assertEquals(1, h.storageClears)
+        }
+    }
+
     @Test fun strictCloseOutsideCleanupStillHidesWithoutRenewingLastUse() {
         val h = Harness()
         h.strict = true

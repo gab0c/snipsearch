@@ -250,6 +250,8 @@ class CookieSessionManager internal constructor(
 
     private fun cleanup(resume: Boolean, preservingRequester: Session? = null, onComplete: (Boolean) -> Unit = {}) {
         transactionDepth++
+        // Any wipe, including one for a policy change, serves as the first-use wipe.
+        initialized = true
         try {
             epoch++
             cleanups++
