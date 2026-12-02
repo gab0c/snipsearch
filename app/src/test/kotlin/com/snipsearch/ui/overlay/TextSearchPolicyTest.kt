@@ -61,6 +61,29 @@ class TextSearchPolicyTest {
         }
     }
 
+    @Test fun opaqueGoogleResultRedirectsAreRecognizedButNotEmbeddedOrExternal() {
+        val redirectors = listOf(
+            "https://www.google.com/goto?url=CAESXwHEIkXXCi7iJwrFLgwgU7J0GPZwoBOmDCvpTL221chovx6r",
+            "https://google.com/goto?url=CAESXw&gsessionid=abc",
+            "https://www.google.com/url?sa=t&source=web&url=CAESXwHEIkXXWYP_cD2wNPU364VwLW3nzv3g",
+        )
+        for (url in redirectors) {
+            val uri = Uri.parse(url)
+            assertTrue(url, TextSearchPolicy.isGoogleRedirector(uri))
+            assertFalse(url, TextSearchPolicy.isEmbeddedPage(uri))
+            assertNull(url, TextSearchPolicy.externalLinkTarget(uri))
+        }
+        val others = listOf(
+            "https://example.org/goto?url=CAESXwHEIkXXCi7iJwrFLgwgU7J0GPZw",
+            "http://www.google.com/goto?url=CAESXwHEIkXXCi7iJwrFLgwgU7J0GPZw",
+            "https://www.google.com/url?q=https%3A%2F%2Fexample.org%2Farticle",
+            "https://www.google.com/url?q=javascript:alert(1)",
+            "https://www.google.com/url?q=search+term",
+            "https://www.google.com/search?q=goto",
+        )
+        for (url in others) assertFalse(url, TextSearchPolicy.isGoogleRedirector(Uri.parse(url)))
+    }
+
     @Test fun googleUrlWrappersUnwrapExternalTargetsAndKeepInternalTargetsEmbedded() {
         val mobile = Uri.parse("https://www.google.com/url?q=https%3A%2F%2Fexample.org%2Farticle&sa=U")
         assertFalse(TextSearchPolicy.isEmbeddedPage(mobile))
