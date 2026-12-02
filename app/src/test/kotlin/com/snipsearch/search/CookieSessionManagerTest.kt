@@ -19,7 +19,7 @@ class CookieSessionManagerTest {
         var removeThrows = false
         var seedThrows = false
         var storageThrows = false
-        var policyThrows = false
+        var beforePolicyRead: () -> Unit = {}
         /** Completes backend calls inside the call, as a cached native CookieManager can. */
         var sync = false
         val operations = mutableListOf<String>()
@@ -29,7 +29,7 @@ class CookieSessionManagerTest {
             override fun remove(done: () -> Unit) { if (removeThrows) throw IllegalStateException(); operations += "remove"; if (sync) done() else callbacks.addLast(done) }
             override fun seed(origin: String, done: (Boolean) -> Unit) { if (seedThrows) throw IllegalStateException(); operations += "seed:$origin"; if (sync) done(seedAccepted) else callbacks.addLast { done(seedAccepted) } }
             override fun clearStorage() { if (storageThrows) throw IllegalStateException(); storageClears++ }
-        }, { if (policyThrows) throw IllegalStateException(); strict }, { ttl }, { last }, { last = it; writes += it }, { time })
+        }, { beforePolicyRead(); strict }, { ttl }, { last }, { last = it; writes += it }, { time })
         fun finish() { callbacks.removeFirst()() }
         fun drain() { while (callbacks.isNotEmpty()) finish() }
     }
@@ -306,16 +306,22 @@ class CookieSessionManagerTest {
         }
     }
 
-    @Test fun aPolicyReadFailureInsideAuthorizeLeavesNoDenialCallbackBehind() {
+    @Test fun aPolicyReadFailureRevokesThePriorGrantAndLeavesNoDenialCallbackBehind() {
         val h = Harness()
         var thrownDenials = 0
-        val session = h.manager.register({}, {})
-        h.policyThrows = true
-        try {
+        var blocked = true
+        val session = h.manager.register(block = { blocked = true }, clearCache = {})
+        session.authorize("https://www.google.com") { blocked = false }
+        h.drain()
+        assertTrue(session.allowed)
+        assertFalse(blocked)
+        h.beforePolicyRead = { error("Policy unavailable") }
+        assertThrows(IllegalStateException::class.java) {
             session.authorize("https://www.google.com", onDenied = { thrownDenials++ }) {}
-            fail("expected the policy read to throw")
-        } catch (_: IllegalStateException) { }
-        h.policyThrows = false
+        }
+        h.beforePolicyRead = {}
+        assertFalse(session.allowed)
+        assertTrue(blocked)
         assertFalse(session.hasRequest)
         // A later failed wipe must not reach the abandoned request's callback.
         h.storageThrows = true
@@ -327,6 +333,29 @@ class CookieSessionManagerTest {
         session.authorize("https://www.google.com") { loads++ }
         h.drain()
         assertEquals(1, loads)
+    }
+
+    @Test fun aThrowingPolicyReadLeavesAReentrantReplacementIntact() {
+        for (sync in listOf(true, false)) {
+            val h = Harness().apply { this.sync = sync }
+            val session = h.manager.register({}, {})
+            var replacementLoads = 0
+            h.beforePolicyRead = {
+                h.beforePolicyRead = {}
+                session.authorize("https://lens.google.com", onDenied = { fail("Replacement denied") }) {
+                    replacementLoads++
+                }
+                error("Outer policy read failed")
+            }
+
+            assertThrows(IllegalStateException::class.java) {
+                session.authorize("https://www.google.com") { fail("Superseded request loaded") }
+            }
+            h.drain()
+            assertEquals(listOf("seed:https://lens.google.com"), h.operations)
+            assertEquals(1, replacementLoads)
+            assertTrue(session.allowed)
+        }
     }
 
     @Test fun strictCloseOutsideCleanupStillHidesWithoutRenewingLastUse() {

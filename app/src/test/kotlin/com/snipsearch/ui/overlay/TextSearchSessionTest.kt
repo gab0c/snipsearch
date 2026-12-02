@@ -56,6 +56,56 @@ class TextSearchSessionTest {
         session.close()
     }
 
+    @Test fun failedAuthorizationKeepsTheExplicitBrowserTargetAndAllowsRetry() {
+        var policyReads = 0
+        var failOnRead: Int? = null
+        val session = TextSearchSession(context, online = { true }, cookies = immediateCookies {
+            check(++policyReads != failOnRead) { "Policy unavailable during authorize" }
+            false
+        })
+        session.submit("first synthetic")
+        val web = requireNotNull(session.webView)
+        val client = shadowOf(web).webViewClient
+        assertFalse(web.settings.blockNetworkLoads)
+
+        failOnRead = policyReads + 2 // The submit refresh succeeds; the authorize refresh throws.
+        session.submit("second synthetic")
+        assertTrue(session.isOpen)
+        assertTrue(session.failed)
+        assertEquals(TextSearchPolicy.googleUrl("second synthetic"), session.target)
+        assertEquals(TextSearchPolicy.googleUrl("first synthetic"), shadowOf(web).lastLoadedUrl)
+        assertTrue(web.settings.blockNetworkLoads)
+        assertNotNull(client.shouldInterceptRequest(web, request("https://www.google.com/search?q=synthetic")))
+
+        session.submit("second synthetic")
+        assertFalse(session.failed)
+        assertEquals(session.target, shadowOf(web).lastLoadedUrl)
+        assertFalse(web.settings.blockNetworkLoads)
+        session.close()
+    }
+
+    @Test fun policyFailureDoesNotPutAReplacementSearchOnBrowserFallback() {
+        var policyReads = 0
+        var replaceOnRead: Int? = null
+        lateinit var session: TextSearchSession
+        session = TextSearchSession(context, online = { true }, cookies = immediateCookies {
+            if (++policyReads == replaceOnRead) {
+                session.submit("same query")
+                error("Superseded authorization failed")
+            }
+            false
+        })
+        session.submit("first synthetic")
+        val web = requireNotNull(session.webView)
+        replaceOnRead = policyReads + 2
+        session.submit("same query")
+        assertSame(web, session.webView)
+        assertFalse(session.failed)
+        assertFalse(web.settings.blockNetworkLoads)
+        assertEquals(TextSearchPolicy.googleUrl("same query"), shadowOf(web).lastLoadedUrl)
+        session.close()
+    }
+
     @Test fun singleSubmitLoadsSnapshotAndCloseReleasesIt() {
         val session = TextSearchSession(context, cookies = immediateCookies(), online = { true })
         session.warm()

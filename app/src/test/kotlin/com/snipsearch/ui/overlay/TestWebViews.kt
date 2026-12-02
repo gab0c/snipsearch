@@ -11,10 +11,10 @@ internal val TextSearchSession.webView: WebView?
     }
 
 /** Existing page/gesture tests use a completed cookie barrier; races have separate delayed tests. */
-internal fun immediateCookies() = com.snipsearch.search.CookieSessionManager(
+internal fun immediateCookies(strict: () -> Boolean = { false }) = com.snipsearch.search.CookieSessionManager(
     object : com.snipsearch.search.CookieSessionManager.Backend {
         override fun remove(done: () -> Unit) = done()
         override fun seed(origin: String, done: (Boolean) -> Unit) = done(true)
         override fun clearStorage() = Unit
-    }, { false }, { 60_000L }, { 1_000L }, {}, { 1_500L },
+    }, strict, { 60_000L }, { 1_000L }, {}, { 1_500L },
 )

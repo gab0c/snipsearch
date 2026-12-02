@@ -107,8 +107,8 @@ class CookieSessionManager internal constructor(
                 }
                 if (superseded()) return
             } catch (failure: RuntimeException) {
-                // Leave no callback behind for an abandoned request; a replacement keeps its own.
-                if (!superseded()) { generation++; this.denied = null }
+                // Close the previous grant as well as the failed request, only if it still owns this session.
+                if (!superseded()) revokeRequest()
                 throw failure
             }
             this.origin = canonicalGoogleOrigin(origin) ?: origin

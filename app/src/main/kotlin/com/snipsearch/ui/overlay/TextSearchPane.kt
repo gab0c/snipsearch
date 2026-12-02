@@ -34,6 +34,7 @@ internal class TextSearchSession(
 ) {
     private var webView: WebView? = null
     private var disposed = false
+    private var submission = 0L
     @Volatile private var cookieSession: CookieSessionManager.Session? = null
     val canClearSession: Boolean get() = isOpen && !cookies.busy
     // Clear always ends this search, even offline with no cookie grant to revoke, so no stale
@@ -132,23 +133,30 @@ internal class TextSearchSession(
 
     fun submit(query: String) {
         val url = TextSearchPolicy.googleUrl(query) ?: return
+        val ticket = ++submission
         // Refresh before taking ownership: a changed policy revokes the old view.
         val policyReady = try { cookies.refreshPolicy(); true } catch (_: RuntimeException) { false }
+        if (submission != ticket) return
         disposed = false
         target = url; isOpen = true; failed = false; redirectArmedAt = null
         if (!policyReady || !online()) { fail(); return }
         warm()
         val web = webView ?: run { fail(); return }
+        val grant = cookieSession ?: run { fail(); return }
         val origin = android.net.Uri.parse(url).run { "$scheme://$encodedAuthority" }
-        cookieSession?.authorize(origin, onDenied = { if (webView === web) fail() }) {
-            if (webView === web && isOpen && !failed) {
-                if (!online()) fail() else try {
-                    authorized = true
-                    web.settings.blockNetworkLoads = false
-                    web.onResume()
-                    web.loadUrl(url)
-                } catch (_: RuntimeException) { fail() }
+        try {
+            grant.authorize(origin, onDenied = { if (webView === web) fail() }) {
+                if (webView === web && isOpen && !failed) {
+                    if (!online()) fail() else try {
+                        authorized = true
+                        web.settings.blockNetworkLoads = false
+                        web.onResume()
+                        web.loadUrl(url)
+                    } catch (_: RuntimeException) { fail() }
+                }
             }
+        } catch (_: RuntimeException) {
+            if (submission == ticket && cookieSession === grant) fail()
         }
     }
 
