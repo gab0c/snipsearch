@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.Uri
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebResourceError
@@ -26,12 +28,15 @@ internal class TextSearchSession(
     private val context: Context,
     private val online: () -> Boolean = { hasNetwork(context) },
     private val createWebView: () -> WebView = { WebView(context) },
+    private val clock: () -> Long = SystemClock::elapsedRealtime,
 ) {
     private var webView: WebView? = null
     var target by mutableStateOf<String?>(null); private set
     var isOpen by mutableStateOf(false); private set
     var failed by mutableStateOf(false); private set
     @Volatile private var authorized = false
+    /** When the user last clicked an opaque Google result redirect; its resolved target may open once. */
+    @Volatile private var redirectArmedAt: Long? = null
 
     @SuppressLint("SetJavaScriptEnabled")
     fun warm() {
@@ -57,16 +62,34 @@ internal class TextSearchSession(
             web.webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
                     if (!authorized || request == null || request.url.scheme != "https") return blockedResponse()
-                    if (request.isForMainFrame && !TextSearchPolicy.isEmbeddedPage(request.url)) return blockedResponse()
+                    if (request.isForMainFrame && !TextSearchPolicy.isEmbeddedPage(request.url) &&
+                        !(TextSearchPolicy.isGoogleRedirector(request.url) && redirectArmed())
+                    ) return blockedResponse()
                     return null
                 }
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                     if (!authorized || request == null) return true
                     if (!request.isForMainFrame) return request.url.scheme != "https"
-                    if (TextSearchPolicy.isEmbeddedPage(request.url)) return false
-                    val external = TextSearchPolicy.externalLinkTarget(request.url)
-                    if (external != null && request.hasGesture() && !request.isRedirect && request.method == "GET") {
+                    val userClick = request.hasGesture() && !request.isRedirect && request.method == "GET"
+                    if (TextSearchPolicy.isGoogleRedirector(request.url)) {
+                        // Let Google resolve a clicked result whose destination is hidden in a token.
+                        if (!userClick) return true
+                        redirectArmedAt = clock()
+                        return false
+                    }
+                    if (TextSearchPolicy.isEmbeddedPage(request.url)) {
+                        if (userClick) redirectArmedAt = null
+                        return false
+                    }
+                    val external = TextSearchPolicy.externalLinkTarget(request.url) ?: return true
+                    // Only the navigation a clicked Google redirect resolves to may open without a gesture.
+                    val resolvedRedirect = request.method == "GET" && consumeRedirectArm()
+                    if (userClick || resolvedRedirect) {
                         BrowserLinkLauncher.open(context, external)
+                        // A script redirect leaves the redirect page loaded; return to the results.
+                        if (resolvedRedirect && view != null && view.canGoBack() &&
+                            view.url?.let { TextSearchPolicy.isGoogleRedirector(Uri.parse(it)) } == true
+                        ) view.goBack()
                     }
                     return true
                 }
@@ -82,7 +105,7 @@ internal class TextSearchSession(
 
     fun submit(query: String) {
         val url = TextSearchPolicy.googleUrl(query) ?: return
-        target = url; isOpen = true; failed = false
+        target = url; isOpen = true; failed = false; redirectArmedAt = null
         if (!online()) { fail(); return }
         warm()
         val web = webView ?: run { fail(); return }
@@ -109,8 +132,13 @@ internal class TextSearchSession(
     /** Allows test inspection without exposing raw WebView getters throughout the UI. */
     internal fun inspectWebView(inspect: (WebView?) -> Unit) { inspect(webView) }
 
+    private fun redirectArmed(): Boolean = redirectArmedAt?.let { clock() - it in 0..REDIRECT_WINDOW_MS } == true
+
+    private fun consumeRedirectArm(): Boolean = redirectArmed().also { redirectArmedAt = null }
+
     private fun fail() {
         authorized = false
+        redirectArmedAt = null
         failed = true
         val web = webView ?: return
         web.settings.blockNetworkLoads = true
@@ -131,10 +159,12 @@ internal class TextSearchSession(
     }
 
     fun close() {
-        authorized = false; target = null; isOpen = false; failed = false
+        authorized = false; redirectArmedAt = null; target = null; isOpen = false; failed = false
         releaseWebView()
     }
 }
+
+private const val REDIRECT_WINDOW_MS = 10_000L
 
 private fun blockedResponse() = WebResourceResponse("text/plain", "UTF-8", byteArrayOf().inputStream())
 private fun hasNetwork(context: Context): Boolean = try {

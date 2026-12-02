@@ -170,6 +170,62 @@ class BrowserLinkLauncherTest {
         session.close()
     }
 
+    @Test fun clickedOpaqueGoogleRedirectOpensOnlyItsResolvedDestinationOnce() {
+        val destination = Uri.parse("https://pypi.org/project/snipsearch/")
+        val redirectors = listOf(
+            "https://www.google.com/goto?url=CAESXwHEIkXXCi7iJwrFLgwgU7J0GPZwoBOmDCvpTL221chovx6r",
+            "https://www.google.com/url?sa=t&source=web&rct=j&url=CAESXwHEIkXXWYP_cD2wNPU364VwLW3nzv3g",
+        )
+        for (url in redirectors) for (serverRedirect in listOf(true, false)) {
+            val launches = mutableListOf<Intent>()
+            val context = object : ContextWrapper(app) {
+                override fun startActivity(intent: Intent) { launches += intent }
+            }
+            val session = TextSearchSession(context, online = { true }, clock = { 1_000L })
+            session.submit("SnipSearch")
+            val web = requireNotNull(session.webView)
+            val client = shadowOf(web).webViewClient
+            val click = request(uri = Uri.parse(url))
+            assertFalse(url, client.shouldOverrideUrlLoading(web, click))
+            assertNull(url, client.shouldInterceptRequest(web, click))
+            assertTrue(launches.isEmpty())
+            // Google resolves the token with a server redirect or a script navigation, neither with a gesture.
+            val resolved = request(gesture = false, redirect = serverRedirect, uri = destination)
+            assertTrue(url, client.shouldOverrideUrlLoading(web, resolved))
+            assertEquals(url, destination, launches.single().data)
+            assertTrue(client.shouldOverrideUrlLoading(web, request(gesture = false, redirect = true, uri = clicked)))
+            assertEquals(url, 1, launches.size)
+            session.close()
+        }
+    }
+
+    @Test fun opaqueGoogleRedirectNeedsAFreshUserClick() {
+        val launches = mutableListOf<Intent>()
+        val context = object : ContextWrapper(app) {
+            override fun startActivity(intent: Intent) { launches += intent }
+        }
+        var now = 1_000L
+        val session = TextSearchSession(context, online = { true }, clock = { now })
+        session.submit("SnipSearch")
+        val web = requireNotNull(session.webView)
+        val client = shadowOf(web).webViewClient
+        val goto = Uri.parse("https://www.google.com/goto?url=CAESXwHEIkXXCi7iJwrFLgwgU7J0GPZwoBOmDCvpTL221chovx6r")
+        val resolved = request(gesture = false, redirect = true, uri = clicked)
+        for (unclicked in listOf(request(gesture = false, uri = goto), request(redirect = true, uri = goto), request(method = "POST", uri = goto))) {
+            assertTrue(client.shouldOverrideUrlLoading(web, unclicked))
+            assertNotNull(client.shouldInterceptRequest(web, unclicked))
+        }
+        assertTrue(client.shouldOverrideUrlLoading(web, resolved))
+        assertFalse(client.shouldOverrideUrlLoading(web, request(uri = goto)))
+        now += 10_001L
+        assertTrue(client.shouldOverrideUrlLoading(web, resolved))
+        assertFalse(client.shouldOverrideUrlLoading(web, request(uri = goto)))
+        assertFalse(client.shouldOverrideUrlLoading(web, request(uri = Uri.parse("https://www.google.com/search?q=next"))))
+        assertTrue(client.shouldOverrideUrlLoading(web, resolved))
+        assertTrue(launches.isEmpty())
+        session.close()
+    }
+
     private fun request(gesture: Boolean = true, redirect: Boolean = false, mainFrame: Boolean = true, method: String = "GET", uri: Uri? = null) = object : WebResourceRequest {
         override fun getUrl() = uri ?: if (!gesture || redirect || method == "POST") android.net.Uri.parse("https://www.google.com/search?q=next") else clicked
         override fun isForMainFrame() = mainFrame

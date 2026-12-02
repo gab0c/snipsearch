@@ -8,6 +8,7 @@ import java.util.Locale
 /** Keeps extracted text local until the user invokes the Search action. */
 internal object TextSearchPolicy {
     private const val MAX_REDIRECT_UNWRAP_DEPTH = 3
+    private val OPAQUE_TOKEN = Regex("[A-Za-z0-9_-]{16,}")
     private val searchHosts = setOf("www.google.com", "google.com")
     private val embeddedHosts = searchHosts + setOf(
         "consent.google.com",
@@ -19,6 +20,8 @@ internal object TextSearchPolicy {
         data object Embedded : Destination
         data class External(val uri: Uri) : Destination
         data object Blocked : Destination
+        /** A Google page that only redirects a clicked result to a destination it does not reveal. */
+        data object Redirector : Destination
     }
 
     private data class ParsedOrigin(
@@ -32,6 +35,12 @@ internal object TextSearchPolicy {
     fun isEmbeddedPage(uri: Uri): Boolean = classify(uri) is Destination.Embedded
 
     fun externalLinkTarget(uri: Uri): Uri? = (classify(uri) as? Destination.External)?.uri
+
+    /**
+     * True for Google result redirects whose destination is opaque (`/goto?url=<token>`, or `/url`
+     * carrying a token instead of a URL). The destination is only known once Google redirects.
+     */
+    fun isGoogleRedirector(uri: Uri): Boolean = classify(uri) is Destination.Redirector
 
     fun googleUrl(query: String): String? = query.trim().takeIf(String::isNotEmpty)?.let {
         "https://www.google.com/search?q=${Uri.encode(it)}"
@@ -50,8 +59,11 @@ internal object TextSearchPolicy {
         val normalizedPath = normalizePath(origin.rawPath) ?: return Destination.Blocked
         if (origin.host in searchHosts) {
             when {
+                normalizedPath == "/goto" -> return Destination.Redirector
                 normalizedPath == "/url" -> {
                     val rawTarget = queryParam(uri, "url") ?: queryParam(uri, "q") ?: return Destination.Blocked
+                    // Google may carry an opaque base64url token instead of a URL; it resolves server-side.
+                    if (OPAQUE_TOKEN.matches(rawTarget)) return Destination.Redirector
                     return classify(Uri.parse(rawTarget), depth + 1)
                 }
                 normalizedPath == "/aclk" -> {
