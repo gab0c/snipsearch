@@ -88,6 +88,22 @@ class ResultsSheetTest {
         f.session.close()
     }
 
+    @Test fun clearIsAThemeTintedIconWithItsLabelAndFullTouchTarget() {
+        val f = Fixture()
+        val column = f.sheet.getChildAt(0) as android.view.ViewGroup
+        val header = column.getChildAt(0) as android.view.ViewGroup
+        val clear = header.getChildAt(1) as android.widget.ImageButton
+        assertEquals(f.activity.getString(com.snipsearch.R.string.privacy_clear_session), clear.contentDescription)
+        assertEquals(com.snipsearch.R.drawable.ic_clear_session, shadowOf(clear.drawable).createdFromResId)
+        val density = f.activity.resources.displayMetrics.density
+        assertTrue(clear.width >= (48 * density).toInt() - 1 && clear.height >= (48 * density).toInt() - 1)
+        f.sheet.updateContent(0xff101010.toInt(), 0xffeeeeee.toInt(), 0xff336699.toInt())
+        assertEquals(0xff336699.toInt(), clear.imageTintList?.defaultColor)
+        f.sheet.updateContent(0xffffffff.toInt(), 0xff000000.toInt(), 0xffaa3300.toInt())
+        assertEquals(0xffaa3300.toInt(), clear.imageTintList?.defaultColor)
+        f.session.close()
+    }
+
     @Test fun reducedTapReachesPageBeforeExpansionAndDoesNotReload() {
         val f = Fixture()
         assertEquals(ResultsPaneMode.REDUCED, f.sheet.mode)

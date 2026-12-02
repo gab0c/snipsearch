@@ -51,7 +51,7 @@ class TextSearchCompositionTest {
             val root = activity.window.decorView
             val sheet = descendants(root).filterIsInstance<ResultsSheet>().single()
             assertTrue(sheet.isAttachedToWindow)
-            val clear = descendants(sheet).filterIsInstance<Button>().single {
+            val clear = descendants(sheet).filterIsInstance<android.widget.ImageButton>().single {
                 it.contentDescription == activity.getString(R.string.privacy_clear_session)
             }
             assertFalse(clear.isEnabled)
