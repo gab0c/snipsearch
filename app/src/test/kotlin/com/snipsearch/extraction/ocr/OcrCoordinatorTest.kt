@@ -533,9 +533,9 @@ class OcrCoordinatorTest {
             }
             release.countDown()
             running.await()
-            // Not expired yet, so the non-cancelling observer reuses the engine without disarming it.
+            // Not expired when it ran, so the non-cancelling observer reused the engine without
+            // disarming it. The remainder is real time, so eviction may already follow by now.
             assertTrue(observer.await().reused)
-            assertEquals(0, made.single().closed.get())
             // Eviction follows the one-second remainder; an unsubtracted delay would take a minute.
             awaitClosed(made.first())
             assertFalse(coordinator.warmUp(cancelIdleRelease = false).reused)
