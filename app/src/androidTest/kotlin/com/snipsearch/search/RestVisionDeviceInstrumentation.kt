@@ -45,17 +45,25 @@ class RestVisionDeviceInstrumentation : Instrumentation() {
             // Never emit bodies, credentials, endpoints, exceptions or device identifiers.
             sendStatus(0, Bundle().apply { putString("check", name); putBoolean("passed", ok) })
         }
+        /** Passes only on [expected]; reports a coarse result class, never URLs, bodies or messages. */
+        fun verifyOutcome(name: String, expected: RestVisionResult, call: () -> RestVisionResult) {
+            val result = try { call() } catch (_: Exception) { null }
+            val ok = result == expected
+            passed = passed && ok
+            sendStatus(0, Bundle().apply {
+                putString("check", name)
+                putBoolean("passed", ok)
+                putString("outcome", coarseOutcome(result))
+            })
+        }
         if (offline) {
             // GrapheneOS Internet compatibility can intentionally spoof self-permission checks.
             // Creating an unconnected socket checks actual enforcement without DNS or traffic.
             verify("kernel_network_permission_denied") {
                 inetSocketDenied(OsConstants.AF_INET) && inetSocketDenied(OsConstants.AF_INET6)
             }
-            verify("network_revocation") {
-                RestVisionApiClient().use { client ->
-                    client.newCall(provider(ECHO), syntheticImage()).execute() ==
-                        RestVisionResult.Failure(RestVisionError.NETWORK_UNAVAILABLE)
-                }
+            verifyOutcome("network_revocation", RestVisionResult.Failure(RestVisionError.NETWORK_UNAVAILABLE)) {
+                RestVisionApiClient().use { client -> client.newCall(provider(ECHO), syntheticImage()).execute() }
             }
         } else {
             verify("kernel_network_permission_allowed") {
@@ -71,22 +79,25 @@ class RestVisionDeviceInstrumentation : Instrumentation() {
                 "reject_self_signed" to "https://self-signed.badssl.com/",
                 "reject_wrong_hostname" to "https://wrong.host.badssl.com/",
             )) {
-                verify(name) {
-                    RestVisionApiClient().use { client ->
-                        client.newCall(provider(endpoint), syntheticImage()).execute() ==
-                            RestVisionResult.Failure(RestVisionError.TLS)
-                    }
+                verifyOutcome(name, RestVisionResult.Failure(RestVisionError.TLS)) {
+                    RestVisionApiClient().use { client -> client.newCall(provider(endpoint), syntheticImage()).execute() }
                 }
             }
-            verify("reject_http_redirect") {
+            verifyOutcome("reject_http_redirect", RestVisionResult.Failure(RestVisionError.HTTP_REDIRECT)) {
                 RestVisionApiClient().use { client ->
-                    client.newCall(provider("https://httpbin.org/status/302"), syntheticImage()).execute() ==
-                        RestVisionResult.Failure(RestVisionError.HTTP_REDIRECT)
+                    client.newCall(provider("https://httpbin.org/status/302"), syntheticImage()).execute()
                 }
             }
         }
         finish(if (passed) Activity.RESULT_OK else Activity.RESULT_CANCELED,
             Bundle().apply { putBoolean("passed", passed) })
+    }
+
+    private fun coarseOutcome(result: RestVisionResult?): String = when (result) {
+        null -> "unexpected_exception"
+        is RestVisionResult.Failure -> result.error.name
+        is RestVisionResult.Redirect -> "unexpected_redirect"
+        is RestVisionResult.Text -> "unexpected_text"
     }
 
     private fun createAndCloseInetSocket(domain: Int) {

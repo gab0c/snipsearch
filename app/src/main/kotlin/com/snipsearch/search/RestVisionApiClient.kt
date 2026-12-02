@@ -43,6 +43,10 @@ internal class KeystoreVisionSecretResolver(
 ) : VisionSecretResolver {
     /** Returns an envelope only; the caller owns storage and the supplied secret's lifetime. */
     fun seal(provider: SearchProviderConfig.RestVisionProvider, secret: SecretBytes): String {
+        // Bind only configurations a call would accept, so the AAD covers the canonical endpoint.
+        require(provider.credential != null && ProviderValidator.validate(provider, allowReservedIds = true).isEmpty()) {
+            "Cannot seal a credential for an invalid provider"
+        }
         val aad = associatedData(provider)
         return try { cipher.encrypt(secret, aad) } finally { aad.fill(0) }
     }
@@ -403,8 +407,9 @@ internal class RestVisionApiClient(
                 return failure(if (hasUnavailableNetworkCause(error)) RestVisionError.NETWORK_UNAVAILABLE else RestVisionError.TRANSPORT)
             } catch (_: UnknownHostException) {
                 return failure(RestVisionError.NETWORK_UNAVAILABLE)
-            } catch (_: Exception) {
-                return failure(RestVisionError.TRANSPORT)
+            } catch (error: Exception) {
+                // Platform stacks may wrap a typed denial in a plain IOException.
+                return failure(if (hasUnavailableNetworkCause(error)) RestVisionError.NETWORK_UNAVAILABLE else RestVisionError.TRANSPORT)
             } finally {
                 pixels?.fill(0)
                 request?.fill(0)

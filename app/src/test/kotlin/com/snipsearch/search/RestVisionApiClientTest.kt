@@ -128,6 +128,41 @@ class RestVisionApiClientTest {
         }
     }
 
+    @Test fun credentialedMultipartRedirectIsRefusedWithoutReadingLocation() {
+        // The provider contract returns results in JSON; a server redirect is never followed or surfaced.
+        for (status in listOf(302, 303, 307)) {
+            val secret = "secret-token".toByteArray()
+            val conn = Fake("""{"data":{"items":[{"url":"https://results.example/x"}]}}""", status)
+            val provider = multipart().copy(credential = CredentialBinding("key"))
+            assertFailure(RestVisionError.HTTP_REDIRECT,
+                client(conn, VisionSecretResolver { SecretBytes.adopt(secret) }).newCall(provider, image()).execute())
+            assertFalse(conn.instanceFollowRedirects)
+            assertEquals(0, conn.headerReads)
+            assertEquals(0, conn.inputOpens)
+            assertTrue(secret.all { it == 0.toByte() })
+        }
+    }
+
+    @Test fun sealRefusesProvidersACallWouldReject() {
+        val cipher = KeystoreSecretCipher(SecretTestKeyBackend(), strongBoxAvailable = { false })
+        val resolver = KeystoreVisionSecretResolver(cipher) { null }
+        val bound = config().copy(credential = CredentialBinding("ref-1", "Authorization", CredentialScheme.BEARER))
+        for (invalid in listOf(
+            bound.copy(endpointUrl = "https://API.example.com/v1/chat/completions"),
+            bound.copy(endpointUrl = "http://api.example.com/v1/chat/completions"),
+            bound.copy(modelName = null),
+            bound.copy(credential = null),
+        )) {
+            SecretBytes.adopt("secret-token".toByteArray()).use { secret ->
+                try {
+                    resolver.seal(invalid, secret)
+                    fail("sealed for $invalid")
+                } catch (_: IllegalArgumentException) { }
+            }
+        }
+        SecretBytes.adopt("secret-token".toByteArray()).use { secret -> assertTrue(resolver.seal(bound, secret).isNotEmpty()) }
+    }
+
     @Test fun malformedOversizedAndUnsafeResponses() {
         for (body in listOf("not JSON", "{\"choices\":[]}", "{\"a\":1,\"a\":2}",
             "[".repeat(17) + "0" + "]".repeat(17),
@@ -726,6 +761,7 @@ class RestVisionApiClientTest {
         var outputClosed = false
         var inputClosed = false
         var inputOpens = 0
+        var headerReads = 0
         var onWrite: () -> Unit = {}
         var onRead: () -> Unit = {}
         var onDisconnect: () -> Unit = {}
@@ -757,6 +793,10 @@ class RestVisionApiClientTest {
             }
         }
         override fun getResponseCode() = status
+        override fun getHeaderField(name: String?): String? {
+            headerReads++
+            return if (name.equals("Location", ignoreCase = true)) "https://elsewhere.example/landing" else null
+        }
         override fun getContentLengthLong() = advertisedSize
         override fun connect() {}
         override fun disconnect() { disconnected = true; onDisconnect() }
