@@ -53,6 +53,8 @@ internal class TextSearchSession(
             webView = web
             cookieSession = cookies.register(block = {
                 authorized = false
+                // A session clear ends the click that armed an opaque redirect; require a fresh one.
+                redirectArmedAt = null
                 if (webView === web) {
                     web.settings.blockNetworkLoads = true
                     web.stopLoading()

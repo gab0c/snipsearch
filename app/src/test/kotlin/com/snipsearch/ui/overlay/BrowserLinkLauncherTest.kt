@@ -181,7 +181,7 @@ class BrowserLinkLauncherTest {
             val context = object : ContextWrapper(app) {
                 override fun startActivity(intent: Intent) { launches += intent }
             }
-            val session = TextSearchSession(context, online = { true }, clock = { 1_000L })
+            val session = TextSearchSession(context, cookies = immediateCookies(), online = { true }, clock = { 1_000L })
             session.submit("SnipSearch")
             val web = requireNotNull(session.webView)
             val client = shadowOf(web).webViewClient
@@ -205,7 +205,7 @@ class BrowserLinkLauncherTest {
             override fun startActivity(intent: Intent) { launches += intent }
         }
         var now = 1_000L
-        val session = TextSearchSession(context, online = { true }, clock = { now })
+        val session = TextSearchSession(context, cookies = immediateCookies(), online = { true }, clock = { now })
         session.submit("SnipSearch")
         val web = requireNotNull(session.webView)
         val client = shadowOf(web).webViewClient
@@ -222,6 +222,32 @@ class BrowserLinkLauncherTest {
         assertFalse(client.shouldOverrideUrlLoading(web, request(uri = goto)))
         assertFalse(client.shouldOverrideUrlLoading(web, request(uri = Uri.parse("https://www.google.com/search?q=next"))))
         assertTrue(client.shouldOverrideUrlLoading(web, resolved))
+        assertTrue(launches.isEmpty())
+        session.close()
+    }
+
+    @Test fun strictCookieBarrierFromAnotherSurfaceDropsAPendingOpaqueRedirectArm() {
+        val launches = mutableListOf<Intent>()
+        val context = object : ContextWrapper(app) {
+            override fun startActivity(intent: Intent) { launches += intent }
+        }
+        val cookies = com.snipsearch.search.CookieSessionManager(object : com.snipsearch.search.CookieSessionManager.Backend {
+            override fun remove(done: () -> Unit) = done()
+            override fun seed(origin: String, done: (Boolean) -> Unit) = done(true)
+            override fun clearStorage() = Unit
+        }, { true }, { 60_000L }, { 1_000L }, {}, { 1_500L })
+        val session = TextSearchSession(context, cookies = cookies, online = { true }, clock = { 1_000L })
+        session.submit("SnipSearch")
+        val web = requireNotNull(session.webView)
+        val client = shadowOf(web).webViewClient
+        val goto = Uri.parse("https://www.google.com/goto?url=CAESXwHEIkXXCi7iJwrFLgwgU7J0GPZwoBOmDCvpTL221chovx6r")
+        assertFalse(client.shouldOverrideUrlLoading(web, request(uri = goto)))
+        // Another surface hiding in strict mode wipes cookies and then resumes this live view.
+        cookies.onHide()
+        assertFalse(web.settings.blockNetworkLoads)
+        assertFalse(shadowOf(web).wasDestroyCalled())
+        assertNotNull(client.shouldInterceptRequest(web, request(gesture = false, uri = goto)))
+        assertTrue(client.shouldOverrideUrlLoading(web, request(gesture = false, redirect = true, uri = clicked)))
         assertTrue(launches.isEmpty())
         session.close()
     }
