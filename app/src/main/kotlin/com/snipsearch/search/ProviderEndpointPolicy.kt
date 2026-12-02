@@ -12,6 +12,8 @@ internal object ProviderEndpointPolicy {
     private val hexHost = Regex("^[0-9A-Fa-fXx.]+$")
     private val decimalHost = Regex("^[0-9.]+$")
     private val hexLiteral = Regex("^0[xX][0-9A-Fa-f]+$")
+    /** inet_aton-style numeric label (decimal, octal or hex); real TLDs never take this form. */
+    private val numericLabel = Regex("^(?:0[xX][0-9A-Fa-f]*|[0-9]+)$")
     private val trailingPort = Regex(":[0-9]+$")
     private val labelRegex = Regex("^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
     private val queryName = Regex("^[A-Za-z0-9._~-]+$")
@@ -122,7 +124,8 @@ internal object ProviderEndpointPolicy {
             return error(ProviderConfigErrorCode.PORT_NOT_ALLOWED, field, "The URL port must be 443.")
         }
         val lastLabel = host.substringAfterLast('.')
-        if (decimalHost.matches(host) || hexLiteral.matches(host) || (lastLabel.isNotEmpty() && lastLabel.all { it in '0'..'9' })) {
+        // Resolvers read forms such as 127.1, 0177.0.0.1, 0x7f000001 or 1.0x7f as IPv4 addresses.
+        if (decimalHost.matches(host) || hexLiteral.matches(host) || numericLabel.matches(lastLabel)) {
             return error(ProviderConfigErrorCode.IP_LITERAL_NOT_ALLOWED, field, "IP address literals are not allowed.")
         }
         if (host.endsWith(".")) {

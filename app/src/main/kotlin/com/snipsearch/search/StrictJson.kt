@@ -44,6 +44,7 @@ internal object StrictJson {
 
     /** Maximum array items. */
     const val MAX_ARRAY_ITEMS = 64
+    private const val MAX_RESPONSE_COLLECTION_ITEMS = 1024
 
     private const val HEX = "0123456789abcdef"
 
@@ -114,7 +115,31 @@ internal object StrictJson {
         out.append('"')
     }
 
-    private class Parser(private val text: String) {
+    /** Maximum nesting of objects and arrays for response payloads. */
+    const val MAX_RESPONSE_DEPTH = 16
+
+    /** Maximum decoded string length for response payloads. */
+    const val MAX_RESPONSE_STRING_CHARS = MAX_INPUT_CHARS
+
+    /** Response metadata numbers are syntax-checked but discarded; only string results are consumed. */
+    fun parseResponse(text: String): JsonValue {
+        if (text.length > MAX_INPUT_CHARS) {
+            throw StrictJsonException(ProviderConfigErrorCode.INPUT_TOO_LARGE, "The input exceeds the maximum size.")
+        }
+        return Parser(
+            text = text,
+            maxDepth = MAX_RESPONSE_DEPTH,
+            maxStringChars = MAX_RESPONSE_STRING_CHARS,
+            responseNumbers = true,
+        ).parse()
+    }
+
+    private class Parser(
+        private val text: String,
+        private val maxDepth: Int = MAX_DEPTH,
+        private val maxStringChars: Int = MAX_STRING_CHARS,
+        private val responseNumbers: Boolean = false,
+    ) {
         private var i = 0
 
         fun parse(): JsonValue {
@@ -131,7 +156,7 @@ internal object StrictJson {
             return when (val ch = text[i]) {
                 '{', '[' -> {
                     val next = depth + 1
-                    if (next > MAX_DEPTH) {
+                    if (next > maxDepth) {
                         fail(ProviderConfigErrorCode.NESTING_TOO_DEEP, "The JSON nesting is too deep.")
                     }
                     if (ch == '{') parseObject(next) else parseArray(next)
@@ -140,7 +165,7 @@ internal object StrictJson {
                 't' -> literal("true", JsonValue.JBool(true))
                 'f' -> literal("false", JsonValue.JBool(false))
                 'n' -> literal("null", JsonValue.JNull)
-                in '0'..'9' -> parseNumber()
+                in '0'..'9', '-' -> if (responseNumbers) parseResponseNumber() else parseNumber()
                 else -> fail(ProviderConfigErrorCode.MALFORMED_JSON, "Malformed JSON at offset $i.")
             }
         }
@@ -167,7 +192,7 @@ internal object StrictJson {
                     fail(ProviderConfigErrorCode.DUPLICATE_KEY, "A duplicate JSON key is present at offset $i.")
                 }
                 members[key] = value
-                if (members.size > MAX_MEMBERS) {
+                if (members.size > if (responseNumbers) MAX_RESPONSE_COLLECTION_ITEMS else MAX_MEMBERS) {
                     fail(ProviderConfigErrorCode.TOO_MANY_FIELDS, "Too many fields are present.")
                 }
                 skipWs()
@@ -196,7 +221,7 @@ internal object StrictJson {
             }
             while (true) {
                 items += parseValue(depth)
-                if (items.size > MAX_ARRAY_ITEMS) {
+                if (items.size > if (responseNumbers) MAX_RESPONSE_COLLECTION_ITEMS else MAX_ARRAY_ITEMS) {
                     fail(ProviderConfigErrorCode.TOO_MANY_FIELDS, "Too many fields are present.")
                 }
                 skipWs()
@@ -213,6 +238,41 @@ internal object StrictJson {
                     else -> fail(ProviderConfigErrorCode.MALFORMED_JSON, "Malformed JSON at offset $i.")
                 }
             }
+        }
+
+        private fun parseResponseNumber(): JsonValue {
+            val start = i
+            if (i < text.length && text[i] == '-') i += 1
+            if (i >= text.length) fail(ProviderConfigErrorCode.MALFORMED_JSON, "Invalid response number.")
+            if (text[i] == '0') {
+                i += 1
+                if (i < text.length && isAsciiDigit(text[i])) {
+                    fail(ProviderConfigErrorCode.MALFORMED_JSON, "Invalid response number.")
+                }
+            } else if (text[i] in '1'..'9') {
+                while (i < text.length && isAsciiDigit(text[i])) i += 1
+            } else {
+                fail(ProviderConfigErrorCode.MALFORMED_JSON, "Invalid response number.")
+            }
+            if (i < text.length && text[i] == '.') {
+                i += 1
+                if (i >= text.length || !isAsciiDigit(text[i])) {
+                    fail(ProviderConfigErrorCode.MALFORMED_JSON, "Invalid response number.")
+                }
+                while (i < text.length && isAsciiDigit(text[i])) i += 1
+            }
+            if (i < text.length && (text[i] == 'e' || text[i] == 'E')) {
+                i += 1
+                if (i < text.length && (text[i] == '+' || text[i] == '-')) i += 1
+                if (i >= text.length || !isAsciiDigit(text[i])) {
+                    fail(ProviderConfigErrorCode.MALFORMED_JSON, "Invalid response number.")
+                }
+                while (i < text.length && isAsciiDigit(text[i])) i += 1
+            }
+            if (i - start > 128) {
+                fail(ProviderConfigErrorCode.MALFORMED_JSON, "Invalid response number.")
+            }
+            return JsonValue.JNull
         }
 
         private fun parseNumber(): JsonValue.JInt {
@@ -258,7 +318,7 @@ internal object StrictJson {
                         if (!ProviderEndpointPolicy.isWellFormedUtf16(value)) {
                             fail(ProviderConfigErrorCode.MALFORMED_TEXT, "The text is not well-formed.")
                         }
-                        if (value.length > MAX_STRING_CHARS) {
+                        if (value.length > maxStringChars) {
                             fail(ProviderConfigErrorCode.VALUE_TOO_LONG, "The field value exceeds the maximum length.")
                         }
                         return value

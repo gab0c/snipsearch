@@ -30,10 +30,16 @@ DEX_FORBIDDEN_TOKENS = (
     b"Lcom/snipsearch/textsuite/",
     b"com/snipsearch/textsuite/",
     b"TextSuiteInstrumentation",
+    b"CookiePrivacyDeviceInstrumentation",
+    b"RestVisionDeviceInstrumentation",
 )
 MANIFEST_FORBIDDEN_TOKENS = (
     b"TextSuiteInstrumentation",
+    b"CookiePrivacyDeviceInstrumentation",
+    b"RestVisionDeviceInstrumentation",
     "TextSuiteInstrumentation".encode("utf-16le"),
+    "CookiePrivacyDeviceInstrumentation".encode("utf-16le"),
+    "RestVisionDeviceInstrumentation".encode("utf-16le"),
     b"com.snipsearch.textsuite",
     "com.snipsearch.textsuite".encode("utf-16le"),
 )

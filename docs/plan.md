@@ -523,6 +523,7 @@ All GitHub Actions MUST be pinned to full 40-character commit SHAs with top-leve
 - Deferred: SearchProviderConfig, other text engines (Yandex, Bing, SearXNG, DuckDuckGo, Brave, Startpage), visual upload, REST vision, cookie retention, and the image-selection bottom bar replacement.
 - Implement `SearchProviderConfig` schema, `BuiltInProviders` (Google Lens, Yandex, Bing, SearXNG, Google, DuckDuckGo, Brave, Startpage, Vision LLM), and `KeystoreSecretCipher` (`AndroidKeyStore` AES-256-GCM).
 - Implement `WebViewFormUploadBridge` (`shouldInterceptRequest` in-memory multipart `<form>` submission), `RestVisionApiClient` (`HttpsURLConnection`), and `CookieSessionManager` (pre-seeded `SOCS` cookie + Smart Retention + 1-tap Clear Session).
+- REST vision delivery: the in-memory transport is implemented; provider editing, credential-envelope persistence and result UI remain deferred. See [REST vision verification](rest-vision-verification.md) for deadlines, platform DNS limits and host/device evidence.
 - Build `SearchWebViewBottomSheet`, `MultimodalSearchBar` (*"Add to your search"*), and `NetworkCapabilityMonitor` (graceful fallback when GrapheneOS Network toggle is OFF).
 - **Verification:** Unit tests for `KeystoreSecretCipher`, provider config serialization, one-time RAM blob interception, and offline degradation.
 

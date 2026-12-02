@@ -81,6 +81,33 @@ class ProviderEndpointPolicyTest {
     }
 
     @Test
+    fun rejectsNumericAddressFormsThatResolversAccept() {
+        // No lookup is made: these are refused by form alone.
+        for (url in listOf(
+            "https://127.1/",
+            "https://0177.0.0.1/",
+            "https://127.0.0.0x1/",
+            "https://1.0x7f/",
+            "https://0x7f.0.0.1/",
+            "https://0x7f.1/",
+            "https://10.0x0/",
+            "https://169.254.169.0254/",
+        )) {
+            assertCode(url, ProviderConfigErrorCode.IP_LITERAL_NOT_ALLOWED)
+        }
+        // Numeric labels before the last label are ordinary DNS names.
+        for (url in listOf(
+            "https://1.example.com/",
+            "https://123.example.org/x",
+            "https://0x.example.com/",
+            "https://cdn-0x7f.example.net/",
+            "https://a1.b2.example/",
+        )) {
+            assertNull(url, ProviderEndpointPolicy.check(url, "url", allowQuery = true))
+        }
+    }
+
+    @Test
     fun rejectsLocalNetworkHosts() {
         for (url in listOf(
             "https://localhost/",

@@ -29,6 +29,8 @@ class TextSuiteIsolationTest {
         val forbiddenTokens = listOf(
             "com.snipsearch.textsuite",
             "TextSuiteInstrumentation",
+            "CookiePrivacyDeviceInstrumentation",
+            "RestVisionDeviceInstrumentation",
             "FixtureCatalog",
         )
         val violations = mutableListOf<String>()
