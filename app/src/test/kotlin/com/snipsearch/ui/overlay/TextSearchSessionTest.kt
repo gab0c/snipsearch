@@ -89,6 +89,36 @@ class TextSearchSessionTest {
         session.close()
     }
 
+    @Test fun offlineClearEndsTheSearchWipesOnceAndOrdinaryHideStillWipes() {
+        for (sync in listOf(true, false)) {
+            val callbacks = ArrayDeque<() -> Unit>()
+            var removes = 0
+            val cookies = com.snipsearch.search.CookieSessionManager(object : com.snipsearch.search.CookieSessionManager.Backend {
+                override fun remove(done: () -> Unit) { removes++; if (sync) done() else callbacks.addLast(done) }
+                override fun seed(origin: String, done: (Boolean) -> Unit) = done(true)
+                override fun clearStorage() = Unit
+            }, { true }, { 60_000L }, { 1_000L }, {}, { 1_500L })
+            fun drain() { while (callbacks.isNotEmpty()) callbacks.removeFirst()() }
+            // Offline: the session never registers a WebView or cookie grant to revoke.
+            val cleared = TextSearchSession(context, online = { false }, cookies = cookies)
+            cleared.submit("offline text")
+            assertTrue(cleared.failed)
+            assertNotNull(cleared.target)
+            cleared.clearSession()
+            drain()
+            // The query is scrubbed, so the browser fallback cannot launch it after Clear.
+            assertFalse(cleared.isOpen)
+            assertNull(cleared.target)
+            assertEquals("sync=$sync clear", 1, removes)
+            // An ordinary strict hide of such a session still wipes on its own.
+            val hidden = TextSearchSession(context, online = { false }, cookies = cookies)
+            hidden.submit("offline text")
+            hidden.close()
+            drain()
+            assertEquals("sync=$sync hide", 2, removes)
+        }
+    }
+
     @Test fun pendingCookieBarrierBlocksNetworkAndCloseCancelsLoad() {
         val callbacks = ArrayDeque<() -> Unit>()
         val cookies = com.snipsearch.search.CookieSessionManager(object : com.snipsearch.search.CookieSessionManager.Backend {

@@ -36,7 +36,9 @@ internal class TextSearchSession(
     private var disposed = false
     @Volatile private var cookieSession: CookieSessionManager.Session? = null
     val canClearSession: Boolean get() = isOpen && !cookies.busy
-    fun clearSession(onComplete: (Boolean) -> Unit = {}) { cookies.clearSession(onComplete) }
+    // Clear always ends this search, even offline with no cookie grant to revoke, so no stale
+    // query stays launchable. The global clear already wipes every jar: no strict hide follows.
+    fun clearSession(onComplete: (Boolean) -> Unit = {}) { cookies.clearSession(onComplete); close(hideCookies = false) }
     var target by mutableStateOf<String?>(null); private set
     var isOpen by mutableStateOf(false); private set
     var failed by mutableStateOf(false); private set
@@ -199,11 +201,13 @@ internal class TextSearchSession(
         }
     }
 
-    fun close() {
+    fun close() = close(hideCookies = true)
+
+    private fun close(hideCookies: Boolean) {
         if (disposed) return
         disposed = true
         authorized = false; redirectArmedAt = null; target = null; isOpen = false; failed = false
-        try { if (cookieSession == null) cookies.onHide() }
+        try { if (hideCookies && cookieSession == null) cookies.onHide() }
         catch (_: RuntimeException) { }
         finally { releaseWebView() }
     }

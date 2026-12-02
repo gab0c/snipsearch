@@ -198,6 +198,25 @@ class ResultsSheetTest {
         assertEquals(480f, f.sheet.sheetOffset, .01f)
     }
 
+    @Test fun offlineBroomEndsTheSearchWithoutDismissingAndLeavesNothingToLaunch() {
+        val f = Fixture(online = false)
+        val column = f.sheet.getChildAt(0) as android.view.ViewGroup
+        val header = column.getChildAt(0) as android.view.ViewGroup
+        val clear = header.getChildAt(1)
+        assertTrue(f.session.isOpen)
+        assertTrue(clear.isEnabled)
+        assertTrue(clear.performClick())
+        f.idle()
+        assertFalse(f.session.isOpen)
+        assertNull(f.session.target)
+        // Selection is kept: Clear ends the search but does not dismiss the overlay.
+        assertEquals(0, f.dismissals)
+        val views = arrayListOf<View>()
+        f.sheet.findViewsWithText(views, "Open in browser", View.FIND_VIEWS_WITH_TEXT)
+        views.forEach { it.performClick() }
+        assertNull(shadowOf(f.activity).nextStartedActivity)
+    }
+
     @Test fun offlinePaneHasFallbackAndCanDismissWithoutAWebView() {
         val f = Fixture(online = false)
         assertNull(f.session.webView)
