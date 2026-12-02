@@ -1,10 +1,25 @@
 package com.snipsearch.textsuite
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
 class TextSuiteIsolationTest {
+    @Test
+    fun configuredRunnerRemainsTheFirstInstrumentationDeclaration() {
+        val srcRoot = listOf(File("src"), File("app/src")).first { it.isDirectory }
+        val factory = javax.xml.parsers.DocumentBuilderFactory.newInstance().apply {
+            isNamespaceAware = true
+            setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+        }
+        val document = factory.newDocumentBuilder().parse(File(srcRoot, "androidTest/AndroidManifest.xml"))
+        val first = document.getElementsByTagName("instrumentation").item(0) as org.w3c.dom.Element
+        assertEquals("AGP rewrites the first declaration to the configured runner",
+            "com.snipsearch.textsuite.TextSuiteInstrumentation",
+            first.getAttributeNS("http://schemas.android.com/apk/res/android", "name"))
+    }
+
     @Test
     fun mainAndDebugSourceSetsContainNoTextSuiteReferences() {
         val candidates = listOf(File("src"), File("app/src"))

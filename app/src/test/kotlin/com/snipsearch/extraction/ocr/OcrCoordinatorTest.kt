@@ -394,6 +394,216 @@ class OcrCoordinatorTest {
         }
     }
 
+    @Test
+    fun explicitWarmUpCancelsEvenAnOverdueIdleIntentWhileInferenceOwnsWorker() = runBlocking {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val made = mutableListOf<FakeEngine>()
+        val coordinator = OcrCoordinator(context, idleReleaseDelayMs = 0, engineFactory = {
+            FakeEngine(entered, release).also(made::add)
+        })
+        val bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        val pixels = OcrCoordinator.CropPixels.copy(bitmap)!!
+        try {
+            coordinator.warmUp()
+            val running = async(Dispatchers.Default) { coordinator.recognize(pixels) }
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            // The zero-delay close is queued on the worker before scheduleIdleRelease returns,
+            // and native inference still owns the worker, so it cannot run yet.
+            coordinator.scheduleIdleRelease()
+            // UNDISPATCHED enters warmUp's synchronous retain before queuing on the busy worker.
+            val explicit = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { coordinator.warmUp() }
+            assertEquals(0, made.single().closed.get())
+            release.countDown()
+            running.await()
+            assertTrue(explicit.await().reused)
+            assertEquals(1, made.size)
+            assertEquals(0, made.single().closed.get())
+            // This is intentional for a new active session, but wrong for an eviction observer.
+        } finally {
+            release.countDown()
+            pixels.close()
+            bitmap.recycle()
+            coordinator.destroy()
+        }
+    }
+
+    @Test
+    fun nonCancellingWarmUpQueuesBehindIdleReleaseAndObservesEviction() = runBlocking {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val made = mutableListOf<FakeEngine>()
+        val coordinator = OcrCoordinator(context, idleReleaseDelayMs = 0, engineFactory = {
+            FakeEngine(entered, release).also(made::add)
+        })
+        val bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        val pixels = OcrCoordinator.CropPixels.copy(bitmap)!!
+        try {
+            coordinator.warmUp()
+            val running = async(Dispatchers.Default) { coordinator.recognize(pixels) }
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            coordinator.scheduleIdleRelease() // The close is definitely queued on the busy worker.
+            val observer = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                coordinator.warmUp(cancelIdleRelease = false)
+            }
+            assertEquals(0, made.single().closed.get())
+            release.countDown()
+            running.await()
+            assertFalse(observer.await().reused)
+            assertEquals(1, made.first().closed.get())
+            assertEquals(2, made.size)
+            assertEquals(0, made.last().closed.get())
+        } finally {
+            release.countDown()
+            pixels.close()
+            bitmap.recycle()
+            coordinator.destroy()
+        }
+    }
+
+    @Test
+    fun dueIdleReleaseDoesNotWaitForTheSharedLifecycleDispatcher() = runBlocking {
+        val made = mutableListOf<FakeEngine>()
+        val coordinator = OcrCoordinator(context, idleReleaseDelayMs = 0, engineFactory = {
+            FakeEngine().also(made::add)
+        })
+        withStalledLifecycleScope(coordinator) { queued ->
+            coordinator.warmUp()
+            coordinator.scheduleIdleRelease()
+            assertFalse(coordinator.warmUp(cancelIdleRelease = false).reused)
+            assertEquals(1, made.first().closed.get())
+            assertEquals(2, made.size)
+            assertTrue(queued.isEmpty())
+        }
+    }
+
+    @Test
+    fun timeSpentBehindInferenceCountsTowardIdleDelay() = runBlocking {
+        val clock = FakeClock()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val made = mutableListOf<FakeEngine>()
+        val coordinator = OcrCoordinator(context, idleReleaseDelayMs = 60_000, engineFactory = {
+            FakeEngine(entered, release).also(made::add)
+        }, nanoTime = clock::nanoTime)
+        val bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        val pixels = OcrCoordinator.CropPixels.copy(bitmap)!!
+        try {
+            coordinator.warmUp()
+            val running = async(Dispatchers.Default) { coordinator.recognize(pixels) }
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            coordinator.scheduleIdleRelease()
+            clock.advanceMs(60_000) // The whole delay passes while native inference owns the worker.
+            val observer = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                coordinator.warmUp(cancelIdleRelease = false)
+            }
+            assertEquals(0, made.single().closed.get())
+            release.countDown()
+            running.await()
+            assertFalse(observer.await().reused)
+            assertEquals(1, made.first().closed.get())
+        } finally {
+            release.countDown()
+            pixels.close()
+            bitmap.recycle()
+            coordinator.destroy()
+        }
+    }
+
+    @Test
+    fun partiallyElapsedDelayKeepsOnlyItsRemainderSoObserversReuseThenSeeEviction() = runBlocking {
+        val clock = FakeClock()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val made = mutableListOf<FakeEngine>()
+        val coordinator = OcrCoordinator(context, idleReleaseDelayMs = 60_000, engineFactory = {
+            FakeEngine(entered, release).also(made::add)
+        }, nanoTime = clock::nanoTime)
+        val bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        val pixels = OcrCoordinator.CropPixels.copy(bitmap)!!
+        try {
+            coordinator.warmUp()
+            val running = async(Dispatchers.Default) { coordinator.recognize(pixels) }
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            coordinator.scheduleIdleRelease()
+            clock.advanceMs(59_000) // Behind inference, all but one second of the delay elapses.
+            // Queued after the idle job: it runs once that job suspends for its remainder.
+            val observer = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                coordinator.warmUp(cancelIdleRelease = false)
+            }
+            release.countDown()
+            running.await()
+            // Not expired when it ran, so the non-cancelling observer reused the engine without
+            // disarming it. The remainder is real time, so eviction may already follow by now.
+            assertTrue(observer.await().reused)
+            // Eviction follows the one-second remainder; an unsubtracted delay would take a minute.
+            awaitClosed(made.first())
+            assertFalse(coordinator.warmUp(cancelIdleRelease = false).reused)
+            assertEquals(2, made.size)
+            assertEquals(0, made.last().closed.get())
+        } finally {
+            release.countDown()
+            pixels.close()
+            bitmap.recycle()
+            coordinator.destroy()
+        }
+    }
+
+    @Test
+    fun positiveIdleDelayResumesOnWorkerWhileSharedLifecycleDispatcherIsStalled() = runBlocking {
+        val delayMs = 50L
+        val made = mutableListOf<FakeEngine>()
+        val coordinator = OcrCoordinator(context, idleReleaseDelayMs = delayMs, engineFactory = {
+            FakeEngine().also(made::add)
+        })
+        withStalledLifecycleScope(coordinator) { queued ->
+            coordinator.warmUp()
+            val scheduledAt = System.nanoTime()
+            coordinator.scheduleIdleRelease()
+            // Both the start and the post-delay resumption must stay on the worker, never the parent.
+            awaitClosed(made.single())
+            val elapsedMs = (System.nanoTime() - scheduledAt) / 1_000_000L
+            assertTrue("evicted after $elapsedMs ms", elapsedMs >= delayMs)
+            assertTrue(queued.isEmpty())
+            assertFalse(coordinator.warmUp(cancelIdleRelease = false).reused)
+            assertEquals(2, made.size)
+        }
+    }
+
+    /** Swaps in a parent scope whose dispatcher never runs anything, recording what reaches it. */
+    private suspend fun withStalledLifecycleScope(
+        coordinator: OcrCoordinator,
+        body: suspend (java.util.concurrent.ConcurrentLinkedQueue<Runnable>) -> Unit,
+    ) {
+        val field = OcrCoordinator::class.java.getDeclaredField("lifecycleScope").apply { isAccessible = true }
+        val original = field.get(coordinator)
+        val queued = java.util.concurrent.ConcurrentLinkedQueue<Runnable>()
+        val stalled = object : kotlinx.coroutines.CoroutineDispatcher() {
+            override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) { queued.add(block) }
+        }
+        val controlled = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + stalled)
+        field.set(coordinator, controlled)
+        try {
+            body(queued)
+        } finally {
+            field.set(coordinator, original)
+            controlled.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+            coordinator.destroy()
+        }
+    }
+
+    private class FakeClock {
+        private val nanos = java.util.concurrent.atomic.AtomicLong()
+        fun nanoTime() = nanos.get()
+        fun advanceMs(ms: Long) { nanos.addAndGet(ms * 1_000_000L) }
+    }
+
+    private suspend fun awaitClosed(engine: FakeEngine, timeoutMs: Long = 10_000L) {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        while (engine.closed.get() == 0 && System.nanoTime() < deadline) delay(10)
+        assertEquals(1, engine.closed.get())
+    }
+
     private class FakeEngine(
         private val entered: CountDownLatch? = null,
         private val release: CountDownLatch? = null,

@@ -306,7 +306,7 @@ class TextSuiteInstrumentation : Instrumentation() {
             }
             runner.onSessionHide()
             delay(500)
-            evictionOk = !coordinator.warmUp().reused
+            evictionOk = !coordinator.warmUp(cancelIdleRelease = false).reused
             val allPassed = recycleOk && cancelCycleOk && hardwareOk && evictionOk
             val payload = TextSuiteJson.obj {
                 put("passed", allPassed)

@@ -52,6 +52,7 @@ internal class OcrCoordinator(
     context: Context,
     private val idleReleaseDelayMs: Long = DEFAULT_IDLE_RELEASE_DELAY_MS,
     private val engineFactory: (Context) -> OcrEngine = ::openEngine,
+    private val nanoTime: () -> Long = System::nanoTime,
 ) {
     internal enum class PixelFormat {
         ARGB,
@@ -131,16 +132,18 @@ internal class OcrCoordinator(
     }
 
     fun scheduleIdleRelease() {
+        val scheduledAtNanos = nanoTime()
         val generation = synchronized(stateLock) {
             if (closed) return
             idleJob?.cancel()
             ++idleGeneration
         }
-        val job = lifecycleScope.launch {
-            delay(idleReleaseDelayMs)
-            withContext(workerDispatcher) {
-                if (!isClosed() && synchronized(stateLock) { idleGeneration == generation }) closeEngineLocked()
-            }
+        // The shared Default pool may be busy after inference. Queue on the same dedicated
+        // worker that owns the engine, and count idle time from hide rather than queue admission.
+        val job = lifecycleScope.launch(workerDispatcher) {
+            val elapsedMs = ((nanoTime() - scheduledAtNanos) / 1_000_000L).coerceAtLeast(0L)
+            delay((idleReleaseDelayMs.coerceAtLeast(0L) - elapsedMs).coerceAtLeast(0L))
+            if (!isClosed() && synchronized(stateLock) { idleGeneration == generation }) closeEngineLocked()
         }
         synchronized(stateLock) { if (!closed && idleGeneration == generation) idleJob = job else job.cancel() }
     }
