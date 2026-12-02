@@ -57,7 +57,7 @@ Global Clear and policy changes revoke each view before blocking its gate, so an
 
 Compose 1.12.1's AndroidViewHolder observes snapshot reads inside its update callback through OwnerSnapshotObserver. Mounted real-composition Robolectric regressions cover delayed busy completion and denied-seed fallback. These tests do not manually call ResultsSheet.updateContent after the callback.
 
-Upload confirmation is a visual-flow setting. Its control is supplied by the visual PR, not this standalone cookie build.
+If SnipSearch lacks Network access, an explicit text Search opens the selected provider in the external browser immediately. No embedded request begins. If Android cannot launch the browser, SnipSearch shows a brief error and preserves the overlay selection.
 
 ## Consent preset policy
 
