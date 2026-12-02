@@ -149,13 +149,26 @@ class RestVisionApiClientTest {
         assertFailure(RestVisionError.INVALID_RESPONSE, client(invalidUtf8).newCall(config(), image()).execute())
     }
 
-    @Test fun permissionAndSocketFailuresAreSafe() {
-        for (exception in listOf(SecurityException("denied private"), SocketException("EPERM"), java.io.IOException("private"))) {
+    @Test fun typedFailureCategoriesDoNotGuessPermissionFromExceptionMessages() {
+        val failures = listOf(
+            SecurityException("denied private") to RestVisionError.NETWORK_UNAVAILABLE,
+            SocketException("EPERM") to RestVisionError.TRANSPORT,
+            java.net.ConnectException("refused private") to RestVisionError.TRANSPORT,
+            javax.net.ssl.SSLException("reset private") to RestVisionError.TRANSPORT,
+            javax.net.ssl.SSLHandshakeException("private") to RestVisionError.TLS,
+            javax.net.ssl.SSLPeerUnverifiedException("private") to RestVisionError.TLS,
+            javax.net.ssl.SSLProtocolException("private") to RestVisionError.TLS,
+            java.io.IOException("private") to RestVisionError.TRANSPORT,
+        )
+        for ((exception, expected) in failures) {
             val pixels = byteArrayOf(7)
             val client = RestVisionApiClient({ throw exception }, isMainThread = { false })
-            assertFailure(if (exception is java.io.IOException && exception !is SocketException) RestVisionError.TRANSPORT
-                else RestVisionError.NETWORK_UNAVAILABLE, client.newCall(config(), image(pixels)).execute())
+            assertFailure(expected, client.newCall(config(), image(pixels)).execute())
             assertEquals(0.toByte(), pixels[0])
+            lateinit var call: RestVisionApiClient.Call
+            val cancelling = RestVisionApiClient({ call.close(); throw exception }, isMainThread = { false })
+            call = cancelling.newCall(config(), image())
+            assertFailure(RestVisionError.CANCELLED, call.execute())
         }
     }
 

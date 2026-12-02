@@ -201,6 +201,10 @@ class RestVisionDeviceInstrumentation : Instrumentation() {
                 val start = SystemClock.elapsedRealtime()
                 call.close() // This thread differs from the executing worker and TLS callback.
                 val closeMillis = SystemClock.elapsedRealtime() - start
+                sendStatus(0, Bundle().apply {
+                    putString("check", "cross_thread_close_latency")
+                    putLong("close_millis", closeMillis)
+                })
                 worker.join(2000L)
                 val observed = synchronized(sockets) { sockets.toList() }
                 wasBlocked && closeMillis < 2000L && !worker.isAlive &&

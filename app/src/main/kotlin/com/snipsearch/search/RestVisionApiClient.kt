@@ -1,6 +1,8 @@
 package com.snipsearch.search
 
 import android.os.Looper
+import android.system.ErrnoException
+import android.system.OsConstants
 import com.snipsearch.security.KeystoreSecretCipher
 import com.snipsearch.security.SecretBytes
 import java.io.IOException
@@ -174,6 +176,8 @@ private object VisionDisconnects {
  * on the consumer's dispatch thread before rendering. Cancellation/deadline revokes the call and
  * closes tracked sockets. A total budget prevents slow responses or stalled uploads from retaining
  * authority. Platform DNS/address connection attempts may finish later; their result is discarded.
+ * A deadline is an authority boundary, not a guarantee that execute returns while DNS is blocked.
+ * Callers own the UI timeout/cancellation indicator independently of this blocking worker result.
  * Owned byte arrays are scrubbed. JVM strings and platform TLS/header buffers cannot be zeroed.
  */
 internal class RestVisionApiClient(
@@ -385,12 +389,18 @@ internal class RestVisionApiClient(
                 return failure(RestVisionError.INVALID_RESPONSE)
             } catch (_: SecurityException) {
                 return failure(RestVisionError.NETWORK_UNAVAILABLE)
-            } catch (_: javax.net.ssl.SSLException) {
-                return failure(RestVisionError.TLS)
+            } catch (error: javax.net.ssl.SSLException) {
+                return failure(when {
+                    hasUnavailableNetworkCause(error) -> RestVisionError.NETWORK_UNAVAILABLE
+                    error is javax.net.ssl.SSLHandshakeException ||
+                        error is javax.net.ssl.SSLPeerUnverifiedException ||
+                        error is javax.net.ssl.SSLProtocolException -> RestVisionError.TLS
+                    else -> RestVisionError.TRANSPORT
+                })
             } catch (_: java.net.SocketTimeoutException) {
                 return failure(RestVisionError.TIMEOUT)
-            } catch (_: SocketException) {
-                return failure(RestVisionError.NETWORK_UNAVAILABLE)
+            } catch (error: SocketException) {
+                return failure(if (hasUnavailableNetworkCause(error)) RestVisionError.NETWORK_UNAVAILABLE else RestVisionError.TRANSPORT)
             } catch (_: UnknownHostException) {
                 return failure(RestVisionError.NETWORK_UNAVAILABLE)
             } catch (_: Exception) {
@@ -409,6 +419,21 @@ internal class RestVisionApiClient(
                 remaining.forEach { socket -> runCatching { socket.close() } }
                 runCatching { conn?.disconnect() }
             }
+        }
+
+        /** Typed causes only: reset/refusal text must never be mistaken for revoked permission. */
+        private fun hasUnavailableNetworkCause(error: Throwable): Boolean {
+            var current: Throwable? = error
+            repeat(8) {
+                val cause = current ?: return false
+                if (cause is SecurityException) return true
+                if (cause is ErrnoException && when (cause.errno) {
+                    OsConstants.EACCES, OsConstants.EPERM, OsConstants.ENETDOWN, OsConstants.ENETUNREACH -> true
+                    else -> false
+                }) return true
+                current = cause.cause
+            }
+            return false
         }
 
         private fun failure(error: RestVisionError) = RestVisionResult.Failure(

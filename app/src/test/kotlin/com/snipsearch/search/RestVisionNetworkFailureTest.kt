@@ -1,0 +1,39 @@
+package com.snipsearch.search
+
+import android.system.ErrnoException
+import android.system.OsConstants
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.ConscryptMode
+import java.net.SocketException
+
+/** Android ErrnoException/OsConstants require the Android-aware test runner. */
+@RunWith(RobolectricTestRunner::class)
+@ConscryptMode(ConscryptMode.Mode.OFF)
+class RestVisionNetworkFailureTest {
+    @Test fun kernelCausesDetermineAvailabilityWithoutLosingCancellationOrScrubbing() {
+        val provider = SearchProviderConfig.RestVisionProvider(
+            "vision", "Vision", "https://api.example.com/v1/chat/completions",
+            VisionRequestFormat.OPENAI_CHAT_COMPLETIONS, modelName = "vision-1",
+        )
+        for ((errno, expected) in listOf(
+            OsConstants.EACCES to RestVisionError.NETWORK_UNAVAILABLE,
+            OsConstants.EPERM to RestVisionError.NETWORK_UNAVAILABLE,
+            OsConstants.ENETUNREACH to RestVisionError.NETWORK_UNAVAILABLE,
+            OsConstants.ECONNREFUSED to RestVisionError.TRANSPORT,
+        )) {
+            val error = SocketException("opaque").apply { initCause(ErrnoException("socket", errno)) }
+            val pixels = byteArrayOf(7)
+            val image = UploadEncodedImage(pixels, UploadImageFormat.PNG, 1, 1)
+            val client = RestVisionApiClient(connections = { throw error }, isMainThread = { false })
+            assertEquals(RestVisionResult.Failure(expected), client.newCall(provider, image).execute())
+            assertEquals(0.toByte(), pixels[0])
+            lateinit var call: RestVisionApiClient.Call
+            val cancelling = RestVisionApiClient(connections = { call.close(); throw error }, isMainThread = { false })
+            call = cancelling.newCall(provider, UploadEncodedImage(byteArrayOf(7), UploadImageFormat.PNG, 1, 1))
+            assertEquals(RestVisionResult.Failure(RestVisionError.CANCELLED), call.execute())
+        }
+    }
+}
