@@ -184,6 +184,62 @@ class CookieSessionManagerTest {
         }
     }
 
+    @Test fun cancelOrReplacementDuringAuthorizationWipesStopsTheOuterRequest() {
+        for (sync in listOf(true, false)) for (expiredJar in listOf(false, true)) for (replace in listOf(false, true)) {
+            val h = Harness()
+            h.sync = sync
+            var outerLoads = 0
+            var replacementLoads = 0
+            var denials = 0
+            lateinit var session: CookieSessionManager.Session
+            // Another owner reacts to its revocation by cancelling or replacing this request
+            // without closing it.
+            h.manager.register({}, {}, onRevoke = {
+                if (replace) session.authorize("https://lens.google.com") { replacementLoads++ } else session.revokeRequest()
+            })
+            session = h.manager.register({}, {})
+            h.writes.clear()
+            // The wipe inside authorize is either a policy change or the expired-jar first-use wipe.
+            if (expiredJar) h.last = 0 else h.strict = true
+            session.authorize("https://www.google.com", onDenied = { denials++ }) { outerLoads++ }
+            h.drain()
+            val label = "sync=$sync expired=$expiredJar replace=$replace"
+            assertEquals(label, 0, outerLoads)
+            assertEquals(label, 0, denials)
+            assertFalse(label, h.operations.contains("seed:https://www.google.com"))
+            if (replace) {
+                assertEquals(label, listOf("remove", "seed:https://lens.google.com"), h.operations)
+                assertEquals(label, 1, replacementLoads)
+                assertTrue(label, session.allowed)
+            } else {
+                assertEquals(label, listOf("remove"), h.operations)
+                assertFalse(label, session.allowed)
+                assertFalse(label, session.hasRequest)
+                // No TTL renewal for a request that was cancelled before it was granted.
+                assertTrue(label, h.writes.all { it == 0L })
+            }
+        }
+    }
+
+    @Test fun denialDuringTheFirstUseWipeIsReportedOnceAndNothingIsSeeded() {
+        for (sync in listOf(true, false)) {
+            val h = Harness()
+            h.sync = sync
+            h.removeThrows = true
+            h.last = 0 // Expired: authorize wipes first, and that wipe fails.
+            var loads = 0
+            var denials = 0
+            val session = h.manager.register({}, {})
+            session.authorize("https://www.google.com", onDenied = { denials++ }) { loads++ }
+            h.drain()
+            assertEquals("sync=$sync", 1, denials)
+            assertEquals(0, loads)
+            assertTrue(h.operations.none { it.startsWith("seed:") })
+            assertFalse(session.allowed)
+            assertFalse(session.hasRequest)
+        }
+    }
+
     @Test fun strictCloseOutsideCleanupStillHidesWithoutRenewingLastUse() {
         val h = Harness()
         h.strict = true

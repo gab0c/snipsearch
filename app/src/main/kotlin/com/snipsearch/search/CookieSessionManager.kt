@@ -68,6 +68,9 @@ class CookieSessionManager internal constructor(
         private val onRevoke: () -> Unit,
     ) {
         private var generation = 0L
+        /** Advanced only by request changes (authorize, cancel, revoke, deny, close), not by suspends. */
+        private var requestTicket = 0L
+        private var deniedTicket = -1L
         private var origin: String? = null
         private var ready: (() -> Unit)? = null
         private var denied: (() -> Unit)? = null
@@ -82,8 +85,18 @@ class CookieSessionManager internal constructor(
 
         fun authorize(origin: String, onDenied: () -> Unit = {}, ready: () -> Unit) {
             if (closed) return
-            refreshPolicy()
-            if (closed) return
+            // The policy refresh and first-use wipe below run owner callbacks. If one cancels,
+            // revokes, denies or replaces this request, it must not seed, grant, renew or linger.
+            val ticket = ++requestTicket
+            fun superseded(): Boolean {
+                if (closed) return true
+                if (ticket == requestTicket) return false
+                // A denial (including a failed wipe) still answers this caller, which set no callback yet.
+                if (deniedTicket == requestTicket) runCatching { onDenied() }
+                return true
+            }
+            refreshPolicy(this)
+            if (superseded()) return
             // Drop any previous request first: a cleanup below may resume this session, and a
             // synchronous backend would otherwise seed and reload the superseded origin.
             generation++
@@ -97,7 +110,7 @@ class CookieSessionManager internal constructor(
                 initialized = true
                 if (cleanups == 0 && (mode || expired || !cleanupHealthy)) cleanup(false, this)
             }
-            if (closed) return
+            if (superseded()) return
             this.origin = canonicalGoogleOrigin(origin) ?: origin
             this.ready = ready
             this.denied = onDenied
@@ -150,6 +163,7 @@ class CookieSessionManager internal constructor(
         /** Cancels only this request; does not recursively invoke its owner's revocation callback. */
         fun revokeRequest() {
             if (closed) return
+            requestTicket++
             generation++
             origin = null
             ready = null
@@ -161,11 +175,13 @@ class CookieSessionManager internal constructor(
             if (closed) return
             val callback = denied
             revokeRequest()
+            deniedTicket = requestTicket
             runCatching { callback?.invoke() }
         }
 
         internal fun revoke() {
             if (closed) return
+            requestTicket++
             generation++
             origin = null
             ready = null
@@ -196,6 +212,7 @@ class CookieSessionManager internal constructor(
             if (closed) return
             val wasActive = allowed
             closed = true
+            requestTicket++
             generation++
             origin = null
             ready = null
@@ -233,7 +250,10 @@ class CookieSessionManager internal constructor(
 
     fun clearSession(onComplete: (Boolean) -> Unit = {}) { cleanup(false, onComplete = onComplete) }
     fun onHide() { if ((mode || strict()) && queuedWipes == 0) cleanup(true) }
-    fun refreshPolicy() {
+    fun refreshPolicy() = refreshPolicy(requester = null)
+
+    /** A [requester] starting an explicit request under the new policy is wiped with, not revoked. */
+    private fun refreshPolicy(requester: Session?) {
         val current = strict()
         val nextLimit = ttlMillis()
         val time = now()
@@ -244,7 +264,7 @@ class CookieSessionManager internal constructor(
         idleLimit = nextLimit
         if (current != mode || (ttlChanged && (expiredUnderOldLimit || expiredUnderNewLimit))) {
             mode = current
-            cleanup(false)
+            cleanup(false, requester)
         }
     }
 
