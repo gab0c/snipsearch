@@ -145,6 +145,30 @@ class CookieSessionManagerTest {
         }
     }
 
+    @Test fun strictHidesShareAWipeThatHasNotStartedButNotOneAlreadyRunning() {
+        val h = Harness()
+        h.strict = true
+        val busy = h.manager.register({}, {})
+        busy.authorize("https://www.google.com") {}
+        h.drain()
+        h.operations.clear()
+        val clearsBefore = h.storageClears
+        // One overlay hide closes several owners, e.g. text, a bridge and a housekeeping session.
+        h.manager.register({}, {}).close() // Starts a wipe at once; it waits for the backend.
+        h.manager.register({}, {}).close() // That wipe may predate this view's cookies: queue another.
+        h.manager.onHide() // Covered by the queued wipe, which has not started yet.
+        h.manager.register({}, {}).close()
+        assertEquals(listOf("remove"), h.operations)
+        h.drain()
+        assertEquals(listOf("remove", "remove", "seed:https://www.google.com"), h.operations)
+        assertEquals(clearsBefore + 2, h.storageClears)
+        assertTrue(busy.allowed)
+        // A hide after the wipes have finished is not covered and wipes again.
+        h.manager.onHide()
+        h.drain()
+        assertEquals(clearsBefore + 3, h.storageClears)
+    }
+
     @Test fun strictCloseOutsideCleanupStillHidesWithoutRenewingLastUse() {
         val h = Harness()
         h.strict = true

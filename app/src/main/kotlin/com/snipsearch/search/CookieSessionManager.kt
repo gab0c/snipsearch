@@ -54,6 +54,8 @@ class CookieSessionManager internal constructor(
     private var initialized = false
     private var lastCleanupAt = 0L
     private var cleanups = 0
+    /** Wipes queued but not yet started; a later hide is already covered by such a wipe. */
+    private var queuedWipes = 0
     var busy by mutableStateOf(false); private set
     var clearFailed by mutableStateOf(false); private set
 
@@ -230,7 +232,7 @@ class CookieSessionManager internal constructor(
     }
 
     fun clearSession(onComplete: (Boolean) -> Unit = {}) { cleanup(false, onComplete = onComplete) }
-    fun onHide() { if (mode || strict()) cleanup(true) }
+    fun onHide() { if ((mode || strict()) && queuedWipes == 0) cleanup(true) }
     fun refreshPolicy() {
         val current = strict()
         val nextLimit = ttlMillis()
@@ -255,7 +257,9 @@ class CookieSessionManager internal constructor(
             val snapshot = clients.toList()
             // Queue the wipe before any owner callback runs: a request those callbacks start
             // (reentrant authorize, strict resume) is queued behind it and cannot seed or load first.
+            queuedWipes++
             enqueue { done ->
+                queuedWipes--
                 var completed = false
                 fun finish(removed: Boolean) {
                     if (completed) return
