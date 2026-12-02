@@ -82,6 +82,12 @@ class CookieSessionManager internal constructor(
             if (closed) return
             refreshPolicy()
             if (closed) return
+            // Drop any previous request first: a cleanup below may resume this session, and a
+            // synchronous backend would otherwise seed and reload the superseded origin.
+            generation++
+            this.origin = null
+            this.ready = null
+            this.denied = null
             val time = now()
             val last = maxOf(readLastUse(), lastCleanupAt)
             val expired = last <= 0 || time < last || time - last >= idleLimit
@@ -158,8 +164,22 @@ class CookieSessionManager internal constructor(
 
         internal fun revoke() {
             if (closed) return
-            revokeRequest()
-            if (!closed) runCatching { onRevoke() }
+            generation++
+            origin = null
+            ready = null
+            denied = null
+            allowed = false
+            // The owner tears down first, so an interrupted upload reads as revoked, not failed.
+            runCatching { onRevoke() }
+            if (!closed) pause()
+        }
+
+        /** Clears the cache of a view about to be revoked without raising its interruption callback. */
+        internal fun suspendForRevoke() {
+            if (closed) return
+            generation++
+            allowed = false
+            runCatching { clearCache() }
         }
 
         internal fun suspendRequest() {
@@ -181,14 +201,16 @@ class CookieSessionManager internal constructor(
             allowed = false
             clients.remove(this)
             runCatching { block() }
+            if (mode || strict()) {
+                runCatching { clearCache() }
+                // Inside a cleanup, its queued removal already follows this revocation.
+                if (transactionDepth == 0) onHide()
+                return
+            }
             val time = now()
             val last = readLastUse()
             // Closing an already-expired view must not renew its cookie lifetime.
             if (wasActive && last > 0 && time >= last && time - last < idleLimit) writeLastUse(time)
-            if (mode || strict()) {
-                runCatching { clearCache() }
-                onHide()
-            }
         }
     }
 
@@ -215,9 +237,10 @@ class CookieSessionManager internal constructor(
         val time = now()
         val last = maxOf(readLastUse(), lastCleanupAt)
         val expiredUnderOldLimit = last <= 0 || time < last || time - last >= idleLimit
+        val expiredUnderNewLimit = last <= 0 || time < last || time - last >= nextLimit
         val ttlChanged = nextLimit != idleLimit
         idleLimit = nextLimit
-        if (current != mode || (ttlChanged && expiredUnderOldLimit)) {
+        if (current != mode || (ttlChanged && (expiredUnderOldLimit || expiredUnderNewLimit))) {
             mode = current
             cleanup(false)
         }
@@ -231,8 +254,9 @@ class CookieSessionManager internal constructor(
             clearFailed = false
             val snapshot = clients.toList()
             // Cache callbacks run before external revocation callbacks, which may destroy views.
-            snapshot.forEach { it.suspendRequest() }
-            if (!resume) snapshot.filter { it !== preservingRequester }.forEach { it.revoke() }
+            val revoked = if (resume) emptyList() else snapshot.filter { it !== preservingRequester }
+            snapshot.forEach { if (it in revoked) it.suspendForRevoke() else it.suspendRequest() }
+            revoked.forEach { it.revoke() }
             runCatching { writeLastUse(0) }
             enqueue { done ->
                 var completed = false

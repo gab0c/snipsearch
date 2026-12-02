@@ -19,13 +19,16 @@ class CookieSessionManagerTest {
         var removeThrows = false
         var seedThrows = false
         var storageThrows = false
+        /** Completes backend calls inside the call, as a cached native CookieManager can. */
+        var sync = false
         val operations = mutableListOf<String>()
+        val writes = mutableListOf<Long>()
         val callbacks = ArrayDeque<() -> Unit>()
         val manager = CookieSessionManager(object : CookieSessionManager.Backend {
-            override fun remove(done: () -> Unit) { if (removeThrows) throw IllegalStateException(); operations += "remove"; callbacks.addLast(done) }
-            override fun seed(origin: String, done: (Boolean) -> Unit) { if (seedThrows) throw IllegalStateException(); operations += "seed:$origin"; callbacks.addLast { done(seedAccepted) } }
+            override fun remove(done: () -> Unit) { if (removeThrows) throw IllegalStateException(); operations += "remove"; if (sync) done() else callbacks.addLast(done) }
+            override fun seed(origin: String, done: (Boolean) -> Unit) { if (seedThrows) throw IllegalStateException(); operations += "seed:$origin"; if (sync) done(seedAccepted) else callbacks.addLast { done(seedAccepted) } }
             override fun clearStorage() { if (storageThrows) throw IllegalStateException(); storageClears++ }
-        }, { strict }, { ttl }, { last }, { last = it }, { time })
+        }, { strict }, { ttl }, { last }, { last = it; writes += it }, { time })
         fun finish() { callbacks.removeFirst()() }
         fun drain() { while (callbacks.isNotEmpty()) finish() }
     }
@@ -50,6 +53,85 @@ class CookieSessionManagerTest {
         h.drain()
         assertEquals(1, loads)
         assertTrue(next.allowed)
+    }
+
+    @Test fun shorteningTtlExpiresALiveJarOnPolicyRefresh() {
+        val h = Harness()
+        h.ttl = 60 * 60_000L
+        var revoked = 0
+        val peer = h.manager.register({}, {}, onRevoke = { revoked++ })
+        peer.authorize("https://www.google.com") {}
+        h.drain()
+        assertTrue(peer.allowed)
+        h.time += 5 * 60_000L
+        // Still live under both limits: no cleanup.
+        h.ttl = 10 * 60_000L
+        h.manager.refreshPolicy()
+        assertEquals(0, revoked)
+        assertTrue(peer.allowed)
+        // Live under the old limit but expired under the shorter new one: clear now.
+        h.ttl = 60_000L
+        h.manager.refreshPolicy()
+        assertEquals(1, revoked)
+        assertFalse(peer.allowed)
+        assertEquals("remove", h.operations.last())
+        assertEquals(0L, h.last)
+        h.drain()
+        assertEquals(1, h.storageClears)
+    }
+
+    @Test fun strictRevocationNeitherNestsHideNorReloadsSupersededOrigin() {
+        for (sync in listOf(true, false)) {
+            val h = Harness()
+            h.strict = true
+            h.sync = sync
+            var oldLoads = 0
+            var newLoads = 0
+            val requester = h.manager.register({}, {})
+            requester.authorize("https://www.google.com") { oldLoads++ }
+            h.drain()
+            assertEquals(1, oldLoads)
+            // A text view whose revocation closes its session, which would otherwise strict-hide.
+            lateinit var peer: CookieSessionManager.Session
+            var peerRevokes = 0
+            peer = h.manager.register({}, {}, onRevoke = { peerRevokes++; peer.close() })
+            peer.authorize("https://www.google.com") {}
+            h.drain()
+            h.operations.clear()
+            val clearsBefore = h.storageClears
+            h.time += h.ttl
+            requester.authorize("https://lens.google.com") { newLoads++ }
+            h.drain()
+            assertEquals("revokes sync=$sync", 1, peerRevokes)
+            assertEquals("sync=$sync", listOf("remove", "seed:https://lens.google.com"), h.operations)
+            assertEquals("old loads sync=$sync", 1, oldLoads)
+            assertEquals("new loads sync=$sync", 1, newLoads)
+            assertEquals("clears sync=$sync", clearsBefore + 1, h.storageClears)
+            assertTrue(requester.allowed)
+            assertFalse(h.manager.busy)
+        }
+    }
+
+    @Test fun strictCloseOutsideCleanupStillHidesWithoutRenewingLastUse() {
+        val h = Harness()
+        h.strict = true
+        val view = h.manager.register({}, {})
+        view.authorize("https://www.google.com") {}
+        h.drain()
+        val other = h.manager.register({}, {})
+        other.authorize("https://www.google.com") {}
+        h.drain()
+        h.operations.clear()
+        h.writes.clear()
+        h.time += 1_000L
+        view.close()
+        assertEquals(listOf("remove"), h.operations)
+        assertFalse(other.allowed)
+        // Strict close only zeroes the timestamp; it never renews a jar it is about to clear.
+        assertEquals(listOf(0L), h.writes)
+        h.drain()
+        assertTrue(other.allowed)
+        assertEquals(listOf("remove", "seed:https://www.google.com"), h.operations)
     }
 
     @Test fun registrationNeverSeedsOrLoads() {

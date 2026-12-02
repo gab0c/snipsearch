@@ -570,6 +570,28 @@ class WebViewFormUploadBridgeTest {
         } finally { bridge.close(); bitmap.recycle() }
     }
 
+    @Test fun explicitClearDuringBootstrapReportsIdleWithoutTransientLoadError() {
+        for (strict in listOf(false, true)) {
+            val manager = immediateCookieManager { strict }
+            val states = mutableListOf<UploadBridgeState>()
+            val bridge = WebViewFormUploadBridge(context, isNetworkAvailable = { true },
+                onStateChanged = { states += it }, cookieSessionManager = { manager })
+            val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+            try {
+                bridge.submit(UploadFormRequest(origin, endpoint, "encoded_image"), bitmap)
+                shadowOf(android.os.Looper.getMainLooper()).idle()
+                assertTrue(bridge.hasActiveBlob())
+                states.clear()
+                manager.clearSession()
+                shadowOf(android.os.Looper.getMainLooper()).idle()
+                assertEquals(UploadBridgeState.Idle, bridge.state)
+                assertEquals("strict=$strict", listOf<UploadBridgeState>(UploadBridgeState.Idle), states)
+                assertFalse(bridge.hasActiveBlob())
+                assertEquals(403, bridge.handleInterceptRequest(request(endpoint, "POST", mainFrame = true))?.statusCode)
+            } finally { bridge.close(); bitmap.recycle() }
+        }
+    }
+
     private fun extractBlobUrl(html: String): String {
         val match = Regex("""fetch\("([^"]+)"""").find(html)
         assertNotNull("Expected fetch URL in bootstrap HTML", match)

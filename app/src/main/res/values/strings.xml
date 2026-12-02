@@ -14,7 +14,6 @@
     <string name="privacy_ttl">Smart retention idle timeout (minutes, 1–1440)</string>
     <string name="privacy_save">Save privacy settings</string>
     <string name="privacy_saved">Privacy settings saved</string>
-    <string name="privacy_clearing">Clearing search session</string>
     <string name="privacy_cleared">SnipSearch session cleared</string>
     <string name="privacy_clear_failed">Could not clear the search session. Try again.</string>
     <string name="privacy_save_hint">Changes take effect only after you tap Save privacy settings.</string>

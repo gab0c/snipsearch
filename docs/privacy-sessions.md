@@ -49,6 +49,10 @@ hides coordinate both text and visual WebViews.
 
 TTL expiry applies even when another registered session remains authorized. A retained origin is needed for strict-mode resume; it is not evidence of recent user activity. Expiry revokes peers before the cleanup barrier and the next explicit load. A completed cleanup records a process-local freshness time so concurrent requests can share the fresh jar without an extra cleanup.
 
+Saving a new idle TTL clears the jar at once if the last use is already past either the previous or the new limit, so shortening the TTL takes effect without waiting for the next search.
+
+Global Clear and policy changes revoke each view before blocking its gate, so an interrupted upload reports `Idle` rather than a load failure. A strict hide still pauses other views and reports an interrupted bootstrap as failed. A view closed during a cleanup does not start a second strict cleanup, because the enclosing cleanup's removal is already queued after it. A new explicit request drops the previous one before any cleanup can resume it, so even a backend that completes synchronously cannot reload a superseded origin.
+
 `submit` returns `Pending` while cookie authorization is queued, `Dispatched` only after the bootstrap is handed to WebView, or `Failed` for an immediate error. `BootstrapPending` state covers preparation; endpoint POST interception produces `Submitted`. Callers must handle pending acceptance and observe later state changes, including denial or cancellation.
 
 Compose 1.12.1's AndroidViewHolder observes snapshot reads inside its update callback through OwnerSnapshotObserver. Mounted real-composition Robolectric regressions cover delayed busy completion and denied-seed fallback. These tests do not manually call ResultsSheet.updateContent after the callback.

@@ -51,6 +51,22 @@ internal class TextSearchSession(
             disposed = false
             val web = createWebView()
             webView = web
+            // Lock the view down before the cookie manager can reach it through its callbacks.
+            val settings = web.settings
+            settings.allowContentAccess = false
+            settings.allowFileAccess = false
+            settings.blockNetworkLoads = true
+            settings.javaScriptCanOpenWindowsAutomatically = false
+            settings.mediaPlaybackRequiresUserGesture = true
+            settings.cacheMode = WebSettings.LOAD_NO_CACHE
+            settings.domStorageEnabled = false
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            settings.setGeolocationEnabled(false)
+            settings.saveFormData = false
+            // Required for Google results/CAPTCHA. Main-frame navigation is restricted to approved
+            // Google HTTPS hosts; clicked non-search-engine and outbound links open in the browser.
+            // No native JS bridge, content/file access, mixed content, or cert bypass is exposed.
+            settings.javaScriptEnabled = true
             cookieSession = cookies.register(block = {
                 authorized = false
                 // A session clear ends the click that armed an opaque redirect; require a fresh one.
@@ -67,21 +83,6 @@ internal class TextSearchSession(
                     } catch (_: RuntimeException) { fail() }
                 }
             }, onRevoke = { if (webView === web) close() })
-            val settings = web.settings
-            settings.allowContentAccess = false
-            settings.allowFileAccess = false
-            settings.blockNetworkLoads = true
-            settings.javaScriptCanOpenWindowsAutomatically = false
-            settings.mediaPlaybackRequiresUserGesture = true
-            settings.cacheMode = WebSettings.LOAD_NO_CACHE
-            settings.domStorageEnabled = false
-            settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            settings.setGeolocationEnabled(false)
-            settings.saveFormData = false
-            // Required for Google results/CAPTCHA. Main-frame navigation is restricted to approved
-            // Google HTTPS hosts; clicked non-search-engine and outbound links open in the browser.
-            // No native JS bridge, content/file access, mixed content, or cert bypass is exposed.
-            settings.javaScriptEnabled = true
             web.webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
                     if (view !== web || webView !== web || !authorized || request == null || request.url.scheme != "https") return blockedResponse()
