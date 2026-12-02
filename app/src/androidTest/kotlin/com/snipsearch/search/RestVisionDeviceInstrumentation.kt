@@ -139,8 +139,10 @@ class RestVisionDeviceInstrumentation : Instrumentation() {
             override fun untrack(socket: Socket) {}
         }
         var originalVerifier = true
+        var opened: HttpsURLConnection? = null
         val client = RestVisionApiClient(connections = { url: URL ->
             (url.openConnection() as HttpsURLConnection).also { connection ->
+                opened = connection
                 originalVerifier = connection.hostnameVerifier === HttpsURLConnection.getDefaultHostnameVerifier()
                 connection.sslSocketFactory = VisionTlsSocketFactory(connection.sslSocketFactory, observer)
             }
@@ -150,7 +152,9 @@ class RestVisionDeviceInstrumentation : Instrumentation() {
             // The connection factory observes the actual Android socket-layering callback.
             val observed = synchronized(sockets) { sockets.toList() }
             val closeRequested = observed.isNotEmpty() && observed.all { socket -> socket.isClosed }
-            result == RestVisionResult.Redirect(ECHO) && originalVerifier && closeRequested &&
+            // Probe again after the call: the client must not have replaced hostname verification.
+            val verifierKept = opened?.hostnameVerifier === HttpsURLConnection.getDefaultHostnameVerifier()
+            result == RestVisionResult.Redirect(ECHO) && originalVerifier && verifierKept && closeRequested &&
                 observed.any { socket -> socket !is SSLSocket } &&
                 observed.filterIsInstance<SSLSocket>().let { tls ->
                     tls.isNotEmpty() && tls.all { socket ->

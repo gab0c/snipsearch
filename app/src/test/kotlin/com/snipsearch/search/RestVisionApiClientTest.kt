@@ -528,6 +528,73 @@ class RestVisionApiClientTest {
         c.close()
     }
 
+    @Test fun successCommitsAtomicallyAgainstTheWatchdogWhileExplicitCancelStillRevokes() {
+        for (provider in listOf(config(), multipart())) {
+            val body = if (provider.requestFormat == VisionRequestFormat.OPENAI_CHAT_COMPLETIONS) chat
+                else """{"data":{"items":[{"url":"https://results.example.com/ok"}]}}"""
+            // Last injectable point before the commit: the whole body is read, nothing is returned yet.
+            val late = ManualDeadline()
+            val racing = Fake(body).apply { onInputClose = { late.expire() } }
+            val lost = RestVisionApiClient({ racing }, isMainThread = { false }, deadlines = late)
+            val lostCall = lost.newCall(provider, image())
+            assertFailure(RestVisionError.TIMEOUT, lostCall.execute())
+            assertFalse(lostCall.isCurrent)
+            lost.close()
+
+            val clock = ManualDeadline()
+            val conn = Fake(body)
+            val c = RestVisionApiClient({ conn }, isMainThread = { false }, deadlines = clock)
+            val call = c.newCall(provider, image())
+            assertFalse(call.execute() is RestVisionResult.Failure)
+            clock.expire() // After commit, the watchdog cannot revoke the delivered result.
+            assertTrue(call.isCurrent)
+            // The client never replaces platform hostname verification, before or after the call.
+            assertSame(HttpsURLConnection.getDefaultHostnameVerifier(), conn.hostnameVerifier)
+            call.close() // An explicit cancel still revokes it for the consumer's isCurrent check.
+            assertFalse(call.isCurrent)
+            c.close()
+        }
+    }
+
+    @Test fun resultUrlsArePublicHttpsInertDataAndNeverFetched() {
+        fun run(url: String): Pair<RestVisionResult, Int> {
+            var opened = 0
+            val conn = Fake("""{"data":{"items":[{"url":"$url"}]}}""")
+            val result = RestVisionApiClient({ opened++; conn }, isMainThread = { false }).use {
+                it.newCall(multipart(), image()).execute()
+            }
+            return result to opened
+        }
+        // Cross-origin public HTTPS is allowed, returned only as data; the client opens no second connection.
+        for (url in listOf(
+            "https://cdn.other-origin.example/view?q=cat&page=2",
+            "https://results.example.com/ok",
+            // Vendor-prefixed signature names are not recognized by the exact-name credential rules.
+            "https://cdn.other-origin.example/img?X-Amz-Signature=abc",
+        )) assertEquals(url, RestVisionResult.Redirect(url) to 1, run(url))
+        for (url in listOf(
+            "http://results.example.com/x",
+            "HTTPS://results.example.com/x",
+            "https://user@results.example.com/x",
+            "https://203.0.113.5/x",
+            "https://[2001:db8::1]/x",
+            "https://localhost/x",
+            "https://printer.local/x",
+            "https://results.example.com:8443/x",
+            "https://Results.example.com/x",
+            "https://results.example.com/a/../b",
+            "https://results.example.com/x#fragment",
+            "https://results.example.com/x?sig=abc",
+            "https://results.example.com/x?signature=abc",
+            "https://results.example.com/x?access_token=abc",
+            "https://results.example.com/x?api-key=abc",
+            "https://results.example.com/x?",
+            "javascript:alert(1)",
+            "intent://scan/#Intent;end",
+            "content://com.example/x",
+        )) assertEquals(url, RestVisionResult.Failure(RestVisionError.INVALID_RESPONSE) to 1, run(url))
+    }
+
     @Test fun totalDeadlineClosesLayeredSocketToUnblockStalledUploadWithoutBlockingWatchdog() {
         val clock = ManualDeadline()
         val conn = Fake(chat)
@@ -764,6 +831,7 @@ class RestVisionApiClientTest {
         var headerReads = 0
         var onWrite: () -> Unit = {}
         var onRead: () -> Unit = {}
+        var onInputClose: () -> Unit = {}
         var onDisconnect: () -> Unit = {}
         var onGetOutputStream: () -> Unit = {}
         var onConnectThrow: Exception? = null
@@ -789,7 +857,7 @@ class RestVisionApiClientTest {
                     onRead()
                     return count
                 }
-                override fun close() { inputClosed = true }
+                override fun close() { inputClosed = true; onInputClose() }
             }
         }
         override fun getResponseCode() = status

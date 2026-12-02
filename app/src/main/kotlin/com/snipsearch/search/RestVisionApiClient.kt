@@ -381,7 +381,10 @@ internal class RestVisionApiClient(
                 val decoded = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
                     .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(response)).toString()
                 val result = parseResult(provider, StrictJson.parseResponse(decoded))
-                checkCancelled()
+                // Commit atomically: a watchdog that fires first wins; once committed, a late
+                // TIMEOUT is ignored and only an explicit cancel can still revoke isCurrent.
+                val committed = synchronized(resourceLock) { if (cancelled) false else { finished = true; true } }
+                if (!committed) throw Cancelled()
                 return result
             } catch (_: Cancelled) {
                 return failure(RestVisionError.CANCELLED)
