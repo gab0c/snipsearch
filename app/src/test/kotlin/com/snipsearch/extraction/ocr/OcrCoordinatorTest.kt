@@ -467,36 +467,25 @@ class OcrCoordinatorTest {
         val coordinator = OcrCoordinator(context, idleReleaseDelayMs = 0, engineFactory = {
             FakeEngine().also(made::add)
         })
-        val field = OcrCoordinator::class.java.getDeclaredField("lifecycleScope").apply { isAccessible = true }
-        val original = field.get(coordinator)
-        val queued = java.util.concurrent.ConcurrentLinkedQueue<Runnable>()
-        val stalled = object : kotlinx.coroutines.CoroutineDispatcher() {
-            override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) { queued.add(block) }
-        }
-        val controlled = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + stalled)
-        field.set(coordinator, controlled)
-        try {
+        withStalledLifecycleScope(coordinator) { queued ->
             coordinator.warmUp()
             coordinator.scheduleIdleRelease()
             assertFalse(coordinator.warmUp(cancelIdleRelease = false).reused)
             assertEquals(1, made.first().closed.get())
             assertEquals(2, made.size)
             assertTrue(queued.isEmpty())
-        } finally {
-            field.set(coordinator, original)
-            controlled.coroutineContext[kotlinx.coroutines.Job]?.cancel()
-            coordinator.destroy()
         }
     }
 
     @Test
     fun timeSpentBehindInferenceCountsTowardIdleDelay() = runBlocking {
+        val clock = FakeClock()
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val made = mutableListOf<FakeEngine>()
-        val coordinator = OcrCoordinator(context, idleReleaseDelayMs = 10, engineFactory = {
+        val coordinator = OcrCoordinator(context, idleReleaseDelayMs = 60_000, engineFactory = {
             FakeEngine(entered, release).also(made::add)
-        })
+        }, nanoTime = clock::nanoTime)
         val bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
         val pixels = OcrCoordinator.CropPixels.copy(bitmap)!!
         try {
@@ -504,7 +493,7 @@ class OcrCoordinatorTest {
             val running = async(Dispatchers.Default) { coordinator.recognize(pixels) }
             assertTrue(entered.await(2, TimeUnit.SECONDS))
             coordinator.scheduleIdleRelease()
-            delay(30) // Deadline passes while native inference still owns the worker.
+            clock.advanceMs(60_000) // The whole delay passes while native inference owns the worker.
             val observer = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                 coordinator.warmUp(cancelIdleRelease = false)
             }
@@ -522,26 +511,40 @@ class OcrCoordinatorTest {
     }
 
     @Test
-    fun nonCancellingWarmUpReusesBeforeExpiryAndObservesEventualEviction() = runBlocking {
-        val delayMs = 1_000L
+    fun partiallyElapsedDelayKeepsOnlyItsRemainderSoObserversReuseThenSeeEviction() = runBlocking {
+        val clock = FakeClock()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
         val made = mutableListOf<FakeEngine>()
-        val coordinator = OcrCoordinator(context, idleReleaseDelayMs = delayMs, engineFactory = {
-            FakeEngine().also(made::add)
-        })
+        val coordinator = OcrCoordinator(context, idleReleaseDelayMs = 60_000, engineFactory = {
+            FakeEngine(entered, release).also(made::add)
+        }, nanoTime = clock::nanoTime)
+        val bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+        val pixels = OcrCoordinator.CropPixels.copy(bitmap)!!
         try {
             coordinator.warmUp()
-            val scheduledAt = System.nanoTime()
+            val running = async(Dispatchers.Default) { coordinator.recognize(pixels) }
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
             coordinator.scheduleIdleRelease()
-            // An observer arriving well before the deadline reuses the engine and leaves the timer armed.
-            assertTrue(coordinator.warmUp(cancelIdleRelease = false).reused)
+            clock.advanceMs(59_000) // Behind inference, all but one second of the delay elapses.
+            // Queued after the idle job: it runs once that job suspends for its remainder.
+            val observer = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                coordinator.warmUp(cancelIdleRelease = false)
+            }
+            release.countDown()
+            running.await()
+            // Not expired yet, so the non-cancelling observer reuses the engine without disarming it.
+            assertTrue(observer.await().reused)
             assertEquals(0, made.single().closed.get())
+            // Eviction follows the one-second remainder; an unsubtracted delay would take a minute.
             awaitClosed(made.first())
-            val elapsedMs = (System.nanoTime() - scheduledAt) / 1_000_000L
-            assertTrue("evicted after $elapsedMs ms", elapsedMs >= delayMs)
             assertFalse(coordinator.warmUp(cancelIdleRelease = false).reused)
             assertEquals(2, made.size)
             assertEquals(0, made.last().closed.get())
         } finally {
+            release.countDown()
+            pixels.close()
+            bitmap.recycle()
             coordinator.destroy()
         }
     }
@@ -553,15 +556,7 @@ class OcrCoordinatorTest {
         val coordinator = OcrCoordinator(context, idleReleaseDelayMs = delayMs, engineFactory = {
             FakeEngine().also(made::add)
         })
-        val field = OcrCoordinator::class.java.getDeclaredField("lifecycleScope").apply { isAccessible = true }
-        val original = field.get(coordinator)
-        val queued = java.util.concurrent.ConcurrentLinkedQueue<Runnable>()
-        val stalled = object : kotlinx.coroutines.CoroutineDispatcher() {
-            override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) { queued.add(block) }
-        }
-        val controlled = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + stalled)
-        field.set(coordinator, controlled)
-        try {
+        withStalledLifecycleScope(coordinator) { queued ->
             coordinator.warmUp()
             val scheduledAt = System.nanoTime()
             coordinator.scheduleIdleRelease()
@@ -572,11 +567,35 @@ class OcrCoordinatorTest {
             assertTrue(queued.isEmpty())
             assertFalse(coordinator.warmUp(cancelIdleRelease = false).reused)
             assertEquals(2, made.size)
+        }
+    }
+
+    /** Swaps in a parent scope whose dispatcher never runs anything, recording what reaches it. */
+    private suspend fun withStalledLifecycleScope(
+        coordinator: OcrCoordinator,
+        body: suspend (java.util.concurrent.ConcurrentLinkedQueue<Runnable>) -> Unit,
+    ) {
+        val field = OcrCoordinator::class.java.getDeclaredField("lifecycleScope").apply { isAccessible = true }
+        val original = field.get(coordinator)
+        val queued = java.util.concurrent.ConcurrentLinkedQueue<Runnable>()
+        val stalled = object : kotlinx.coroutines.CoroutineDispatcher() {
+            override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) { queued.add(block) }
+        }
+        val controlled = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + stalled)
+        field.set(coordinator, controlled)
+        try {
+            body(queued)
         } finally {
             field.set(coordinator, original)
             controlled.coroutineContext[kotlinx.coroutines.Job]?.cancel()
             coordinator.destroy()
         }
+    }
+
+    private class FakeClock {
+        private val nanos = java.util.concurrent.atomic.AtomicLong()
+        fun nanoTime() = nanos.get()
+        fun advanceMs(ms: Long) { nanos.addAndGet(ms * 1_000_000L) }
     }
 
     private suspend fun awaitClosed(engine: FakeEngine, timeoutMs: Long = 10_000L) {
