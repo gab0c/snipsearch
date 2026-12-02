@@ -39,7 +39,7 @@ Use the physical Pixel 7 Pro as the primary run and debug target. It exercises t
 ./scripts/install-pixel-debug.sh
 ```
 
-Reuse the same workstation debug key for updates. If Android reports `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, check which key signed the installed app before proceeding. Uninstalling SnipSearch erases its settings and stored credentials.
+Reuse the same workstation debug key for updates. If Android reports `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, check which key signed the installed app before proceeding. For a confirmed debug-key mismatch on the dedicated test Pixel, follow the standing reinstall authorization in AGENTS.md. Uninstalling SnipSearch erases its settings and stored credentials.
 
 Open SnipSearch. In **Settings → Apps → Default apps → Digital assistant app**, select SnipSearch and enable **Use screen and app data**. For gesture navigation, search Settings for **Swipe to invoke assistant** and enable it. In the Quick Settings tile editor, tap the plus on **SnipSearch** under Utilities. A newly added tile may appear on the second page. Repeat the deploy command after a code change. The assistant selection and tile normally carry over.
 
@@ -71,7 +71,7 @@ scripts/with-android-env.sh python3 scripts/run-text-suite.py run \
   --policy docs/benchmarks/text-suite/policy.json
 ```
 
-Keep the Pixel display awake (`interactiveVerified=True`) while timed trials execute so background throttling does not invalidate latency gates, and reuse the workstation debug keystore that signed the installed debug build rather than uninstalling `com.snipsearch`. See [text-test-suite.md](text-test-suite.md) for profiles, paired A/B comparisons, and baseline calibration rules.
+Keep the Pixel display awake (`interactiveVerified=True`) while timed trials execute so background throttling does not invalidate latency gates, and reuse the workstation debug keystore that signed the installed debug build when available. See [text-test-suite.md](text-test-suite.md) for profiles, paired A/B comparisons, and baseline calibration rules.
 
 ## Supplemental emulator testing
 
