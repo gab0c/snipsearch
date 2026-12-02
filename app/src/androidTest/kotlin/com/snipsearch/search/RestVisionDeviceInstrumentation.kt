@@ -25,6 +25,7 @@ import javax.crypto.SecretKey
 import javax.crypto.SecretKeyFactory
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
 
 /** Explicitly invoked, androidTest-only smoke checks. Uploads only generated 8x8 pixels. */
 class RestVisionDeviceInstrumentation : Instrumentation() {
@@ -132,25 +133,21 @@ class RestVisionDeviceInstrumentation : Instrumentation() {
     }
 
     private fun realHttps(): Boolean {
-        val sockets = mutableListOf<Socket>()
-        val observer = object : TlsSocketTracker {
-            override fun checkNotCancelled() {}
-            override fun track(socket: Socket) { synchronized(sockets) { sockets.add(socket) } }
-            override fun untrack(socket: Socket) {}
-        }
         var originalVerifier = true
         var opened: HttpsURLConnection? = null
+        var recorder: RecordingSocketFactory? = null
+        // Passive: the recorder only notes what the platform creates. Production wraps it with its
+        // own protocol restriction, so the checks below observe production behavior.
         val client = RestVisionApiClient(connections = { url: URL ->
             (url.openConnection() as HttpsURLConnection).also { connection ->
                 opened = connection
                 originalVerifier = connection.hostnameVerifier === HttpsURLConnection.getDefaultHostnameVerifier()
-                connection.sslSocketFactory = VisionTlsSocketFactory(connection.sslSocketFactory, observer)
+                connection.sslSocketFactory = RecordingSocketFactory(connection.sslSocketFactory).also { recorder = it }
             }
         })
         return client.use {
             val result = it.newCall(provider(ECHO), syntheticImage()).execute()
-            // The connection factory observes the actual Android socket-layering callback.
-            val observed = synchronized(sockets) { sockets.toList() }
+            val observed = recorder?.snapshot().orEmpty()
             val closeRequested = observed.isNotEmpty() && observed.all { socket -> socket.isClosed }
             // Probe again after the call: the client must not have replaced hostname verification.
             val verifierKept = opened?.hostnameVerifier === HttpsURLConnection.getDefaultHostnameVerifier()
@@ -163,6 +160,26 @@ class RestVisionDeviceInstrumentation : Instrumentation() {
                     }
                 }
         }
+    }
+
+    /** Records every socket the platform factory creates or layers over; changes nothing. */
+    private class RecordingSocketFactory(private val delegate: SSLSocketFactory) : SSLSocketFactory() {
+        private val sockets = mutableListOf<Socket>()
+        fun snapshot(): List<Socket> = synchronized(sockets) { sockets.toList() }
+        private fun <T : Socket> record(socket: T): T = socket.also { synchronized(sockets) { sockets.add(it) } }
+        override fun getDefaultCipherSuites(): Array<String> = delegate.defaultCipherSuites
+        override fun getSupportedCipherSuites(): Array<String> = delegate.supportedCipherSuites
+        override fun createSocket(): Socket = record(delegate.createSocket())
+        override fun createSocket(s: Socket, host: String, port: Int, autoClose: Boolean): Socket {
+            record(s)
+            return record(delegate.createSocket(s, host, port, autoClose))
+        }
+        override fun createSocket(host: String, port: Int): Socket = record(delegate.createSocket(host, port))
+        override fun createSocket(host: String, port: Int, local: java.net.InetAddress, localPort: Int): Socket =
+            record(delegate.createSocket(host, port, local, localPort))
+        override fun createSocket(host: java.net.InetAddress, port: Int): Socket = record(delegate.createSocket(host, port))
+        override fun createSocket(host: java.net.InetAddress, port: Int, local: java.net.InetAddress, localPort: Int): Socket =
+            record(delegate.createSocket(host, port, local, localPort))
     }
 
     private fun realCancellation(): Boolean {

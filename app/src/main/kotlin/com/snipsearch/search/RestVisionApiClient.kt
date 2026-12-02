@@ -27,6 +27,11 @@ internal enum class RestVisionError {
 /** Data only. The consumer owns native text rendering and any explicit navigation decision. */
 internal sealed interface RestVisionResult {
     data class Text(val text: String) : RestVisionResult
+    /**
+     * Inert result URL from the provider's JSON. It passed the public-HTTPS endpoint policy but may
+     * be on another origin than the endpoint. The client never fetches it; open it only on an
+     * explicit user action.
+     */
     data class Redirect(val url: String) : RestVisionResult
     data class Failure(val error: RestVisionError) : RestVisionResult
 }
@@ -444,8 +449,9 @@ internal class RestVisionApiClient(
             return false
         }
 
+        /** Commits a terminal failure like a success: a later watchdog TIMEOUT cannot revoke it. */
         private fun failure(error: RestVisionError) = RestVisionResult.Failure(
-            synchronized(resourceLock) { stopError ?: error },
+            synchronized(resourceLock) { finished = true; stopError ?: error },
         )
 
         private fun readResponse(input: InputStream): ByteArray {
