@@ -1,6 +1,5 @@
 package com.snipsearch.search
 
-import android.Manifest
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.pm.PackageManager
@@ -8,6 +7,9 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Bundle
 import android.os.SystemClock
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import android.security.keystore.KeyInfo
 import android.security.keystore.KeyProperties
 import com.snipsearch.security.KeystoreSecretCipher
@@ -44,7 +46,11 @@ class RestVisionDeviceInstrumentation : Instrumentation() {
             sendStatus(0, Bundle().apply { putString("check", name); putBoolean("passed", ok) })
         }
         if (offline) {
-            verify("network_permission_denied") { targetContext.checkSelfPermission(Manifest.permission.INTERNET) == PackageManager.PERMISSION_DENIED }
+            // GrapheneOS Internet compatibility can intentionally spoof self-permission checks.
+            // Creating an unconnected socket checks actual enforcement without DNS or traffic.
+            verify("kernel_network_permission_denied") {
+                inetSocketDenied(OsConstants.AF_INET) && inetSocketDenied(OsConstants.AF_INET6)
+            }
             verify("network_revocation") {
                 RestVisionApiClient().use { client ->
                     client.newCall(provider(ECHO), syntheticImage()).execute() ==
@@ -52,6 +58,11 @@ class RestVisionDeviceInstrumentation : Instrumentation() {
                 }
             }
         } else {
+            verify("kernel_network_permission_allowed") {
+                createAndCloseInetSocket(OsConstants.AF_INET)
+                createAndCloseInetSocket(OsConstants.AF_INET6)
+                true
+            }
             verify("hardware_keystore_aad") { keystoreRoundTrip() }
             verify("real_https_layering_and_cleanup") { realHttps() }
             verify("real_cancel_at_tls_layering") { realCancellation() }
@@ -76,6 +87,23 @@ class RestVisionDeviceInstrumentation : Instrumentation() {
         }
         finish(if (passed) Activity.RESULT_OK else Activity.RESULT_CANCELED,
             Bundle().apply { putBoolean("passed", passed) })
+    }
+
+    private fun createAndCloseInetSocket(domain: Int) {
+        val socket = Os.socket(domain, OsConstants.SOCK_STREAM, 0)
+        try { /* Never bind, connect, resolve a host or send data. */ }
+        finally { Os.close(socket) }
+    }
+
+    private fun inetSocketDenied(domain: Int): Boolean {
+        val socket = try {
+            Os.socket(domain, OsConstants.SOCK_STREAM, 0)
+        } catch (failure: ErrnoException) {
+            return failure.errno == OsConstants.EACCES || failure.errno == OsConstants.EPERM
+        }
+        // Successful creation must fail the denial check; close errors cannot count as denial.
+        Os.close(socket)
+        return false
     }
 
     private fun provider(endpoint: String) = SearchProviderConfig.RestVisionProvider(
