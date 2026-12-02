@@ -70,7 +70,6 @@ class CookieSessionManager internal constructor(
         private var generation = 0L
         /** Advanced only by request changes (authorize, cancel, revoke, deny, close), not by suspends. */
         private var requestTicket = 0L
-        private var deniedTicket = -1L
         private var origin: String? = null
         private var ready: (() -> Unit)? = null
         private var denied: (() -> Unit)? = null
@@ -85,35 +84,35 @@ class CookieSessionManager internal constructor(
 
         fun authorize(origin: String, onDenied: () -> Unit = {}, ready: () -> Unit) {
             if (closed) return
-            // The policy refresh and first-use wipe below run owner callbacks. If one cancels,
-            // revokes, denies or replaces this request, it must not seed, grant, renew or linger.
+            // Supersede the previous request before any owner callback can run: its pending seed is
+            // invalidated and its denial callback replaced, so a failed wipe below denies only this
+            // request, exactly once, through deny(). The ticket only detects supersession.
             val ticket = ++requestTicket
-            fun superseded(): Boolean {
-                if (closed) return true
-                if (ticket == requestTicket) return false
-                // A denial (including a failed wipe) still answers this caller, which set no callback yet.
-                if (deniedTicket == requestTicket) runCatching { onDenied() }
-                return true
-            }
-            refreshPolicy(this)
-            if (superseded()) return
-            // Drop any previous request first: a cleanup below may resume this session, and a
-            // synchronous backend would otherwise seed and reload the superseded origin.
             generation++
             this.origin = null
             this.ready = null
-            this.denied = null
-            val time = now()
-            val last = maxOf(readLastUse(), lastCleanupAt)
-            val expired = last <= 0 || time < last || time - last >= idleLimit
-            if (!initialized || !cleanupHealthy || expired) {
-                initialized = true
-                if (cleanups == 0 && (mode || expired || !cleanupHealthy)) cleanup(false, this)
+            this.denied = onDenied
+            fun superseded() = closed || ticket != requestTicket
+            try {
+                // The policy refresh and first-use wipe run owner callbacks. If one cancels, revokes,
+                // denies or replaces this request, it must not seed, grant, renew or linger.
+                refreshPolicy(this)
+                if (superseded()) return
+                val time = now()
+                val last = maxOf(readLastUse(), lastCleanupAt)
+                val expired = last <= 0 || time < last || time - last >= idleLimit
+                if (!initialized || !cleanupHealthy || expired) {
+                    initialized = true
+                    if (cleanups == 0 && (mode || expired || !cleanupHealthy)) cleanup(false, this)
+                }
+                if (superseded()) return
+            } catch (failure: RuntimeException) {
+                // Leave no callback behind for an abandoned request; a replacement keeps its own.
+                if (!superseded()) { generation++; this.denied = null }
+                throw failure
             }
-            if (superseded()) return
             this.origin = canonicalGoogleOrigin(origin) ?: origin
             this.ready = ready
-            this.denied = onDenied
             prepare()
         }
 
@@ -175,7 +174,6 @@ class CookieSessionManager internal constructor(
             if (closed) return
             val callback = denied
             revokeRequest()
-            deniedTicket = requestTicket
             runCatching { callback?.invoke() }
         }
 

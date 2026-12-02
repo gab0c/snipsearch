@@ -19,6 +19,7 @@ class CookieSessionManagerTest {
         var removeThrows = false
         var seedThrows = false
         var storageThrows = false
+        var policyThrows = false
         /** Completes backend calls inside the call, as a cached native CookieManager can. */
         var sync = false
         val operations = mutableListOf<String>()
@@ -28,7 +29,7 @@ class CookieSessionManagerTest {
             override fun remove(done: () -> Unit) { if (removeThrows) throw IllegalStateException(); operations += "remove"; if (sync) done() else callbacks.addLast(done) }
             override fun seed(origin: String, done: (Boolean) -> Unit) { if (seedThrows) throw IllegalStateException(); operations += "seed:$origin"; if (sync) done(seedAccepted) else callbacks.addLast { done(seedAccepted) } }
             override fun clearStorage() { if (storageThrows) throw IllegalStateException(); storageClears++ }
-        }, { strict }, { ttl }, { last }, { last = it; writes += it }, { time })
+        }, { if (policyThrows) throw IllegalStateException(); strict }, { ttl }, { last }, { last = it; writes += it }, { time })
         fun finish() { callbacks.removeFirst()() }
         fun drain() { while (callbacks.isNotEmpty()) finish() }
     }
@@ -238,6 +239,94 @@ class CookieSessionManagerTest {
             assertFalse(session.allowed)
             assertFalse(session.hasRequest)
         }
+    }
+
+    @Test fun aFailedWipeAfterCancelOrReplacementDeniesOnlyTheCurrentOwnerOnce() {
+        for (sync in listOf(true, false)) for (expiredJar in listOf(false, true)) for (replace in listOf(false, true)) {
+            val h = Harness()
+            h.sync = sync
+            var outerDenials = 0
+            var outerLoads = 0
+            var replacementDenials = 0
+            var replacementLoads = 0
+            lateinit var session: CookieSessionManager.Session
+            var reacts = true // The other owner reacts to its first revocation only.
+            h.manager.register({}, {}, onRevoke = {
+                if (reacts) {
+                    reacts = false
+                    if (replace) session.authorize("https://lens.google.com", onDenied = { replacementDenials++ }) { replacementLoads++ }
+                    else session.revokeRequest()
+                }
+            })
+            session = h.manager.register({}, {})
+            h.storageThrows = true // The wipe inside authorize fails, now or when its callback arrives.
+            if (expiredJar) h.last = 0 else h.strict = true
+            session.authorize("https://www.google.com", onDenied = { outerDenials++ }) { outerLoads++ }
+            h.drain()
+            val label = "sync=$sync expired=$expiredJar replace=$replace"
+            assertEquals(label, 0, outerDenials)
+            assertEquals(label, 0, outerLoads)
+            assertEquals(label, if (replace) 1 else 0, replacementDenials)
+            assertEquals(label, 0, replacementLoads)
+            assertTrue(label, h.operations.none { it.startsWith("seed:") })
+            assertFalse(label, session.allowed)
+            assertTrue(label, h.manager.clearFailed)
+            // Recovery: the next explicit request wipes again and proceeds.
+            h.storageThrows = false
+            var recovered = 0
+            session.authorize("https://www.google.com", onDenied = { fail(label) }) { recovered++ }
+            h.drain()
+            assertEquals(label, 1, recovered)
+            assertTrue(label, session.allowed)
+        }
+    }
+
+    @Test fun aNewRequestOwnsTheDenialEvenIfThePreviousCallbackRevokes() {
+        for (sync in listOf(true, false)) {
+            val h = Harness()
+            h.sync = sync
+            var previousDenials = 0
+            var currentDenials = 0
+            var currentLoads = 0
+            lateinit var session: CookieSessionManager.Session
+            session = h.manager.register({}, {})
+            // A granted earlier request whose stale denial callback would revoke reentrantly.
+            session.authorize("https://www.google.com", onDenied = { previousDenials++; session.revokeRequest() }) {}
+            h.drain()
+            assertTrue(session.allowed)
+            h.storageThrows = true
+            h.strict = true // The new request's own policy refresh wipes, and that wipe fails.
+            session.authorize("https://lens.google.com", onDenied = { currentDenials++ }) { currentLoads++ }
+            h.drain()
+            assertEquals("sync=$sync", 0, previousDenials)
+            assertEquals("sync=$sync", 1, currentDenials)
+            assertEquals("sync=$sync", 0, currentLoads)
+            assertFalse(session.allowed)
+            assertFalse(session.hasRequest)
+        }
+    }
+
+    @Test fun aPolicyReadFailureInsideAuthorizeLeavesNoDenialCallbackBehind() {
+        val h = Harness()
+        var thrownDenials = 0
+        val session = h.manager.register({}, {})
+        h.policyThrows = true
+        try {
+            session.authorize("https://www.google.com", onDenied = { thrownDenials++ }) {}
+            fail("expected the policy read to throw")
+        } catch (_: IllegalStateException) { }
+        h.policyThrows = false
+        assertFalse(session.hasRequest)
+        // A later failed wipe must not reach the abandoned request's callback.
+        h.storageThrows = true
+        h.manager.clearSession()
+        h.drain()
+        assertEquals(0, thrownDenials)
+        h.storageThrows = false
+        var loads = 0
+        session.authorize("https://www.google.com") { loads++ }
+        h.drain()
+        assertEquals(1, loads)
     }
 
     @Test fun strictCloseOutsideCleanupStillHidesWithoutRenewingLastUse() {
