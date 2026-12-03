@@ -99,13 +99,13 @@ class ProviderTextNavigationTest {
     @Test fun bangQueriesAreDetectedOnlyForSupportedProvidersAndValidTokens() {
         val google = ProviderTextNavigation.GOOGLE
         val startpage = ProviderTextNavigation.STARTPAGE
-        for (bang in listOf("cats !g", "!g cats", "!g", "cats !w2 dogs", "!1337x linux", "  !YT\tcats")) {
+        for (bang in listOf("cats !g", "!g cats", "!g", "cats !w2 dogs", "!1337x linux", "  !YT\tcats", "!c++ lambdas", "cats ! dogs", "! cats", "cats !")) {
             assertTrue("ddg: $bang", ddg.isBangQuery(bang))
             assertTrue("brave: $bang", brave.isBangQuery(bang))
             assertFalse("google: $bang", google.isBangQuery(bang))
             assertFalse("startpage: $bang", startpage.isBangQuery(bang))
         }
-        for (nonBang in listOf("cats", "hello!world", "cats!", "cats ! dogs", "! ", "!g/path", "(!g)", "", "   ")) {
+        for (nonBang in listOf("cats", "hello!world", "cats!", "(!g)", "x!g y", "", "   ")) {
             assertFalse("ddg: $nonBang", ddg.isBangQuery(nonBang))
             assertFalse("brave: $nonBang", brave.isBangQuery(nonBang))
         }

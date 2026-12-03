@@ -40,6 +40,8 @@ internal class TextSearchSession(
     private val createWebView: () -> WebView = { WebView(context) },
     private val clock: () -> Long = SystemClock::elapsedRealtime,
     private val cookies: CookieSessionManager = CookieSessionManager.get(context),
+    /** Ends the overlay after a searched !bang hands its destination to the browser. */
+    private val onHandoff: () -> Unit = {},
 ) {
     private val providers = ProviderSelectionStore(context)
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -139,31 +141,24 @@ internal class TextSearchSession(
                         }
                         return false
                     }
-                    val external = policy.externalTarget(request.url)
-                    if (userClick) {
-                        redirectArmedAt = null
-                        clearBangRedirectArm()
-                        if (external != null) BrowserLinkLauncher.open(context, external)
-                        return true
-                    }
-                    // Only a clicked opaque redirect or an explicitly submitted bang query may open without a gesture, once.
-                    val resolvedOpaque = request.method == "GET" && consumeRedirectArm()
+                    val external = policy.externalTarget(request.url) ?: return true
+                    // Only the navigation a clicked opaque redirect resolves to may open without a gesture.
+                    val resolvedRedirect = request.method == "GET" && consumeRedirectArm()
+                    // Or the first off-origin navigation after an explicitly searched !bang, once.
                     val fromSubmit = bangFromSubmit
-                    val resolvedBang = !resolvedOpaque && request.method == "GET" && consumeBangRedirectArm()
-                    if (!resolvedOpaque && !resolvedBang) {
-                        clearBangRedirectArm()
-                        return true
-                    }
-                    if (external == null) return true
-                    BrowserLinkLauncher.open(context, external)
-                    // A script redirect leaves the redirect page loaded; return to the results or close a blank sheet.
-                    if (resolvedOpaque && view.canGoBack() &&
+                    val resolvedBang = !userClick && !resolvedRedirect && request.method == "GET" && consumeBangRedirectArm()
+                    // Any other off-origin navigation means the bang did not redirect; never honor it later.
+                    clearBangRedirectArm()
+                    if (!userClick && !resolvedRedirect && !resolvedBang) return true
+                    if (!BrowserLinkLauncher.open(context, external)) return true
+                    // A script redirect leaves the redirect page loaded; return to the results.
+                    if (resolvedRedirect && view.canGoBack() &&
                         view.url?.let { policy.isOpaqueRedirect(Uri.parse(it)) } == true
                     ) view.goBack()
                     if (resolvedBang) {
-                        if (fromSubmit) {
-                            closeAfterBangHandoff(web)
-                        } else if (view.url?.let { policy.isBangSearchUrl(Uri.parse(it)) } == true) {
+                        // A searched bang has no results to keep: the handoff ends the overlay.
+                        if (fromSubmit) closeAfterBangHandoff(web)
+                        else if (view.url?.let { policy.isBangSearchUrl(Uri.parse(it)) } == true) {
                             if (view.canGoBack()) view.goBack() else closeAfterBangHandoff(web)
                         }
                     }
@@ -284,10 +279,11 @@ internal class TextSearchSession(
             mainHandler.post {
                 if (webView === web && submission == expectedSubmission && !isOpen) {
                     close()
+                    onHandoff()
                 }
             }
         }.getOrDefault(false)
-        if (!posted) close()
+        if (!posted) { close(); onHandoff() }
     }
 
     private fun fail() {
@@ -343,9 +339,10 @@ private fun hasNetwork(context: Context): Boolean {
     } catch (_: RuntimeException) { false }
 }
 
-@Composable internal fun rememberTextSearchSession(): TextSearchSession {
+@Composable internal fun rememberTextSearchSession(onHandoff: () -> Unit = {}): TextSearchSession {
     val context = LocalContext.current
-    val session = remember(context) { TextSearchSession(context) }
+    val handoff by rememberUpdatedState(onHandoff)
+    val session = remember(context) { TextSearchSession(context, onHandoff = { handoff() }) }
     DisposableEffect(session) { onDispose { session.close() } }
     return session
 }
