@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_assistant_active">SnipSearch is your digital assistant</string>
+    <string name="settings_assistant_inactive">SnipSearch is not your digital assistant</string>
+    <string name="settings_assistant_button">Choose digital assistant</string>
+    <string name="settings_assistant_unavailable">Open system Settings to choose your digital assistant</string>
+    <string name="settings_text_provider">Default text search</string>
+    <string name="settings_text_scope">Search sends the selected text to the chosen provider. Results open here when SnipSearch has network access and in your browser when it does not.</string>
+    <string name="settings_visual_provider">Default image search</string>
+    <string name="settings_visual_scope">Image search is not available in this version.</string>
+    <string name="settings_query_rejected">This selection cannot be searched. Try selecting another range.</string>
+    <string name="settings_visual_scope_active">Applies to cropped images. The text provider above is used for text searches.</string>
+</resources>

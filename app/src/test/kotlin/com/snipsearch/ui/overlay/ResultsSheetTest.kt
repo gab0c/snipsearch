@@ -77,6 +77,10 @@ class ResultsSheetTest {
         val header = column.getChildAt(0) as android.view.ViewGroup
         val clear = header.getChildAt(1)
         assertTrue(clear.isEnabled)
+        assertEquals(View.VISIBLE, clear.visibility)
+        val backViews = arrayListOf<View>()
+        f.sheet.findViewsWithText(backViews, "Back to selection", View.FIND_VIEWS_WITH_TEXT)
+        assertTrue(backViews.none { it.visibility == View.VISIBLE })
         val x = (clear.left + clear.right) / 2f
         val y = f.sheet.sheetOffset + header.height / 2f
         f.touch(MotionEvent.ACTION_DOWN, y, x)
@@ -231,6 +235,98 @@ class ResultsSheetTest {
         f.sheet.findViewsWithText(views, "Open in browser", View.FIND_VIEWS_WITH_TEXT)
         views.forEach { it.performClick() }
         assertNull(shadowOf(f.activity).nextStartedActivity)
+    }
+
+    @Test fun onlineFailureOffersBrowserButtonWithTheSelectedProvidersUri() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val store = com.snipsearch.storage.ProviderSelectionStore(activity)
+        store.textProvider = com.snipsearch.search.BuiltInProviders.DUCKDUCKGO
+        try {
+            val session = TextSearchSession(activity, online = { true }, cookies = immediateCookies(), createWebView = { error("Unavailable") })
+            session.submit("synthetic query")
+            val target = session.target
+            var dismissed = false
+            val sheet = ResultsSheet(activity, session) { dismissed = true }
+            val views = arrayListOf<View>()
+            sheet.findViewsWithText(views, "Open in browser", View.FIND_VIEWS_WITH_TEXT)
+            val button = views.filterIsInstance<android.widget.Button>().single()
+            assertTrue(button.isFocusable)
+            val clearViews = arrayListOf<View>()
+            sheet.findViewsWithText(clearViews, activity.getString(com.snipsearch.R.string.privacy_clear_session), View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION)
+            assertTrue(clearViews.any { it.visibility == View.VISIBLE })
+            assertNull(shadowOf(activity).nextStartedActivity)
+            button.performClick()
+            val intent = shadowOf(activity).nextStartedActivity
+            assertEquals(android.content.Intent.ACTION_VIEW, intent.action)
+            assertEquals(target, intent.dataString)
+            assertTrue(dismissed)
+            assertFalse(session.isOpen)
+        } finally { store.textProvider = com.snipsearch.search.BuiltInProviders.GOOGLE }
+    }
+
+    @Test fun refusedBrowserLaunchKeepsThePaneAndALaterLaunchStillWorks() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val store = com.snipsearch.storage.ProviderSelectionStore(activity)
+        store.textProvider = com.snipsearch.search.BuiltInProviders.DUCKDUCKGO
+        try {
+            for (refusal in listOf<() -> Nothing>({ throw android.content.ActivityNotFoundException() }, { throw SecurityException() })) {
+                var refusals = 1
+                val launches = mutableListOf<android.content.Intent>()
+                val context = object : android.content.ContextWrapper(activity) {
+                    override fun startActivity(intent: android.content.Intent) {
+                        if (refusals-- > 0) refusal()
+                        launches += intent
+                    }
+                }
+                val session = TextSearchSession(activity, online = { true }, cookies = immediateCookies(), createWebView = { error("Unavailable") })
+                session.submit("synthetic query")
+                val target = session.target
+                var dismissals = 0
+                val sheet = ResultsSheet(context, session) { dismissals++ }
+                val views = arrayListOf<View>()
+                sheet.findViewsWithText(views, "Open in browser", View.FIND_VIEWS_WITH_TEXT)
+                val button = views.filterIsInstance<android.widget.Button>().single()
+                org.robolectric.shadows.ShadowToast.reset()
+                button.performClick()
+                // Refused: a failure toast, and the pane, its target and the explicit search all stay.
+                assertEquals(activity.getString(com.snipsearch.R.string.overlay_no_action_app),
+                    org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
+                assertEquals(0, dismissals)
+                assertTrue(session.isOpen)
+                assertEquals(target, session.target)
+                assertTrue(launches.isEmpty())
+                button.performClick()
+                assertEquals(target, launches.single().dataString)
+                assertEquals(1, dismissals)
+                assertFalse(session.isOpen)
+            }
+        } finally { store.textProvider = com.snipsearch.search.BuiltInProviders.GOOGLE }
+    }
+
+    @Test fun browserBackPreservesAssistantAndAllowsAnotherExplicitSearch() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val store = com.snipsearch.storage.ProviderSelectionStore(activity)
+        store.textProvider = com.snipsearch.search.BuiltInProviders.DUCKDUCKGO
+        try {
+            val session = TextSearchSession(activity, online = { true }, cookies = immediateCookies(), createWebView = { error("Unavailable") })
+            session.submit("synthetic query")
+            var dismissals = 0
+            val sheet = ResultsSheet(activity, session) { dismissals++ }
+            val views = arrayListOf<View>()
+            sheet.findViewsWithText(views, "Back to selection", View.FIND_VIEWS_WITH_TEXT)
+            val back = views.filterIsInstance<android.widget.Button>().single()
+            assertEquals(View.VISIBLE, back.visibility)
+            back.performClick()
+            assertEquals(0, dismissals)
+            assertFalse(session.isOpen)
+            assertNull(session.target)
+            assertNull(shadowOf(activity).nextStartedActivity)
+            session.submit("adjusted selection")
+            assertTrue(session.isOpen)
+            assertTrue(session.target!!.contains("adjusted"))
+            assertNull(session.webView)
+            session.close()
+        } finally { store.textProvider = com.snipsearch.search.BuiltInProviders.GOOGLE }
     }
 
     @Test fun failurePaneCanDismissWithoutAWebView() {
