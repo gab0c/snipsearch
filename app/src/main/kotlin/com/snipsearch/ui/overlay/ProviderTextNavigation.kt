@@ -113,7 +113,8 @@ internal enum class ProviderTextNavigation(
 
     companion object {
         private val hostPattern = Regex("^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$")
-        private val bangTokenPattern = Regex("(?:^|\\s)![A-Za-z0-9]+(?=\\s|$)")
+        /** A whitespace-delimited `!` token: a named bang (`!g`, `!c++`) or DuckDuckGo's bare `!` first-result shortcut. */
+        private val bangTokenPattern = Regex("(?:^|\\s)!\\S*(?=\\s|$)")
 
         /** Splits at the first `/`, `?` or `#` after `scheme://`, so a query or fragment never shapes the authority. */
         private fun split(raw: String): Parts? {

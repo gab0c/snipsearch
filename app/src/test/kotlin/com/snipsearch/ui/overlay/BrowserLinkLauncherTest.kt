@@ -377,7 +377,8 @@ class BrowserLinkLauncherTest {
             val context = object : ContextWrapper(app) {
                 override fun startActivity(intent: Intent) { launches += intent }
             }
-            val session = TextSearchSession(context, cookies = immediateCookies(), online = { true }, clock = { 1_000L })
+            var handoffs = 0
+            val session = TextSearchSession(context, cookies = immediateCookies(), online = { true }, clock = { 1_000L }, onHandoff = { handoffs++ })
             session.submit(query)
             val web = requireNotNull(session.webView)
             val client = shadowOf(web).webViewClient
@@ -399,8 +400,46 @@ class BrowserLinkLauncherTest {
             shadowOf(Looper.getMainLooper()).idle()
             assertTrue(query, shadowOf(web).wasDestroyCalled())
             assertNull(query, session.webView)
+            // The handoff ends the overlay, as the sheet's own open-in-browser action does.
+            assertEquals(query, 1, handoffs)
             session.close()
         }
+    }
+
+    @Test fun bangHandoffThatNoBrowserAcceptsKeepsTheSheetOpen() = withTextProvider(com.snipsearch.search.BuiltInProviders.DUCKDUCKGO) {
+        val context = object : ContextWrapper(app) {
+            override fun startActivity(intent: Intent) { throw ActivityNotFoundException() }
+        }
+        var handoffs = 0
+        val session = TextSearchSession(context, cookies = immediateCookies(), online = { true }, clock = { 1_000L }, onHandoff = { handoffs++ })
+        session.submit("cats !g")
+        val web = requireNotNull(session.webView)
+        val client = shadowOf(web).webViewClient
+        assertTrue(client.shouldOverrideUrlLoading(web, request(gesture = false, uri = Uri.parse("https://www.google.com/search?q=cats"))))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(session.isOpen)
+        assertSame(web, session.webView)
+        assertFalse(shadowOf(web).wasDestroyCalled())
+        assertEquals(0, handoffs)
+        session.close()
+    }
+
+    @Test fun clickedOpaqueRedirectSurvivesAHopThatCannotOpen() = withTextProvider(com.snipsearch.search.BuiltInProviders.BRAVE) {
+        val launches = mutableListOf<Intent>()
+        val context = object : ContextWrapper(app) {
+            override fun startActivity(intent: Intent) { launches += intent }
+        }
+        val session = TextSearchSession(context, cookies = immediateCookies(), online = { true }, clock = { 1_000L })
+        session.submit("SnipSearch")
+        val web = requireNotNull(session.webView)
+        val client = shadowOf(web).webViewClient
+        val go = Uri.parse("https://search.brave.com/go/v1/AfTsUFG1nU0taxCklAFWgPZwqDvPROnFROF9YeJwAGJ2Jm4dsDD1Du")
+        assertFalse(client.shouldOverrideUrlLoading(web, request(gesture = true, uri = go)))
+        assertTrue(client.shouldOverrideUrlLoading(web, request(gesture = false, uri = Uri.parse("intent://app#Intent;end"))))
+        assertTrue(launches.isEmpty())
+        assertTrue(client.shouldOverrideUrlLoading(web, request(gesture = false, uri = clicked)))
+        assertEquals(clicked, launches.single().data)
+        session.close()
     }
 
     @Test fun braveBangRedirectOpensExternallyOnceAndPreservesGoProtection() = withTextProvider(com.snipsearch.search.BuiltInProviders.BRAVE) {
@@ -480,9 +519,12 @@ class BrowserLinkLauncherTest {
                     val web = requireNotNull(session.webView)
                     val client = shadowOf(web).webViewClient
                     assertTrue(unsafe, client.shouldOverrideUrlLoading(web, request(gesture = false, uri = Uri.parse(unsafe))))
-                    // Consumed by the rejected target: a follow-up safe redirect without a gesture is also blocked.
-                    assertTrue(unsafe, client.shouldOverrideUrlLoading(web, request(gesture = false, uri = google)))
                     assertTrue(unsafe, launches.isEmpty())
+                    // A hop that cannot open leaves the arm for the bang's real destination, which opens once.
+                    assertTrue(unsafe, client.shouldOverrideUrlLoading(web, request(gesture = false, uri = google)))
+                    assertEquals(unsafe, 1, launches.size)
+                    assertTrue(unsafe, client.shouldOverrideUrlLoading(web, request(gesture = false, uri = google)))
+                    assertEquals(unsafe, 1, launches.size)
                     session.close()
                 }
                 // Non-GET, expired, superseded, clicked-away, and strict-cookie-cleared arms never open externally.
