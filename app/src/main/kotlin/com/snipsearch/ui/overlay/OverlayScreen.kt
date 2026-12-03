@@ -117,7 +117,7 @@ internal fun OverlayScreen(
     var cropScanId by remember { mutableLongStateOf(0L) }
     // Scan each locked crop once; reopening it after the visual pane keeps that scan's result.
     var scannedCrop by remember { mutableStateOf<LockedCrop?>(null) }
-    val search = rememberTextSearchSession()
+    val search = rememberTextSearchSession(onHandoff = onDismiss)
     val visual = remember(sessionContext) { VisualSearchSession(sessionContext, onDismiss = onDismiss) }
 
     DisposableEffect(visual) {
