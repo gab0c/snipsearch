@@ -37,6 +37,19 @@ internal object BrowserLinkLauncher {
             }
     }
 
+    /** Search whose network request must run under the external browser's app permissions. */
+    fun openSearch(context: Context, uri: Uri): Boolean {
+        if (uri.scheme != "https" && uri.scheme != "http") return false
+        val intent = Intent(Intent.ACTION_VIEW, uri)
+            .addCategory(Intent.CATEGORY_BROWSABLE)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try { context.startActivity(intent); return true }
+        catch (_: ActivityNotFoundException) { }
+        catch (_: SecurityException) { }
+        Toast.makeText(context, R.string.overlay_no_action_app, Toast.LENGTH_SHORT).show()
+        return false
+    }
+
     fun open(context: Context, uri: Uri): Boolean {
         val tab = intent(context, uri) ?: return false
         try { context.startActivity(tab); return true }

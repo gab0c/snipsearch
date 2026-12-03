@@ -58,6 +58,15 @@ sealed interface UploadBridgeState {
 
 /** Immediate outcome returned by [WebViewFormUploadBridge.submit]. */
 sealed interface UploadSubmissionResult {
+    /** Accepted in RAM, awaiting asynchronous cookie authorization; no bootstrap loaded yet. */
+    data class Pending(
+        val submissionId: Long,
+        val originUrl: String,
+        val endpointUrl: String,
+        val encodedByteCount: Int,
+    ) : UploadSubmissionResult
+
+    /** The bootstrap has actually been handed to WebView. POST completion is asynchronous. */
     data class Dispatched(
         val submissionId: Long,
         val originUrl: String,

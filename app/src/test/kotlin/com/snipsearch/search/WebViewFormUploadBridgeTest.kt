@@ -31,9 +31,25 @@ class WebViewFormUploadBridgeTest {
     private val origin = "https://lens.google.com"
     private val endpoint = "https://lens.google.com/v3/upload"
 
+    private fun immediateCookieManager(strict: () -> Boolean = { false }): CookieSessionManager {
+        var lastUse = 1_000L
+        return CookieSessionManager(
+            backend = object : CookieSessionManager.Backend {
+                override fun remove(done: () -> Unit) = done()
+                override fun seed(origin: String, done: (Boolean) -> Unit) = done(true)
+                override fun clearStorage() {}
+            },
+            strict = strict,
+            ttlMillis = { 30 * 60_000L },
+            readLastUse = { lastUse },
+            writeLastUse = { lastUse = it },
+            now = { 1_500L },
+        )
+    }
+
     @Test
     fun warmHardensWebViewLoadsNothingAndBlocksRequestsUntilExplicitSubmit() {
-        val bridge = WebViewFormUploadBridge(context, isNetworkAvailable = { true })
+        val bridge = WebViewFormUploadBridge(context, isNetworkAvailable = { true }, cookieSessionManager = { immediateCookieManager() })
         try {
             assertTrue(bridge.warm())
             assertEquals(UploadBridgeState.Idle, bridge.state)
@@ -70,6 +86,7 @@ class WebViewFormUploadBridgeTest {
             isNetworkAvailable = { true },
             onExternalNavigation = { uri -> externalLaunches += uri; true },
             onStateChanged = { states += it },
+            cookieSessionManager = { immediateCookieManager() },
         )
         val bitmap = Bitmap.createBitmap(20, 20, Bitmap.Config.ARGB_8888).apply {
             eraseColor(Color.GREEN)
@@ -202,7 +219,8 @@ class WebViewFormUploadBridgeTest {
                     cancelBridge.cancelActiveSubmission()
                     UploadEncodedImage(backingCancel, format, 12, 12)
                 },
-            )
+            cookieSessionManager = { immediateCookieManager() },
+        )
             val cancelResult = cancelBridge.submit(basicRequest(), bitmap)
             assertEquals(UploadSubmissionResult.Failed(UploadFailureReason.SUBMISSION_CANCELLED), cancelResult)
             assertTrue(backingCancel.all { it == 0.toByte() })
@@ -220,7 +238,8 @@ class WebViewFormUploadBridgeTest {
                     closeBridge.close()
                     UploadEncodedImage(backingClose, format, 12, 12)
                 },
-            )
+            cookieSessionManager = { immediateCookieManager() },
+        )
             val closeResult = closeBridge.submit(basicRequest(), bitmap)
             assertEquals(UploadSubmissionResult.Failed(UploadFailureReason.CLOSED), closeResult)
             assertTrue(backingClose.all { it == 0.toByte() })
@@ -243,7 +262,8 @@ class WebViewFormUploadBridgeTest {
                         cancelBridge.cancelActiveSubmission()
                     }
                 },
-            )
+            cookieSessionManager = { immediateCookieManager() },
+        )
 
             assertEquals(
                 UploadSubmissionResult.Failed(UploadFailureReason.SUBMISSION_CANCELLED),
@@ -267,7 +287,8 @@ class WebViewFormUploadBridgeTest {
                 onStateChanged = { state ->
                     if (state is UploadBridgeState.BootstrapPending) closeBridge.close()
                 },
-            )
+            cookieSessionManager = { immediateCookieManager() },
+        )
 
             assertEquals(
                 UploadSubmissionResult.Failed(UploadFailureReason.CLOSED),
@@ -299,6 +320,7 @@ class WebViewFormUploadBridgeTest {
                     replacementResult = bridge.submit(basicRequest(), bitmap)
                 }
             },
+            cookieSessionManager = { immediateCookieManager() },
         )
         try {
             assertEquals(
@@ -329,7 +351,7 @@ class WebViewFormUploadBridgeTest {
 
     @Test
     fun rapidResubmitCancelAndCloseLifecycleScrubsBlobsAndDestroysWebView() {
-        val bridge = WebViewFormUploadBridge(context, isNetworkAvailable = { true })
+        val bridge = WebViewFormUploadBridge(context, isNetworkAvailable = { true }, cookieSessionManager = { immediateCookieManager() })
         val bitmap = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
         try {
             val first = bridge.submit(basicRequest(), bitmap) as UploadSubmissionResult.Dispatched
@@ -382,6 +404,7 @@ class WebViewFormUploadBridgeTest {
             context = context,
             isNetworkAvailable = { false },
             createWebView = { constructed = true; WebView(context) },
+            cookieSessionManager = { immediateCookieManager() },
         )
         val bitmap = Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888)
         try {
@@ -395,7 +418,8 @@ class WebViewFormUploadBridgeTest {
                 context = context,
                 isNetworkAvailable = { true },
                 createWebView = { throw IllegalStateException("WebView missing") },
-            )
+            cookieSessionManager = { immediateCookieManager() },
+        )
             assertFalse(brokenWebViewBridge.warm())
             assertEquals(
                 UploadSubmissionResult.Failed(UploadFailureReason.WEBVIEW_UNAVAILABLE),
@@ -404,7 +428,7 @@ class WebViewFormUploadBridgeTest {
             assertEquals(UploadBridgeState.Failed(UploadFailureReason.WEBVIEW_UNAVAILABLE), brokenWebViewBridge.state)
             brokenWebViewBridge.close()
 
-            val errorBridge = WebViewFormUploadBridge(context, isNetworkAvailable = { true })
+            val errorBridge = WebViewFormUploadBridge(context, isNetworkAvailable = { true }, cookieSessionManager = { immediateCookieManager() })
             assertTrue(errorBridge.submit(basicRequest(), bitmap) is UploadSubmissionResult.Dispatched)
             var web: WebView? = null
             errorBridge.inspectWebView { web = it }
@@ -417,7 +441,7 @@ class WebViewFormUploadBridgeTest {
             assertEquals(403, shadowOf(w).webViewClient.shouldInterceptRequest(w, request(blobUrl, method = "GET", mainFrame = false))?.statusCode)
 
             // Invalid requests fail cleanly before creating WebView.
-            val invalidBridge = WebViewFormUploadBridge(context, isNetworkAvailable = { true })
+            val invalidBridge = WebViewFormUploadBridge(context, isNetworkAvailable = { true }, cookieSessionManager = { immediateCookieManager() })
             assertEquals(
                 UploadSubmissionResult.Failed(UploadFailureReason.INVALID_REQUEST),
                 invalidBridge.submit(
@@ -509,6 +533,87 @@ class WebViewFormUploadBridgeTest {
         fileFormFieldName = "encoded_image",
     )
 
+    @Test fun refusedSeedScrubsPayloadAndCannotReplayOnStrictHide() {
+        val callbacks = ArrayDeque<(Boolean) -> Unit>()
+        var last = 1000L
+        val manager = CookieSessionManager(object : CookieSessionManager.Backend {
+            override fun remove(done: () -> Unit) = done()
+            override fun clearStorage() {}
+            override fun seed(origin: String, done: (Boolean) -> Unit) { callbacks.add(done) }
+        }, { true }, { 60000L }, { last }, { last = it }, { 1500L })
+        val bytes = byteArrayOf(1, 2, 3)
+        val bridge = WebViewFormUploadBridge(context, isNetworkAvailable = { true }, cookieSessionManager = { manager },
+            imageEncoder = UploadImageEncoder { _, _, format, _ -> UploadEncodedImage(bytes, format, 8, 8) })
+        val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        try {
+            bridge.submit(UploadFormRequest(origin, endpoint, "encoded_image"), bitmap)
+            callbacks.removeFirst()(false)
+            assertEquals(UploadBridgeState.Failed(UploadFailureReason.LOAD_ERROR), bridge.state)
+            assertFalse(bridge.hasActiveBlob())
+            assertTrue(bytes.all { it == 0.toByte() })
+            manager.onHide()
+            assertTrue(callbacks.isEmpty())
+        } finally { bridge.close(); bitmap.recycle() }
+    }
+
+    @Test fun strictPauseDuringBootstrapFailsAndScrubsWithoutRepeatingPost() {
+        val manager = immediateCookieManager { true }
+        val bridge = WebViewFormUploadBridge(context, isNetworkAvailable = { true }, cookieSessionManager = { manager })
+        val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        try {
+            bridge.submit(UploadFormRequest(origin, endpoint, "encoded_image"), bitmap)
+            assertTrue(bridge.hasActiveBlob())
+            manager.onHide()
+            assertEquals(UploadBridgeState.Failed(UploadFailureReason.LOAD_ERROR), bridge.state)
+            assertFalse(bridge.hasActiveBlob())
+            assertEquals(403, bridge.handleInterceptRequest(request(endpoint, "POST", mainFrame = true))?.statusCode)
+        } finally { bridge.close(); bitmap.recycle() }
+    }
+
+    @Test fun explicitClearDuringBootstrapReportsIdleWithoutTransientLoadError() {
+        for (strict in listOf(false, true)) {
+            val manager = immediateCookieManager { strict }
+            val states = mutableListOf<UploadBridgeState>()
+            val bridge = WebViewFormUploadBridge(context, isNetworkAvailable = { true },
+                onStateChanged = { states += it }, cookieSessionManager = { manager })
+            val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+            try {
+                bridge.submit(UploadFormRequest(origin, endpoint, "encoded_image"), bitmap)
+                shadowOf(android.os.Looper.getMainLooper()).idle()
+                assertTrue(bridge.hasActiveBlob())
+                states.clear()
+                manager.clearSession()
+                shadowOf(android.os.Looper.getMainLooper()).idle()
+                assertEquals(UploadBridgeState.Idle, bridge.state)
+                assertEquals("strict=$strict", listOf<UploadBridgeState>(UploadBridgeState.Idle), states)
+                assertFalse(bridge.hasActiveBlob())
+                assertEquals(403, bridge.handleInterceptRequest(request(endpoint, "POST", mainFrame = true))?.statusCode)
+            } finally { bridge.close(); bitmap.recycle() }
+        }
+    }
+
+    @Test fun closeOrCancelFromACleanupInsideAuthorizationIsNotReportedPending() {
+        for (cancelOnly in listOf(false, true)) {
+            // A never-used or expired jar makes authorize wipe first, revoking other owners.
+            val manager = CookieSessionManager(object : CookieSessionManager.Backend {
+                override fun remove(done: () -> Unit) = done()
+                override fun seed(origin: String, done: (Boolean) -> Unit) = done(true)
+                override fun clearStorage() {}
+            }, { false }, { 30 * 60_000L }, { 0L }, {}, { 1_500L })
+            lateinit var bridge: WebViewFormUploadBridge
+            manager.register({}, {}, onRevoke = { if (cancelOnly) bridge.cancelActiveSubmission() else bridge.close() })
+            bridge = WebViewFormUploadBridge(context, isNetworkAvailable = { true }, cookieSessionManager = { manager })
+            val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+            try {
+                val result = bridge.submit(UploadFormRequest(origin, endpoint, "encoded_image"), bitmap)
+                assertEquals("cancelOnly=$cancelOnly", UploadSubmissionResult.Failed(
+                    if (cancelOnly) UploadFailureReason.SUBMISSION_CANCELLED else UploadFailureReason.CLOSED), result)
+                assertFalse(bridge.hasActiveBlob())
+                assertEquals(403, bridge.handleInterceptRequest(request(endpoint, "POST", mainFrame = true))?.statusCode)
+            } finally { bridge.close(); bitmap.recycle() }
+        }
+    }
+
     private fun extractBlobUrl(html: String): String {
         val match = Regex("""fetch\("([^"]+)"""").find(html)
         assertNotNull("Expected fetch URL in bootstrap HTML", match)
@@ -528,6 +633,366 @@ class WebViewFormUploadBridgeTest {
         override fun hasGesture(): Boolean = gesture
         override fun getMethod(): String = method
         override fun getRequestHeaders(): Map<String, String> = headers
+    }
+
+    @Test
+    fun submitDefersDispatchAndBlocksInterceptUntilCookieAuthorizationCompletes() {
+        val pendingRemove = ArrayDeque<() -> Unit>()
+        val pendingSeed = ArrayDeque<(Boolean) -> Unit>()
+        var lastUse = 1_000L
+        val manager = CookieSessionManager(
+            backend = object : CookieSessionManager.Backend {
+                override fun remove(done: () -> Unit) { pendingRemove.addLast(done) }
+                override fun seed(origin: String, done: (Boolean) -> Unit) { pendingSeed.addLast(done) }
+                override fun clearStorage() {}
+            },
+            strict = { false },
+            ttlMillis = { 30 * 60_000L },
+            readLastUse = { lastUse },
+            writeLastUse = { lastUse = it },
+            now = { 1_500L },
+        )
+        val bridge = WebViewFormUploadBridge(
+            context,
+            isNetworkAvailable = { true },
+            cookieSessionManager = { manager },
+        )
+        try {
+            val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+            val result = bridge.submit(UploadFormRequest(origin, endpoint, "encoded_image"), bitmap)
+            assertTrue(result is UploadSubmissionResult.Pending)
+            assertTrue(bridge.state is UploadBridgeState.BootstrapPending)
+            var captured: WebView? = null
+            bridge.inspectWebView { captured = it }
+            val web = requireNotNull(captured)
+            assertTrue(web.settings.blockNetworkLoads)
+            assertNull(shadowOf(web).lastLoadDataWithBaseURL)
+            assertEquals(403, bridge.handleInterceptRequest(request(endpoint, "POST", mainFrame = true))?.statusCode)
+            assertTrue(bridge.handleOverrideUrlLoading(request(endpoint, "POST", mainFrame = true)))
+
+            while (pendingRemove.isNotEmpty()) pendingRemove.removeFirst().invoke()
+            assertEquals(1, pendingSeed.size)
+            pendingSeed.removeFirst().invoke(true)
+
+            assertFalse(web.settings.blockNetworkLoads)
+            assertNotNull(shadowOf(web).lastLoadDataWithBaseURL)
+        } finally {
+            bridge.close()
+        }
+    }
+
+    @Test
+    fun twoViewStrictHidePausesVisualAndClearSessionRevokesAndScrubs() {
+        val pendingRemove = ArrayDeque<() -> Unit>()
+        val pendingSeed = ArrayDeque<(Boolean) -> Unit>()
+        var lastUse = 1_000L
+        val manager = CookieSessionManager(
+            backend = object : CookieSessionManager.Backend {
+                override fun remove(done: () -> Unit) { pendingRemove.addLast(done) }
+                override fun seed(origin: String, done: (Boolean) -> Unit) { pendingSeed.addLast(done) }
+                override fun clearStorage() {}
+            },
+            strict = { true },
+            ttlMillis = { 30 * 60_000L },
+            readLastUse = { lastUse },
+            writeLastUse = { lastUse = it },
+            now = { 1_500L },
+        )
+        val textSession = manager.register(block = {}, clearCache = {}, unblock = {})
+        val bridge = WebViewFormUploadBridge(
+            context,
+            isNetworkAvailable = { true },
+            cookieSessionManager = { manager },
+        )
+        try {
+            val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+            bridge.submit(UploadFormRequest(origin, endpoint, "encoded_image"), bitmap)
+            while (pendingRemove.isNotEmpty()) pendingRemove.removeFirst().invoke()
+            while (pendingSeed.isNotEmpty()) pendingSeed.removeFirst().invoke(true)
+
+            var captured: WebView? = null
+            bridge.inspectWebView { captured = it }
+            val web = requireNotNull(captured)
+            val initialLoad = shadowOf(web).lastLoadDataWithBaseURL
+            assertNotNull(initialLoad)
+            assertFalse(web.settings.blockNetworkLoads)
+            // Completed form submission can resume its page without repeating the upload.
+            bridge.handleInterceptRequest(request(extractBlobUrl(initialLoad!!.data), "GET", mainFrame = false))?.data?.close()
+            assertNull(bridge.handleInterceptRequest(request(endpoint, "POST", mainFrame = true)))
+
+            textSession.close()
+            assertTrue(web.settings.blockNetworkLoads)
+            assertEquals(403, bridge.handleInterceptRequest(request(endpoint, "POST", mainFrame = true))?.statusCode)
+
+            while (pendingRemove.isNotEmpty()) pendingRemove.removeFirst().invoke()
+            while (pendingSeed.isNotEmpty()) pendingSeed.removeFirst().invoke(true)
+            assertFalse(web.settings.blockNetworkLoads)
+            assertSame(initialLoad, shadowOf(web).lastLoadDataWithBaseURL)
+
+            manager.clearSession()
+            assertEquals(UploadBridgeState.Idle, bridge.state)
+            assertFalse(bridge.hasActiveBlob())
+            assertTrue(web.settings.blockNetworkLoads)
+            assertEquals(403, bridge.handleInterceptRequest(request(endpoint, "POST", mainFrame = true))?.statusCode)
+        } finally {
+            bridge.close()
+        }
+    }
+
+    @Test
+    fun staleCookieCallbackAfterCancelCannotUpload() {
+        val pendingSeed = ArrayDeque<(Boolean) -> Unit>()
+        var lastUse = 1_000L
+        val manager = CookieSessionManager(
+            backend = object : CookieSessionManager.Backend {
+                override fun remove(done: () -> Unit) = done()
+                override fun seed(origin: String, done: (Boolean) -> Unit) { pendingSeed.addLast(done) }
+                override fun clearStorage() {}
+            },
+            strict = { false },
+            ttlMillis = { 30 * 60_000L },
+            readLastUse = { lastUse },
+            writeLastUse = { lastUse = it },
+            now = { 1_500L },
+        )
+        val bridge = WebViewFormUploadBridge(
+            context,
+            isNetworkAvailable = { true },
+            cookieSessionManager = { manager },
+        )
+        try {
+            val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+            bridge.submit(UploadFormRequest(origin, endpoint, "encoded_image"), bitmap)
+            bridge.cancelActiveSubmission()
+            assertEquals(1, pendingSeed.size)
+            pendingSeed.removeFirst().invoke(true)
+
+            var captured: WebView? = null
+            bridge.inspectWebView { captured = it }
+            val web = requireNotNull(captured)
+            assertNull(shadowOf(web).lastLoadDataWithBaseURL)
+            assertTrue(web.settings.blockNetworkLoads)
+            assertEquals(UploadBridgeState.Idle, bridge.state)
+        } finally {
+            bridge.close()
+        }
+    }
+
+    @Test
+    fun offlineDuringDelayedSeedFailsAndScrubs() {
+        val pendingSeed = ArrayDeque<(Boolean) -> Unit>()
+        var online = true
+        var lastUse = 1_000L
+        val manager = CookieSessionManager(
+            backend = object : CookieSessionManager.Backend {
+                override fun remove(done: () -> Unit) = done()
+                override fun seed(origin: String, done: (Boolean) -> Unit) { pendingSeed.addLast(done) }
+                override fun clearStorage() {}
+            },
+            strict = { false },
+            ttlMillis = { 30 * 60_000L },
+            readLastUse = { lastUse },
+            writeLastUse = { lastUse = it },
+            now = { 1_500L },
+        )
+        val bridge = WebViewFormUploadBridge(
+            context,
+            isNetworkAvailable = { online },
+            cookieSessionManager = { manager },
+        )
+        try {
+            val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+            bridge.submit(UploadFormRequest(origin, endpoint, "encoded_image"), bitmap)
+            online = false
+            pendingSeed.removeFirst().invoke(true)
+
+            assertEquals(UploadBridgeState.Failed(UploadFailureReason.OFFLINE), bridge.state)
+            assertFalse(bridge.hasActiveBlob())
+            var captured: WebView? = null
+            bridge.inspectWebView { captured = it }
+            assertNull(shadowOf(requireNotNull(captured)).lastLoadDataWithBaseURL)
+        } finally {
+            bridge.close()
+        }
+    }
+
+    @Test
+    fun closeWithoutWarmCallsManagerOnHide() {
+        var removeCalls = 0
+        var lastUse = 1_000L
+        val manager = CookieSessionManager(
+            backend = object : CookieSessionManager.Backend {
+                override fun remove(done: () -> Unit) { removeCalls++; done() }
+                override fun seed(origin: String, done: (Boolean) -> Unit) = done(true)
+                override fun clearStorage() {}
+            },
+            strict = { true },
+            ttlMillis = { 30 * 60_000L },
+            readLastUse = { lastUse },
+            writeLastUse = { lastUse = it },
+            now = { 1_500L },
+        )
+        val bridge = WebViewFormUploadBridge(
+            context,
+            isNetworkAvailable = { true },
+            cookieSessionManager = { manager },
+        )
+        bridge.close()
+        assertEquals(1, removeCalls)
+    }
+
+    @Test
+    fun freshManagerFirstSubmitDispatchesBootstrap() {
+        val pendingRemove = ArrayDeque<() -> Unit>()
+        val pendingSeed = ArrayDeque<(Boolean) -> Unit>()
+        var lastUse = 0L
+        val manager = CookieSessionManager(
+            backend = object : CookieSessionManager.Backend {
+                override fun remove(done: () -> Unit) { pendingRemove.addLast(done) }
+                override fun seed(origin: String, done: (Boolean) -> Unit) { pendingSeed.addLast(done) }
+                override fun clearStorage() {}
+            },
+            strict = { false },
+            ttlMillis = { 30 * 60_000L },
+            readLastUse = { lastUse },
+            writeLastUse = { lastUse = it },
+            now = { 5_000L },
+        )
+        val bridge = WebViewFormUploadBridge(
+            context,
+            isNetworkAvailable = { true },
+            cookieSessionManager = { manager },
+        )
+        try {
+            val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+            val result = bridge.submit(UploadFormRequest(origin, endpoint, "encoded_image"), bitmap)
+            assertTrue(result is UploadSubmissionResult.Pending)
+            assertTrue(bridge.hasActiveBlob())
+
+            assertEquals(1, pendingRemove.size)
+            pendingRemove.removeFirst().invoke()
+            assertEquals(1, pendingSeed.size)
+            pendingSeed.removeFirst().invoke(true)
+
+            var captured: WebView? = null
+            bridge.inspectWebView { captured = it }
+            val web = requireNotNull(captured)
+            assertFalse(web.settings.blockNetworkLoads)
+            assertNotNull(shadowOf(web).lastLoadDataWithBaseURL)
+            assertTrue(bridge.hasActiveBlob())
+        } finally {
+            bridge.close()
+        }
+    }
+
+    @Test
+    fun expiredIdleSubmitDispatchesBootstrap() {
+        val pendingRemove = ArrayDeque<() -> Unit>()
+        val pendingSeed = ArrayDeque<(Boolean) -> Unit>()
+        var lastUse = 1_000L
+        var currentTime = 1_500L
+        val manager = CookieSessionManager(
+            backend = object : CookieSessionManager.Backend {
+                override fun remove(done: () -> Unit) { pendingRemove.addLast(done) }
+                override fun seed(origin: String, done: (Boolean) -> Unit) { pendingSeed.addLast(done) }
+                override fun clearStorage() {}
+            },
+            strict = { false },
+            ttlMillis = { 30 * 60_000L },
+            readLastUse = { lastUse },
+            writeLastUse = { lastUse = it },
+            now = { currentTime },
+        )
+        val bridge = WebViewFormUploadBridge(
+            context,
+            isNetworkAvailable = { true },
+            cookieSessionManager = { manager },
+        )
+        try {
+            val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+            bridge.submit(UploadFormRequest(origin, endpoint, "encoded_image"), bitmap)
+            while (pendingRemove.isNotEmpty()) pendingRemove.removeFirst().invoke()
+            while (pendingSeed.isNotEmpty()) pendingSeed.removeFirst().invoke(true)
+
+            bridge.close()
+            currentTime += 31 * 60_000L
+
+            val secondBridge = WebViewFormUploadBridge(
+                context,
+                isNetworkAvailable = { true },
+                cookieSessionManager = { manager },
+            )
+            try {
+                val second = secondBridge.submit(UploadFormRequest(origin, endpoint, "encoded_image"), bitmap)
+                assertTrue(second is UploadSubmissionResult.Pending)
+                assertTrue(secondBridge.hasActiveBlob())
+
+                assertEquals(1, pendingRemove.size)
+                pendingRemove.removeFirst().invoke()
+                assertEquals(1, pendingSeed.size)
+                pendingSeed.removeFirst().invoke(true)
+
+                var captured: WebView? = null
+                secondBridge.inspectWebView { captured = it }
+                val web = requireNotNull(captured)
+                assertFalse(web.settings.blockNetworkLoads)
+                assertNotNull(shadowOf(web).lastLoadDataWithBaseURL)
+            } finally {
+                secondBridge.close()
+            }
+        } finally {
+            bridge.close()
+        }
+    }
+
+    @org.robolectric.annotation.LooperMode(org.robolectric.annotation.LooperMode.Mode.PAUSED)
+    @Test fun workerCloseStillRunsStrictCleanupOnMainForWarmAndColdBridges() {
+        for (warm in listOf(false, true)) {
+            var removals = 0
+            var storageClears = 0
+            val manager = CookieSessionManager(object : CookieSessionManager.Backend {
+                override fun remove(done: () -> Unit) {
+                    assertSame(android.os.Looper.getMainLooper(), android.os.Looper.myLooper())
+                    removals++
+                    done()
+                }
+                override fun seed(origin: String, done: (Boolean) -> Unit) = done(true)
+                override fun clearStorage() { storageClears++ }
+            }, { true }, { 60_000L }, { 1_000L }, {}, { 1_500L })
+            val bridge = WebViewFormUploadBridge(context, isNetworkAvailable = { true }, cookieSessionManager = { manager })
+            if (warm) assertTrue(bridge.warm())
+            var web: WebView? = null
+            bridge.inspectWebView { web = it }
+            var failure: Throwable? = null
+            Thread { try { bridge.close() } catch (t: Throwable) { failure = t } }.apply { start(); join() }
+            assertNull(failure)
+            assertFalse(bridge.hasActiveBlob())
+            assertEquals(UploadBridgeState.Closed, bridge.state)
+            shadowOf(android.os.Looper.getMainLooper()).idle()
+            assertEquals(1, removals)
+            assertEquals(1, storageClears)
+            web?.let { assertTrue(shadowOf(it).wasDestroyCalled()) }
+        }
+    }
+
+    @Test fun uiOperationsRejectWorkerCallsBeforeCreatingAWebView() {
+        var creations = 0
+        val bridge = WebViewFormUploadBridge(context, createWebView = { creations++; WebView(context) })
+        val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        val failures = mutableListOf<Throwable>()
+        Thread {
+            for (operation in listOf<() -> Unit>({ bridge.warm() },
+                { bridge.submit(UploadFormRequest(origin, endpoint, "encoded_image"), bitmap) },
+                { bridge.cancelActiveSubmission() })) {
+                try { operation() } catch (failure: Throwable) { failures += failure }
+            }
+        }.apply { start(); join() }
+        assertEquals(3, failures.size)
+        assertTrue(failures.all { it is IllegalStateException })
+        assertEquals(0, creations)
+        assertFalse(bridge.hasActiveBlob())
+        bridge.close()
+        bitmap.recycle()
     }
 
     private fun snapshotDir(dir: File): List<String> =

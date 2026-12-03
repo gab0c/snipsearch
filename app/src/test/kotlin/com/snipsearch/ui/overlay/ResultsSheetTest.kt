@@ -42,10 +42,10 @@ class ResultsSheetTest {
             return true
         }
     }
-    private class Fixture(online: Boolean = true) {
+    private class Fixture(webAvailable: Boolean = true) {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         val page = Page(activity)
-        val session = TextSearchSession(activity, online = { online }, createWebView = { page })
+        val session = TextSearchSession(activity, cookies = immediateCookies(), online = { true }, createWebView = { if (webAvailable) page else error("Unavailable") })
         var dismissals = 0
         val sheet: ResultsSheet
         private var time = 1000L
@@ -69,6 +69,39 @@ class ResultsSheetTest {
             event.recycle()
         }
         fun idle() { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300)) }
+    }
+
+    @Test fun clearButtonReceivesHeaderTapAndRevokesPageWithoutReload() {
+        val f = Fixture()
+        val column = f.sheet.getChildAt(0) as android.view.ViewGroup
+        val header = column.getChildAt(0) as android.view.ViewGroup
+        val clear = header.getChildAt(1)
+        assertTrue(clear.isEnabled)
+        val x = (clear.left + clear.right) / 2f
+        val y = f.sheet.sheetOffset + header.height / 2f
+        f.touch(MotionEvent.ACTION_DOWN, y, x)
+        f.touch(MotionEvent.ACTION_UP, y, x)
+        f.idle() // View posts touch-triggered performClick on the main looper.
+        assertTrue(f.page.settings.blockNetworkLoads)
+        assertEquals(1, f.page.loads)
+        assertEquals(ResultsPaneMode.REDUCED, f.sheet.mode)
+        f.session.close()
+    }
+
+    @Test fun clearIsAThemeTintedIconWithItsLabelAndFullTouchTarget() {
+        val f = Fixture()
+        val column = f.sheet.getChildAt(0) as android.view.ViewGroup
+        val header = column.getChildAt(0) as android.view.ViewGroup
+        val clear = header.getChildAt(1) as android.widget.ImageButton
+        assertEquals(f.activity.getString(com.snipsearch.R.string.privacy_clear_session), clear.contentDescription)
+        assertEquals(com.snipsearch.R.drawable.ic_clear_session, shadowOf(clear.drawable).createdFromResId)
+        val density = f.activity.resources.displayMetrics.density
+        assertTrue(clear.width >= (48 * density).toInt() - 1 && clear.height >= (48 * density).toInt() - 1)
+        f.sheet.updateContent(0xff101010.toInt(), 0xffeeeeee.toInt(), 0xff336699.toInt())
+        assertEquals(0xff336699.toInt(), clear.imageTintList?.defaultColor)
+        f.sheet.updateContent(0xffffffff.toInt(), 0xff000000.toInt(), 0xffaa3300.toInt())
+        assertEquals(0xffaa3300.toInt(), clear.imageTintList?.defaultColor)
+        f.session.close()
     }
 
     @Test fun reducedTapReachesPageBeforeExpansionAndDoesNotReload() {
@@ -181,8 +214,27 @@ class ResultsSheetTest {
         assertEquals(480f, f.sheet.sheetOffset, .01f)
     }
 
-    @Test fun offlinePaneHasFallbackAndCanDismissWithoutAWebView() {
-        val f = Fixture(online = false)
+    @Test fun fallbackBroomEndsTheSearchWithoutDismissingAndLeavesNothingToLaunch() {
+        val f = Fixture(webAvailable = false)
+        val column = f.sheet.getChildAt(0) as android.view.ViewGroup
+        val header = column.getChildAt(0) as android.view.ViewGroup
+        val clear = header.getChildAt(1)
+        assertTrue(f.session.isOpen)
+        assertTrue(clear.isEnabled)
+        assertTrue(clear.performClick())
+        f.idle()
+        assertFalse(f.session.isOpen)
+        assertNull(f.session.target)
+        // Selection is kept: Clear ends the search but does not dismiss the overlay.
+        assertEquals(0, f.dismissals)
+        val views = arrayListOf<View>()
+        f.sheet.findViewsWithText(views, "Open in browser", View.FIND_VIEWS_WITH_TEXT)
+        views.forEach { it.performClick() }
+        assertNull(shadowOf(f.activity).nextStartedActivity)
+    }
+
+    @Test fun failurePaneCanDismissWithoutAWebView() {
+        val f = Fixture(webAvailable = false)
         assertNull(f.session.webView)
         f.touch(MotionEvent.ACTION_DOWN, 750f)
         f.touch(MotionEvent.ACTION_MOVE, 900f)

@@ -1,0 +1,158 @@
+package com.snipsearch.ui.settings
+
+import android.content.Context
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getAllSemanticsNodes
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.state.ToggleableState
+import com.snipsearch.R
+import com.snipsearch.search.CookieSessionManager
+import com.snipsearch.search.PrivacyPreferences
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.ConscryptMode
+import org.robolectric.annotation.LooperMode
+import java.time.Duration
+
+@RunWith(RobolectricTestRunner::class)
+@ConscryptMode(ConscryptMode.Mode.OFF)
+@LooperMode(LooperMode.Mode.PAUSED)
+class PrivacySettingsActivityTest {
+    private val context = RuntimeEnvironment.getApplication()
+    private var removals = 0
+
+    @Before fun install() {
+        context.getSharedPreferences("snipsearch_settings", Context.MODE_PRIVATE).edit().clear().commit()
+        val prefs = PrivacyPreferences(context)
+        val manager = CookieSessionManager(object : CookieSessionManager.Backend {
+            override fun remove(done: () -> Unit) { removals++; done() }
+            override fun seed(origin: String, done: (Boolean) -> Unit) = done(true)
+            override fun clearStorage() = Unit
+        }, { prefs.strict }, { prefs.idleMinutes * 60_000L }, { 1L }, {}, { 2L })
+        PrivacySettingsActivity.cookieSessions = { manager }
+    }
+
+    @After fun restore() { PrivacySettingsActivity.cookieSessions = CookieSessionManager::get }
+
+    /**
+     * Compose's frame clock is process-wide and stalls after earlier Robolectric sandboxes, so a
+     * mounted screen may not recompose in the full suite. Every UI check therefore reads a freshly
+     * created activity: settings come from preferences and an unapplied draft from saved state.
+     */
+    @Test fun privacyScreenAppliesChangesWithoutASaveButton() {
+        val controller = Robolectric.buildActivity(PrivacySettingsActivity::class.java).setup().visible()
+        fun fresh(): Pair<PrivacySettingsActivity, List<SemanticsNode>> {
+            controller.recreate()
+            return controller.get().let { it to it.semantics() }
+        }
+        try {
+            var activity = controller.get()
+            val saved = activity.getString(R.string.privacy_ttl_saved)
+            val apply = activity.getString(R.string.privacy_ttl_apply)
+            val prefs = { PrivacyPreferences(controller.get()) }
+            var nodes = activity.semantics()
+            assertFalse(nodes.any { node -> node.texts.any { "Save" in it && "Saved" !in it } })
+            assertEquals("30", nodes.field()!!.editable)
+            assertTrue(nodes.any { it.description == saved })
+            assertEquals(activity.resources.getQuantityString(R.plurals.privacy_ttl_saved_minutes, 30, 30),
+                nodes.field()!!.texts.last())
+
+            // Keystrokes only edit the draft, which survives recreation without being applied.
+            for (text in listOf("4", "45")) activity.type(text)
+            assertEquals(30, prefs().idleMinutes)
+            assertEquals(0, removals)
+            fresh().let { activity = it.first; nodes = it.second }
+            assertEquals("45", nodes.field()!!.editable)
+            assertEquals(activity.getString(R.string.privacy_ttl_unsaved), nodes.field()!!.texts.last())
+            assertEquals(30, prefs().idleMinutes)
+            val checkmark = nodes.single { it.description == apply && SemanticsActions.OnClick in it.config }
+            assertFalse(SemanticsProperties.Disabled in checkmark.config)
+            assertTrue(checkmark.act(SemanticsActions.OnClick))
+            assertEquals(45, prefs().idleMinutes)
+
+            fresh().let { activity = it.first; nodes = it.second }
+            assertEquals("45", nodes.field()!!.editable)
+            assertTrue(nodes.any { it.description == saved })
+            assertFalse(nodes.any { it.description == apply && SemanticsActions.OnClick in it.config &&
+                SemanticsProperties.Disabled !in it.config })
+
+            // An invalid draft disables the checkmark but never blocks switching to Strict.
+            activity.type("0")
+            fresh().let { activity = it.first; nodes = it.second }
+            assertEquals(activity.getString(R.string.privacy_ttl_invalid), nodes.field()!!.texts.last())
+            assertTrue(SemanticsProperties.Disabled in nodes.single { it.description == apply }.config)
+            assertTrue(nodes.strictSwitch().act(SemanticsActions.OnClick))
+            assertTrue(prefs().strict)
+            assertEquals(1, removals)
+
+            fresh().let { activity = it.first; nodes = it.second }
+            assertNull("Strict hides the timeout", nodes.field())
+            assertEquals(ToggleableState.On, nodes.strictSwitch().config[SemanticsProperties.ToggleableState])
+            assertTrue(nodes.strictSwitch().act(SemanticsActions.OnClick))
+            assertFalse(prefs().strict)
+            assertEquals(2, removals)
+
+            // Smart retention returns with the last applied timeout, not the discarded draft.
+            fresh().let { activity = it.first; nodes = it.second }
+            assertEquals("45", nodes.field()!!.editable)
+            assertTrue(nodes.any { it.description == saved })
+            assertTrue(nodes.any { node -> node.texts.contains(activity.getString(R.string.privacy_clear_session)) &&
+                SemanticsActions.OnClick in node.config })
+            assertEquals(45, prefs().idleMinutes)
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    private val SemanticsNode.texts: List<String>
+        get() = config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }
+    private val SemanticsNode.description: String?
+        get() = config.getOrNull(SemanticsProperties.ContentDescription)?.singleOrNull()
+    private val SemanticsNode.editable: String?
+        get() = config.getOrNull(SemanticsProperties.EditableText)?.text
+
+    private fun List<SemanticsNode>.field(): SemanticsNode? = singleOrNull { SemanticsActions.SetText in it.config }
+    private fun List<SemanticsNode>.strictSwitch(): SemanticsNode =
+        single { it.config.getOrNull(SemanticsProperties.Role) == Role.Switch }
+
+    private fun SemanticsNode.act(action: androidx.compose.ui.semantics.SemanticsPropertyKey<androidx.compose.ui.semantics.AccessibilityAction<() -> Boolean>>): Boolean =
+        requireNotNull(config[action].action).invoke()
+
+    /** Robolectric does not deliver IME edits, so type through the field's own change handler. */
+    private fun PrivacySettingsActivity.type(text: String): Boolean {
+        assertTrue(SemanticsActions.SetText in semantics().field()!!.config)
+        model.edit(text)
+        return true
+    }
+
+
+    private fun PrivacySettingsActivity.semantics(): List<SemanticsNode> {
+        repeat(8) {
+            Snapshot.sendApplyNotifications()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(32))
+        }
+        val root = descendants(window.decorView).filterIsInstance<ViewRootForTest>().single()
+        return root.semanticsOwner.getAllSemanticsNodes(true)
+    }
+
+    private fun descendants(view: View): Sequence<View> = sequence {
+        yield(view)
+        if (view is ViewGroup) for (index in 0 until view.childCount) yieldAll(descendants(view.getChildAt(index)))
+    }
+}

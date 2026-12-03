@@ -1,10 +1,12 @@
 package com.snipsearch.ui.settings
 
 import android.os.Bundle
+import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.Button
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Surface
@@ -22,11 +24,14 @@ class SettingsActivity : ComponentActivity() {
         setContent {
             SnipTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    Box(
+                    Column(
                         modifier = Modifier.fillMaxSize().safeDrawingPadding(),
-                        contentAlignment = Alignment.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(text = stringResource(R.string.app_name))
+                        Button(onClick = { startActivity(Intent(this@SettingsActivity, PrivacySettingsActivity::class.java)) }) {
+                            Text(stringResource(R.string.privacy_title))
+                        }
                     }
                 }
             }
