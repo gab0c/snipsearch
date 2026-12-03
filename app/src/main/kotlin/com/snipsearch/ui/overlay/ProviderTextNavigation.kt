@@ -13,11 +13,29 @@ internal enum class ProviderTextNavigation(
     private val destinationParameter: String? = null,
     /** Path prefix of an owned page that only resolves a clicked result by script, like Google's /goto. */
     private val opaqueRedirectPrefix: String? = null,
+    /** Query parameter that carries a search string with !bang shortcuts on this provider. */
+    private val bangQueryParameter: String? = null,
+    /** Whether a leading backslash triggers a direct redirect on this provider (DuckDuckGo). */
+    private val supportsBackslashShortcut: Boolean = false,
 ) {
     GOOGLE("google"),
-    DUCKDUCKGO("duckduckgo", setOf("https://duckduckgo.com", "https://www.duckduckgo.com", "https://links.duckduckgo.com"), "/l", "uddg"),
+    DUCKDUCKGO(
+        providerId = "duckduckgo",
+        origins = setOf("https://duckduckgo.com", "https://www.duckduckgo.com", "https://links.duckduckgo.com"),
+        redirectPath = "/l",
+        destinationParameter = "uddg",
+        bangQueryParameter = "q",
+        supportsBackslashShortcut = true,
+    ),
     // Brave rewrites a tapped result to /go/v1/<token>, whose page decodes it and navigates by script.
-    BRAVE("brave", setOf("https://search.brave.com"), "/redirect", "url", "/go/"),
+    BRAVE(
+        providerId = "brave",
+        origins = setOf("https://search.brave.com"),
+        redirectPath = "/redirect",
+        destinationParameter = "url",
+        opaqueRedirectPrefix = "/go/",
+        bangQueryParameter = "q",
+    ),
     STARTPAGE("startpage", setOf("https://www.startpage.com", "https://startpage.com"));
 
     fun isEmbedded(uri: Uri): Boolean = if (this == GOOGLE) {
@@ -35,6 +53,28 @@ internal enum class ProviderTextNavigation(
     } else {
         val prefix = opaqueRedirectPrefix
         prefix != null && ownsOrigin(uri) && split(uri.toString())?.let { (canonicalPath(it.rawPath) + "/").startsWith(prefix) } == true
+    }
+
+    /**
+     * True when [query] invokes a provider-side bang (or DuckDuckGo backslash) shortcut that may
+     * redirect the main frame off-origin without a user gesture.
+     */
+    fun isBangQuery(query: String): Boolean {
+        if (bangQueryParameter == null) return false
+        if (bangTokenPattern.containsMatchIn(query)) return true
+        if (supportsBackslashShortcut) {
+            val trimmed = query.trim()
+            if (trimmed.startsWith('\\') && trimmed.length > 1) return true
+        }
+        return false
+    }
+
+    /** True when [uri] is an embedded search page on this provider whose query contains a bang. */
+    fun isBangSearchUrl(uri: Uri): Boolean {
+        val parameter = bangQueryParameter ?: return false
+        if (!isEmbedded(uri)) return false
+        val query = formQueryParameter(uri.toString(), parameter) ?: return false
+        return isBangQuery(query)
     }
 
     fun externalTarget(uri: Uri): Uri? {
@@ -73,6 +113,7 @@ internal enum class ProviderTextNavigation(
 
     companion object {
         private val hostPattern = Regex("^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$")
+        private val bangTokenPattern = Regex("(?:^|\\s)![A-Za-z0-9]+(?=\\s|$)")
 
         /** Splits at the first `/`, `?` or `#` after `scheme://`, so a query or fragment never shapes the authority. */
         private fun split(raw: String): Parts? {
@@ -116,6 +157,14 @@ internal enum class ProviderTextNavigation(
             val values = query.split('&').filter { Uri.decode(it.substringBefore('=')) == name }
             val value = values.singleOrNull()?.substringAfter('=', "") ?: return null
             return Uri.decode(value).takeIf(String::isNotEmpty)
+        }
+
+        /** The single form-encoded query value of [name], decoding `+` as a space. */
+        private fun formQueryParameter(raw: String, name: String): String? {
+            val query = split(raw)?.rawQuery ?: return null
+            val values = query.split('&').filter { Uri.decode(it.substringBefore('=')) == name }
+            val value = values.singleOrNull()?.substringAfter('=', "") ?: return null
+            return Uri.decode(value.replace('+', ' ')).takeIf(String::isNotEmpty)
         }
 
         fun forProvider(id: String): ProviderTextNavigation? = entries.firstOrNull { it.providerId == id }

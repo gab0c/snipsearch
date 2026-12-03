@@ -8,6 +8,8 @@ import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
@@ -40,6 +42,7 @@ internal class TextSearchSession(
     private val cookies: CookieSessionManager = CookieSessionManager.get(context),
 ) {
     private val providers = ProviderSelectionStore(context)
+    private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile private var webView: WebView? = null
     private var webPolicy: ProviderTextNavigation? = null
     private var disposed = false
@@ -53,8 +56,12 @@ internal class TextSearchSession(
     var isOpen by mutableStateOf(false); private set
     var failed by mutableStateOf(false); private set
     @Volatile private var authorized = false
-    /** When the user last clicked an opaque Google result redirect; its resolved target may open once. */
+    /** When the user last clicked an opaque result redirect; its resolved target may open once. */
     @Volatile private var redirectArmedAt: Long? = null
+    /** When the user explicitly submitted a bang query; its first off-origin redirect may open once. */
+    @Volatile private var bangRedirectArmedAt: Long? = null
+    /** True when the armed bang came from [submit] (no prior results page to keep open in the sheet). */
+    @Volatile private var bangFromSubmit = false
 
     fun warm() { ProviderTextNavigation.forProvider(providers.textProvider.id)?.let(::warm) }
 
@@ -85,8 +92,9 @@ internal class TextSearchSession(
             settings.javaScriptEnabled = true
             cookieSession = cookies.register(block = {
                 authorized = false
-                // A session clear ends the click that armed an opaque redirect; require a fresh one.
+                // A session clear ends the click or bang submit that armed a redirect; require a fresh one.
                 redirectArmedAt = null
+                clearBangRedirectArm()
                 if (webView === web) {
                     web.settings.blockNetworkLoads = true
                     web.stopLoading()
@@ -115,22 +123,49 @@ internal class TextSearchSession(
                     if (policy.isOpaqueRedirect(request.url)) {
                         // Let the provider resolve a clicked result whose destination is hidden in a token.
                         if (!userClick) return true
+                        clearBangRedirectArm()
                         redirectArmedAt = clock()
                         return false
                     }
                     if (policy.isEmbedded(request.url)) {
-                        if (userClick) redirectArmedAt = null
+                        if (userClick) {
+                            redirectArmedAt = null
+                            if (policy.isBangSearchUrl(request.url)) {
+                                bangRedirectArmedAt = clock()
+                                bangFromSubmit = false
+                            } else {
+                                clearBangRedirectArm()
+                            }
+                        }
                         return false
                     }
-                    val external = policy.externalTarget(request.url) ?: return true
-                    // Only the navigation a clicked opaque redirect resolves to may open without a gesture.
-                    val resolvedRedirect = request.method == "GET" && consumeRedirectArm()
-                    if (userClick || resolvedRedirect) {
-                        BrowserLinkLauncher.open(context, external)
-                        // A script redirect leaves the redirect page loaded; return to the results.
-                        if (resolvedRedirect && view != null && view.canGoBack() &&
-                            view.url?.let { policy.isOpaqueRedirect(Uri.parse(it)) } == true
-                        ) view.goBack()
+                    val external = policy.externalTarget(request.url)
+                    if (userClick) {
+                        redirectArmedAt = null
+                        clearBangRedirectArm()
+                        if (external != null) BrowserLinkLauncher.open(context, external)
+                        return true
+                    }
+                    // Only a clicked opaque redirect or an explicitly submitted bang query may open without a gesture, once.
+                    val resolvedOpaque = request.method == "GET" && consumeRedirectArm()
+                    val fromSubmit = bangFromSubmit
+                    val resolvedBang = !resolvedOpaque && request.method == "GET" && consumeBangRedirectArm()
+                    if (!resolvedOpaque && !resolvedBang) {
+                        clearBangRedirectArm()
+                        return true
+                    }
+                    if (external == null) return true
+                    BrowserLinkLauncher.open(context, external)
+                    // A script redirect leaves the redirect page loaded; return to the results or close a blank sheet.
+                    if (resolvedOpaque && view.canGoBack() &&
+                        view.url?.let { policy.isOpaqueRedirect(Uri.parse(it)) } == true
+                    ) view.goBack()
+                    if (resolvedBang) {
+                        if (fromSubmit) {
+                            closeAfterBangHandoff(web)
+                        } else if (view.url?.let { policy.isBangSearchUrl(Uri.parse(it)) } == true) {
+                            if (view.canGoBack()) view.goBack() else closeAfterBangHandoff(web)
+                        }
                     }
                     return true
                 }
@@ -159,7 +194,7 @@ internal class TextSearchSession(
         val policyReady = try { cookies.refreshPolicy(); true } catch (_: RuntimeException) { false }
         if (submission != ticket) return
         disposed = false
-        target = url; isOpen = true; failed = false; redirectArmedAt = null
+        target = url; isOpen = true; failed = false; redirectArmedAt = null; clearBangRedirectArm()
         if (!online()) { handOffOffline(url); return }
         if (!policyReady || !policy.isEmbedded(Uri.parse(url))) { fail(); return }
         warm(policy)
@@ -168,13 +203,21 @@ internal class TextSearchSession(
             return
         }
         val grant = cookieSession ?: run { fail(); return }
-        val origin = android.net.Uri.parse(url).run { "$scheme://$encodedAuthority" }
+        val parsedUrl = Uri.parse(url)
+        val origin = parsedUrl.run { "$scheme://$encodedAuthority" }
+        val isBang = policy.isBangSearchUrl(parsedUrl)
         try {
             grant.authorize(origin, onDenied = { if (webView === web) fail() }) {
                 if (webView === web && isOpen && !failed) {
                     if (!online()) handOffOffline(url) else try {
                         authorized = true
                         web.settings.blockNetworkLoads = false
+                        if (isBang) {
+                            bangRedirectArmedAt = clock()
+                            bangFromSubmit = true
+                        } else {
+                            clearBangRedirectArm()
+                        }
                         web.onResume()
                         web.loadUrl(url)
                     } catch (_: RuntimeException) { fail() }
@@ -213,9 +256,44 @@ internal class TextSearchSession(
 
     private fun consumeRedirectArm(): Boolean = redirectArmed().also { redirectArmedAt = null }
 
+    private fun bangRedirectArmed(): Boolean = bangRedirectArmedAt?.let { clock() - it in 0..REDIRECT_WINDOW_MS } == true
+
+    private fun consumeBangRedirectArm(): Boolean = bangRedirectArmed().also { clearBangRedirectArm() }
+
+    private fun clearBangRedirectArm() {
+        bangRedirectArmedAt = null
+        bangFromSubmit = false
+    }
+
+    private fun closeAfterBangHandoff(web: WebView) {
+        if (webView !== web) return
+        authorized = false
+        redirectArmedAt = null
+        clearBangRedirectArm()
+        target = null
+        isOpen = false
+        failed = false
+        cookieSession?.revokeRequest()
+        runCatching {
+            web.settings.blockNetworkLoads = true
+            web.stopLoading()
+        }
+        // Defer WebView.destroy() off the WebViewClient.shouldOverrideUrlLoading stack frame.
+        val expectedSubmission = submission
+        val posted = runCatching {
+            mainHandler.post {
+                if (webView === web && submission == expectedSubmission && !isOpen) {
+                    close()
+                }
+            }
+        }.getOrDefault(false)
+        if (!posted) close()
+    }
+
     private fun fail() {
         authorized = false
         redirectArmedAt = null
+        clearBangRedirectArm()
         failed = true
         cookieSession?.revokeRequest()
         val web = webView ?: return
@@ -246,7 +324,7 @@ internal class TextSearchSession(
     private fun close(hideCookies: Boolean) {
         if (disposed) return
         disposed = true
-        authorized = false; redirectArmedAt = null; target = null; isOpen = false; failed = false
+        authorized = false; redirectArmedAt = null; clearBangRedirectArm(); target = null; isOpen = false; failed = false
         try { if (hideCookies && cookieSession == null) cookies.onHide() }
         catch (_: RuntimeException) { }
         finally { releaseWebView() }
