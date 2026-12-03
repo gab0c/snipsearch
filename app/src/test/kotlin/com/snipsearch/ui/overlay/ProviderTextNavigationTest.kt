@@ -95,4 +95,41 @@ class ProviderTextNavigationTest {
         assertFalse(ddg.isOpaqueRedirect(Uri.parse("https://duckduckgo.com/go/v1/x")))
         assertTrue(ddg.isEmbedded(Uri.parse("https://duckduckgo.com/go/v1/x")))
     }
+
+    @Test fun bangQueriesAreDetectedOnlyForSupportedProvidersAndValidTokens() {
+        val google = ProviderTextNavigation.GOOGLE
+        val startpage = ProviderTextNavigation.STARTPAGE
+        for (bang in listOf("cats !g", "!g cats", "!g", "cats !w2 dogs", "!1337x linux", "  !YT\tcats")) {
+            assertTrue("ddg: $bang", ddg.isBangQuery(bang))
+            assertTrue("brave: $bang", brave.isBangQuery(bang))
+            assertFalse("google: $bang", google.isBangQuery(bang))
+            assertFalse("startpage: $bang", startpage.isBangQuery(bang))
+        }
+        for (nonBang in listOf("cats", "hello!world", "cats!", "cats ! dogs", "! ", "!g/path", "(!g)", "", "   ")) {
+            assertFalse("ddg: $nonBang", ddg.isBangQuery(nonBang))
+            assertFalse("brave: $nonBang", brave.isBangQuery(nonBang))
+        }
+        // DuckDuckGo also supports a leading backslash ("I'm Feeling Ducky") redirect.
+        assertTrue(ddg.isBangQuery("\\cats"))
+        assertTrue(ddg.isBangQuery("\\\\cats"))
+        assertFalse(ddg.isBangQuery("\\"))
+        assertFalse(ddg.isBangQuery("cats \\g"))
+        assertFalse(brave.isBangQuery("\\cats"))
+        assertFalse(brave.isBangQuery("\\\\cats"))
+        assertFalse(google.isBangQuery("\\cats"))
+    }
+
+    @Test fun bangSearchUrlsMatchOnlyEmbeddedQueriesWithBangTokens() {
+        assertTrue(ddg.isBangSearchUrl(Uri.parse("https://duckduckgo.com/?q=cats%20%21g")))
+        assertTrue(ddg.isBangSearchUrl(Uri.parse("https://duckduckgo.com/?q=cats+!g&t=h_")))
+        assertTrue(ddg.isBangSearchUrl(Uri.parse("https://duckduckgo.com/?q=%5Ccats")))
+        assertFalse(ddg.isBangSearchUrl(Uri.parse("https://duckduckgo.com/?q=cats%2B%21g")))
+        assertFalse(ddg.isBangSearchUrl(Uri.parse("https://duckduckgo.com/?q=cats")))
+        assertFalse(ddg.isBangSearchUrl(Uri.parse("https://evil.example/?q=cats+!g")))
+        assertFalse(ddg.isBangSearchUrl(Uri.parse("https://duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2F&q=!g")))
+        assertTrue(brave.isBangSearchUrl(Uri.parse("https://search.brave.com/search?q=cats%20%21g")))
+        assertTrue(brave.isBangSearchUrl(Uri.parse("https://search.brave.com/search?q=cats+!w")))
+        assertFalse(brave.isBangSearchUrl(Uri.parse("https://search.brave.com/search?q=%5Ccats")))
+        assertFalse(ProviderTextNavigation.GOOGLE.isBangSearchUrl(Uri.parse("https://www.google.com/search?q=cats%20%21g")))
+    }
 }
