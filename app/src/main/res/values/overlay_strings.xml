@@ -19,10 +19,10 @@
     <string name="overlay_google_results">Google results</string>
     <string name="overlay_hide_results">Hide</string>
     <string name="overlay_show_results">Show results</string>
-    <string name="overlay_open_browser">Open Google in browser</string>
+    <string name="overlay_open_browser">Open in browser</string>
     <string name="overlay_clip_label">SnipSearch selection</string>
     <string name="overlay_no_action_app">No app could open this selection</string>
-    <string name="overlay_search_unavailable">Search is unavailable in the app. You can open Google in your browser.</string>
+    <string name="overlay_search_unavailable">Results couldn’t load in the app. You can open this search in your browser.</string>
     <string name="overlay_results_drag_tab">Drag search results between full screen and three-fifths height</string>
     <string name="visual_search">Search</string>
     <string name="visual_cancel">Back to crop</string>

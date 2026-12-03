@@ -36,6 +36,24 @@ class TextSearchSessionTest {
         assertNull(session.webView)
     }
 
+    @Test fun googleUsesTheSharedQueryBoundWithoutSilentTruncation() {
+        val store = com.snipsearch.storage.ProviderSelectionStore(context)
+        store.textProvider = com.snipsearch.search.BuiltInProviders.GOOGLE
+        val session = TextSearchSession(context, cookies = immediateCookies(), online = { true })
+        try {
+            val accepted = "a".repeat(2048)
+            session.submit(accepted)
+            assertTrue(session.isOpen)
+            assertEquals(accepted, android.net.Uri.parse(session.target).getQueryParameter("q"))
+            assertEquals(session.target, shadowOf(requireNotNull(session.webView)).lastLoadedUrl)
+            session.submit(accepted + "b")
+            assertFalse(session.isOpen)
+            assertNull(session.target)
+            assertNull(session.webView)
+            assertEquals(context.getString(com.snipsearch.R.string.settings_query_rejected), org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
+        } finally { session.close() }
+    }
+
     @Test fun changedPolicyRefreshesBeforeNewSearchOwnership() {
         var strict = false
         val cookies = com.snipsearch.search.CookieSessionManager(object : com.snipsearch.search.CookieSessionManager.Backend {
@@ -259,11 +277,104 @@ class TextSearchSessionTest {
         assertTrue(shadowOf(web).wasDestroyCalled())
     }
 
-    private fun request(url: String) = object : WebResourceRequest {
+    @Test fun selectedProvidersEmbedOnlyTheirOwnResultsAndDoNotLoadUntilSearch() {
+        val store = com.snipsearch.storage.ProviderSelectionStore(context)
+        val presets = com.snipsearch.search.BuiltInProviders
+        try {
+            for (preset in presets.textPresets.filter { it.config.id != "google" }) {
+                store.textProvider = preset.config
+                val session = TextSearchSession(context, online = { true }, cookies = immediateCookies())
+                session.warm()
+                val page = requireNotNull(session.webView)
+                val client = shadowOf(page).webViewClient
+                assertNull(shadowOf(page).lastLoadedUrl)
+                assertTrue(page.settings.blockNetworkLoads)
+                assertNull(session.target)
+                session.submit("selected & text")
+                val expected = when (preset.config.id) {
+                    "duckduckgo" -> "https://duckduckgo.com/?q=selected%20%26%20text"
+                    "brave" -> "https://search.brave.com/search?q=selected%20%26%20text"
+                    else -> "https://www.startpage.com/sp/search?query=selected%20%26%20text"
+                }
+                assertEquals(expected, session.target)
+                assertEquals(expected, shadowOf(page).lastLoadedUrl)
+                assertFalse(session.failed)
+                assertNull(client.shouldInterceptRequest(page, request(expected)))
+                assertTrue(client.shouldOverrideUrlLoading(page, request("https://www.google.com/search?q=other", click = false)))
+                assertNotNull(client.shouldInterceptRequest(page, request("https://www.google.com/search?q=other")))
+                assertTrue(client.shouldOverrideUrlLoading(page, request("https://name@example.invalid/")))
+                assertNull(shadowOf(context).nextStartedActivity)
+                store.textProvider = presets.GOOGLE
+                assertNull(client.shouldInterceptRequest(page, request(expected)))
+                assertEquals(expected, session.target)
+                session.close()
+                assertNull(session.target)
+            }
+        } finally { store.textProvider = presets.GOOGLE }
+    }
+
+    @Test fun offlineSearchOpensSelectedProvidersUrlAndRejectedQueryDoesNotLaunch() {
+        val store = com.snipsearch.storage.ProviderSelectionStore(context)
+        store.textProvider = com.snipsearch.search.BuiltInProviders.DUCKDUCKGO
+        try {
+            val session = TextSearchSession(context, online = { false }, cookies = immediateCookies(),
+                createWebView = { error("Offline search needs no WebView") })
+            session.warm()
+            assertNull(shadowOf(context).nextStartedActivity)
+            session.submit("offline query")
+            assertFalse(session.isOpen)
+            assertNull(session.target)
+            assertEquals("https://duckduckgo.com/?q=offline%20query", shadowOf(context).nextStartedActivity.dataString)
+            session.submit("x".repeat(2049))
+            assertEquals(context.getString(com.snipsearch.R.string.settings_query_rejected), org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
+            assertNull(shadowOf(context).nextStartedActivity)
+        } finally { store.textProvider = com.snipsearch.search.BuiltInProviders.GOOGLE }
+    }
+
+    @Test fun changingEmbeddedProviderDestroysThePreviouslyWarmedPage() {
+        val store = com.snipsearch.storage.ProviderSelectionStore(context)
+        store.textProvider = com.snipsearch.search.BuiltInProviders.GOOGLE
+        val session = TextSearchSession(context, online = { true }, cookies = immediateCookies())
+        session.warm()
+        val page = requireNotNull(session.webView)
+        try {
+            store.textProvider = com.snipsearch.search.BuiltInProviders.DUCKDUCKGO
+            session.submit("synthetic query")
+            val replacement = requireNotNull(session.webView)
+            assertNotSame(page, replacement)
+            assertTrue(shadowOf(page).wasDestroyCalled())
+            assertEquals("https://duckduckgo.com/?q=synthetic%20query", shadowOf(replacement).lastLoadedUrl)
+        } finally {
+            session.close()
+            store.textProvider = com.snipsearch.search.BuiltInProviders.GOOGLE
+        }
+    }
+
+    @Test fun clickedDuckDuckGoResultUnwrapsAndOpensOutsideThePane() {
+        val store = com.snipsearch.storage.ProviderSelectionStore(context)
+        store.textProvider = com.snipsearch.search.BuiltInProviders.DUCKDUCKGO
+        val session = TextSearchSession(context, online = { true }, cookies = immediateCookies())
+        try {
+            session.submit("synthetic")
+            val page = requireNotNull(session.webView)
+            val client = shadowOf(page).webViewClient
+            val wrapper = "https://duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.invalid%2F"
+            assertTrue(client.shouldOverrideUrlLoading(page, request(wrapper, click = false)))
+            assertNotNull(client.shouldInterceptRequest(page, request(wrapper)))
+            assertNull(shadowOf(context).nextStartedActivity)
+            assertTrue(client.shouldOverrideUrlLoading(page, request(wrapper)))
+            assertEquals("https://example.invalid/", shadowOf(context).nextStartedActivity.dataString)
+        } finally {
+            session.close()
+            store.textProvider = com.snipsearch.search.BuiltInProviders.GOOGLE
+        }
+    }
+
+    private fun request(url: String, click: Boolean = true) = object : WebResourceRequest {
         override fun getUrl() = android.net.Uri.parse(url)
         override fun isForMainFrame() = true
         override fun isRedirect() = false
-        override fun hasGesture() = true
+        override fun hasGesture() = click
         override fun getMethod() = "GET"
         override fun getRequestHeaders() = emptyMap<String, String>()
     }

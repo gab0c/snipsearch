@@ -17,6 +17,8 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
+import com.snipsearch.R
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.MaterialTheme
@@ -25,6 +27,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import com.snipsearch.search.ProviderResult
+import com.snipsearch.search.SearchQueryBuilder
+import com.snipsearch.storage.ProviderSelectionStore
 
 /** Owns the WebView, its security policy, and one explicit RAM-only query snapshot. */
 internal class TextSearchSession(
@@ -34,7 +39,9 @@ internal class TextSearchSession(
     private val clock: () -> Long = SystemClock::elapsedRealtime,
     private val cookies: CookieSessionManager = CookieSessionManager.get(context),
 ) {
-    private var webView: WebView? = null
+    private val providers = ProviderSelectionStore(context)
+    @Volatile private var webView: WebView? = null
+    private var webPolicy: ProviderTextNavigation? = null
     private var disposed = false
     private var submission = 0L
     @Volatile private var cookieSession: CookieSessionManager.Session? = null
@@ -49,13 +56,17 @@ internal class TextSearchSession(
     /** When the user last clicked an opaque Google result redirect; its resolved target may open once. */
     @Volatile private var redirectArmedAt: Long? = null
 
+    fun warm() { ProviderTextNavigation.forProvider(providers.textProvider.id)?.let(::warm) }
+
     @SuppressLint("SetJavaScriptEnabled")
-    fun warm() {
-        if (webView != null || !online()) return
+    private fun warm(policy: ProviderTextNavigation) {
+        if (!online() || (webView != null && webPolicy == policy)) return
+        releaseWebView()
         try {
             disposed = false
             val web = createWebView()
             webView = web
+            webPolicy = policy
             // Lock the view down before the cookie manager can reach it through its callbacks.
             val settings = web.settings
             settings.allowContentAccess = false
@@ -68,8 +79,8 @@ internal class TextSearchSession(
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             settings.setGeolocationEnabled(false)
             settings.saveFormData = false
-            // Required for Google results/CAPTCHA. Main-frame navigation is restricted to approved
-            // Google HTTPS hosts; clicked non-search-engine and outbound links open in the browser.
+            // Required for provider results and CAPTCHA. Main-frame navigation is restricted to
+            // that search provider’s HTTPS origins; clicked non-search-engine and outbound links open in the browser.
             // No native JS bridge, content/file access, mixed content, or cert bypass is exposed.
             settings.javaScriptEnabled = true
             cookieSession = cookies.register(block = {
@@ -92,8 +103,8 @@ internal class TextSearchSession(
                 override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
                     // The grant's volatile flag closes the gate the moment the manager suspends or revokes it.
                     if (view !== web || webView !== web || !authorized || !granted() || request == null || request.url.scheme != "https") return blockedResponse()
-                    if (request.isForMainFrame && !TextSearchPolicy.isEmbeddedPage(request.url) &&
-                        !(TextSearchPolicy.isGoogleRedirector(request.url) && redirectArmed())
+                    if (request.isForMainFrame && !policy.isEmbedded(request.url) &&
+                        !(policy.isOpaqueRedirect(request.url) && redirectArmed())
                     ) return blockedResponse()
                     return null
                 }
@@ -101,24 +112,24 @@ internal class TextSearchSession(
                     if (view !== web || webView !== web || !authorized || !granted() || request == null) return true
                     if (!request.isForMainFrame) return request.url.scheme != "https"
                     val userClick = request.hasGesture() && !request.isRedirect && request.method == "GET"
-                    if (TextSearchPolicy.isGoogleRedirector(request.url)) {
-                        // Let Google resolve a clicked result whose destination is hidden in a token.
+                    if (policy.isOpaqueRedirect(request.url)) {
+                        // Let the provider resolve a clicked result whose destination is hidden in a token.
                         if (!userClick) return true
                         redirectArmedAt = clock()
                         return false
                     }
-                    if (TextSearchPolicy.isEmbeddedPage(request.url)) {
+                    if (policy.isEmbedded(request.url)) {
                         if (userClick) redirectArmedAt = null
                         return false
                     }
-                    val external = TextSearchPolicy.externalLinkTarget(request.url) ?: return true
-                    // Only the navigation a clicked Google redirect resolves to may open without a gesture.
+                    val external = policy.externalTarget(request.url) ?: return true
+                    // Only the navigation a clicked opaque redirect resolves to may open without a gesture.
                     val resolvedRedirect = request.method == "GET" && consumeRedirectArm()
                     if (userClick || resolvedRedirect) {
                         BrowserLinkLauncher.open(context, external)
                         // A script redirect leaves the redirect page loaded; return to the results.
                         if (resolvedRedirect && view != null && view.canGoBack() &&
-                            view.url?.let { TextSearchPolicy.isGoogleRedirector(Uri.parse(it)) } == true
+                            view.url?.let { policy.isOpaqueRedirect(Uri.parse(it)) } == true
                         ) view.goBack()
                     }
                     return true
@@ -134,7 +145,14 @@ internal class TextSearchSession(
     }
 
     fun submit(query: String) {
-        val url = TextSearchPolicy.googleUrl(query) ?: return
+        val provider = providers.textProvider
+        val url = (SearchQueryBuilder.textSearchUrl(provider, query) as? ProviderResult.Valid)?.value
+        if (url == null) {
+            close()
+            Toast.makeText(context, R.string.settings_query_rejected, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val policy = requireNotNull(ProviderTextNavigation.forProvider(provider.id))
         val ticket = ++submission
         if (!online()) { handOffOffline(url); return }
         // Refresh before taking ownership: a changed policy revokes the old view.
@@ -143,8 +161,8 @@ internal class TextSearchSession(
         disposed = false
         target = url; isOpen = true; failed = false; redirectArmedAt = null
         if (!online()) { handOffOffline(url); return }
-        if (!policyReady) { fail(); return }
-        warm()
+        if (!policyReady || !policy.isEmbedded(Uri.parse(url))) { fail(); return }
+        warm(policy)
         val web = webView ?: run {
             if (!online()) handOffOffline(url) else fail()
             return
@@ -168,8 +186,7 @@ internal class TextSearchSession(
     }
 
     private fun handOffOffline(url: String) {
-        // Clear the sheet and its grant even if Android refuses the launch. The selection stays
-        // available for another explicit Search because only a successful launch dismisses it.
+        // Only a successful launch dismisses the selection, which remains usable on refusal.
         close()
         BrowserLinkLauncher.openSearch(context, Uri.parse(url))
     }
@@ -210,6 +227,7 @@ internal class TextSearchSession(
         val session = cookieSession
         cookieSession = null
         webView = null
+        webPolicy = null
         try { session?.close() }
         catch (_: RuntimeException) { }
         finally {

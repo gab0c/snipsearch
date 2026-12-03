@@ -10,6 +10,7 @@ import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewConfiguration
+import android.widget.Button
 import android.widget.ImageButton
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -72,10 +73,20 @@ internal class ResultsSheet(
     private val body = FrameLayout(context)
     private val failure = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val message = TextView(context).apply { setText(R.string.overlay_search_unavailable); setPadding(dp(16), dp(16), dp(16), dp(8)) }
-    private val browser = TextView(context).apply {
+    private val browser = Button(context, null, android.R.attr.borderlessButtonStyle).apply {
+        isAllCaps = false
         setText(R.string.overlay_open_browser)
+        minHeight = dp(48)
+        isFocusable = true
         setPadding(dp(16), dp(16), dp(16), dp(16))
         setOnClickListener { openBrowser() }
+    }
+    private val backToSelection = Button(context, null, android.R.attr.borderlessButtonStyle).apply {
+        isAllCaps = false
+        setText(R.string.overlay_back_to_selection)
+        minHeight = dp(48)
+        setPadding(dp(16), dp(8), dp(16), dp(8))
+        setOnClickListener { session.close() }
     }
     private var animation: ValueAnimator? = null
     internal var mode = initialMode
@@ -111,6 +122,7 @@ internal class ResultsSheet(
         sheet.addView(body, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         failure.addView(message)
         failure.addView(browser)
+        failure.addView(backToSelection)
         updateContent(0xff202124.toInt(), 0xffffffff.toInt(), 0xff9ccbff.toInt())
     }
 
@@ -119,8 +131,10 @@ internal class ResultsSheet(
     fun updateContent(background: Int, foreground: Int, link: Int) {
         sheet.setBackgroundColor(background)
         grip.background = GradientDrawable().apply { setColor(foreground); cornerRadius = dp(2).toFloat() }
+        browser.visibility = if (session.target == null) View.GONE else View.VISIBLE
         message.setTextColor(foreground)
         browser.setTextColor(link)
+        backToSelection.setTextColor(link)
         clear.imageTintList = android.content.res.ColorStateList.valueOf(link)
         clear.isEnabled = session.canClearSession
         clear.alpha = if (clear.isEnabled) 1f else .4f
@@ -171,7 +185,7 @@ internal class ResultsSheet(
             MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> if (abs(event.x - startX) > slop || abs(event.y - startY) > slop) moved = true
         }
         tracker?.addMovement(event)
-        val tap = event.actionMasked == MotionEvent.ACTION_UP && gestureActive && !moved && !dragging && !fromTab && startMode == ResultsPaneMode.REDUCED
+        val tap = !session.failed && event.actionMasked == MotionEvent.ACTION_UP && gestureActive && !moved && !dragging && !fromTab && startMode == ResultsPaneMode.REDUCED
         val result = super.dispatchTouchEvent(event)
         if (tap) {
             val tapGeneration = generation
@@ -242,7 +256,11 @@ internal class ResultsSheet(
 
     private fun openBrowser() {
         val target = session.target ?: return
-        BrowserLinkLauncher.openSearch(context, Uri.parse(target))
+        if (BrowserLinkLauncher.openSearch(context, Uri.parse(target))) {
+            dismissed = true
+            session.close()
+            onDismiss()
+        }
     }
 
     override fun onDetachedFromWindow() {
