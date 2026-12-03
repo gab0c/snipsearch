@@ -1,7 +1,9 @@
 package com.snipsearch.search
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.view.ViewGroup
@@ -55,9 +57,10 @@ internal object UploadWebViewHardening {
 
 internal object UploadNetworkCheck {
     fun hasInternetCapability(context: Context): Boolean = try {
+        val hasPermission = context.checkSelfPermission(Manifest.permission.INTERNET) == PackageManager.PERMISSION_GRANTED
         val manager = context.getSystemService(ConnectivityManager::class.java)
         val network = manager?.activeNetwork
-        network != null &&
+        hasPermission && network != null &&
             manager.getNetworkCapabilities(network)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
     } catch (_: SecurityException) {
         false

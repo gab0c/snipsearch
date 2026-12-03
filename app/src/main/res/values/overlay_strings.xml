@@ -2,7 +2,6 @@
 <resources>
     <string name="overlay_close">Close</string>
     <string name="overlay_select_region">Circle or tap an area to select it</string>
-    <string name="overlay_lock_selection">Lock selection</string>
     <string name="overlay_reselect">Start over</string>
     <string name="overlay_crop_failed">Couldn’t crop this screenshot</string>
     <string name="overlay_scanning_codes">Looking for QR codes and barcodes…</string>
@@ -25,4 +24,10 @@
     <string name="overlay_no_action_app">No app could open this selection</string>
     <string name="overlay_search_unavailable">Search is unavailable in the app. You can open Google in your browser.</string>
     <string name="overlay_results_drag_tab">Drag search results between full screen and three-fifths height</string>
+    <string name="visual_search">Search</string>
+    <string name="visual_cancel">Back to crop</string>
+    <string name="visual_retry">Retry</string>
+    <string name="visual_session_ended">Search session ended. Search again to continue.</string>
+    <string name="visual_offline">Image search needs network access. You can still use offline text and QR extraction.</string>
+    <string name="visual_error">Visual search couldn\'t complete. Try again or choose another provider in settings.</string>
 </resources>

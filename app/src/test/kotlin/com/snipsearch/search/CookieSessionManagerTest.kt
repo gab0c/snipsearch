@@ -735,4 +735,30 @@ class CookieSessionManagerTest {
         assertFalse(header.contains("Expires", ignoreCase = true))
     }
 
+    @Test fun startupHousekeepingDoesNotRevokeIdlePreparationsButManualClearDoes() {
+        val h = Harness().apply { last = 0 }
+        var revoked = 0
+        h.manager.register({}, {}, onRevoke = { revoked++ }, preparationOnly = true)
+        h.manager.register({}, {}).authorize("https://example.org") {}
+        h.drain()
+        assertEquals(0, revoked)
+        h.manager.clearSession()
+        h.drain()
+        assertEquals(1, revoked)
+    }
+
+    @Test fun expiredHousekeepingRevokesPreviouslyAuthorizedButCancelledView() {
+        val h = Harness()
+        var revoked = 0
+        val peer = h.manager.register({}, {}, onRevoke = { revoked++ })
+        peer.authorize("https://www.google.com") {}
+        h.drain()
+        peer.revokeRequest()
+        assertFalse(peer.hasRequest)
+        h.time += h.ttl
+        h.manager.register({}, {}).authorize("https://example.org") {}
+        h.drain()
+        assertEquals(1, revoked)
+    }
+
 }

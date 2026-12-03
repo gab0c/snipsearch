@@ -626,10 +626,11 @@ class WebViewFormUploadBridgeTest {
         mainFrame: Boolean,
         gesture: Boolean = false,
         headers: Map<String, String> = emptyMap(),
+        redirect: Boolean = false,
     ): WebResourceRequest = object : WebResourceRequest {
         override fun getUrl(): Uri = Uri.parse(url)
         override fun isForMainFrame(): Boolean = mainFrame
-        override fun isRedirect(): Boolean = false
+        override fun isRedirect(): Boolean = redirect
         override fun hasGesture(): Boolean = gesture
         override fun getMethod(): String = method
         override fun getRequestHeaders(): Map<String, String> = headers
@@ -993,6 +994,41 @@ class WebViewFormUploadBridgeTest {
         assertFalse(bridge.hasActiveBlob())
         bridge.close()
         bitmap.recycle()
+    }
+
+    @Test fun allowedNavigationHookRequiresAuthorizedSubmittedMainFrameUserGesture() {
+        val calls = mutableListOf<Uri>()
+        var consume = true
+        val manager = immediateCookieManager()
+        val bridge = WebViewFormUploadBridge(context, isNetworkAvailable = { true },
+            cookieSessionManager = { manager }, onAllowedNavigation = { calls += it; consume })
+        val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        val target = "https://www.google.com/url?q=https://example.com"
+        try {
+            assertTrue(bridge.handleOverrideUrlLoading(request(target, "GET", true, gesture = true)))
+            assertTrue(calls.isEmpty())
+            bridge.submit(UploadFormRequest(origin, endpoint, "encoded_image",
+                allowedNavigationOrigins = setOf("https://www.google.com")), bitmap)
+            assertTrue(bridge.handleOverrideUrlLoading(request(target, "GET", true, gesture = true)))
+            assertTrue(calls.isEmpty()) // Bootstrap may only navigate to the form endpoint.
+            assertNull(bridge.handleInterceptRequest(request(endpoint, "POST", true)))
+            assertFalse(bridge.handleOverrideUrlLoading(request(target, "GET", true)))
+            assertFalse(bridge.handleOverrideUrlLoading(request(target, "GET", true, gesture = true, redirect = true)))
+            assertFalse(bridge.handleOverrideUrlLoading(request(target, "GET", false, gesture = true)))
+            assertTrue(bridge.handleOverrideUrlLoading(request("https://evil.test/", "GET", true, gesture = true)))
+            assertTrue(calls.isEmpty())
+            // A clicked form POST to a wrapper is not handed off as if it were a GET link.
+            assertFalse(bridge.handleOverrideUrlLoading(request(target, "POST", true, gesture = true)))
+            assertTrue(calls.isEmpty())
+            assertTrue(bridge.handleOverrideUrlLoading(request(target, "GET", true, gesture = true)))
+            assertEquals(listOf(Uri.parse(target)), calls)
+            consume = false
+            assertFalse(bridge.handleOverrideUrlLoading(request(target, "GET", true, gesture = true)))
+            assertEquals(2, calls.size)
+            bridge.cancelActiveSubmission()
+            assertTrue(bridge.handleOverrideUrlLoading(request(target, "GET", true, gesture = true)))
+            assertEquals(2, calls.size)
+        } finally { bridge.close(); bitmap.recycle() }
     }
 
     private fun snapshotDir(dir: File): List<String> =

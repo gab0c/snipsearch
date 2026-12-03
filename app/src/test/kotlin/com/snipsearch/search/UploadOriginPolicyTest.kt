@@ -111,37 +111,58 @@ class UploadOriginPolicyTest {
 
     @Test
     fun exactEndpointPostRequiresMainFramePostAndCanonicalEndpointMatch() {
-        val canonical = "https://lens.google.com/v3/upload?hl=en"
+        val upload = requireNotNull(
+            UploadFormRequest("https://lens.google.com", "https://lens.google.com/v3/upload?hl=en", "image").validate(),
+        )
         assertTrue(
             UploadOriginPolicy.isExactEndpointPost(
                 request("https://lens.google.com:443/v3/upload?hl=en", method = "POST", mainFrame = true),
-                canonical,
+                upload,
             ),
         )
         assertFalse(
             UploadOriginPolicy.isExactEndpointPost(
                 request("https://lens.google.com/v3/upload?hl=en", method = "GET", mainFrame = true),
-                canonical,
+                upload,
             ),
         )
         assertFalse(
             UploadOriginPolicy.isExactEndpointPost(
                 request("https://lens.google.com/v3/upload?hl=en", method = "POST", mainFrame = false),
-                canonical,
+                upload,
             ),
         )
         assertFalse(
             UploadOriginPolicy.isExactEndpointPost(
                 request("https://lens.google.com/v3/upload?hl=fr", method = "POST", mainFrame = true),
-                canonical,
+                upload,
             ),
         )
         assertFalse(
             UploadOriginPolicy.isExactEndpointPost(
                 request("https://www.google.com/v3/upload?hl=en", method = "POST", mainFrame = true),
-                canonical,
+                upload,
             ),
         )
+    }
+
+    @Test
+    fun browserImagePickersRequireTheExactEndpointAndExpectedFrame() {
+        for ((provider, protocol) in listOf(
+            BuiltInProviders.BING_VISUAL to UploadProtocol.BING_IMAGE_UPLOAD,
+            BuiltInProviders.YANDEX_IMAGES to UploadProtocol.YANDEX_IMAGE_DOWNLOAD,
+        )) {
+            val endpoint = provider.uploadEndpointUrl
+            val upload = requireNotNull(
+                UploadFormRequest(requireNotNull(provider.originUrl), endpoint, provider.fileFormFieldName,
+                    protocol = protocol).validate(),
+            )
+            val mainFrame = protocol == UploadProtocol.BING_IMAGE_UPLOAD
+            assertTrue(UploadOriginPolicy.isExactEndpointPost(request(endpoint, "POST", mainFrame), upload))
+            assertFalse(UploadOriginPolicy.isExactEndpointPost(request(endpoint, "POST", !mainFrame), upload))
+            assertFalse(UploadOriginPolicy.isExactEndpointPost(request("$endpoint&other=1", "POST", mainFrame), upload))
+            assertFalse(UploadOriginPolicy.isExactEndpointPost(request(endpoint, "GET", mainFrame), upload))
+        }
     }
 
     private fun request(

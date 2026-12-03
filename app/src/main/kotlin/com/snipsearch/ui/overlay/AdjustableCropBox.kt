@@ -39,18 +39,22 @@ internal fun AdjustableCropBox(
         awaitEachGesture {
             val down = awaitFirstDown()
             val initial = currentRegion
-            val corner = hitCropCorner(viewport.toCanvas(initial), down.position, hitRadius)
+            val target = cropDragTarget(viewport.toCanvas(initial), down.position, hitRadius)
                 ?: return@awaitEachGesture
             var movement = Offset.Zero
             val dragStart = awaitTouchSlopOrCancellation(down.id) { change, overSlop ->
-                movement = overSlop
+                // A moved box follows the whole displacement, so the finger keeps its exact offset;
+                // later steps accumulate per-pointer changes, which keeps pointer handoff working.
+                // After a handoff before slop, positions belong to another finger: use its own delta.
+                movement = if (target == CropDrag.Move && change.id == down.id) change.position - down.position else overSlop
                 change.consume()
             } ?: return@awaitEachGesture
-            update(corner.resize(initial, movement / viewport.scale, viewport.image, minimum))
+            // Every step is measured from the original box, so the pointer keeps its offset.
+            update(target.apply(initial, movement / viewport.scale, viewport.image, minimum))
             drag(dragStart.id) { change ->
                 movement += change.positionChange()
                 change.consume()
-                update(corner.resize(initial, movement / viewport.scale, viewport.image, minimum))
+                update(target.apply(initial, movement / viewport.scale, viewport.image, minimum))
             }
         }
     }) {
@@ -66,6 +70,40 @@ internal fun AdjustableCropBox(
             drawCircle(Color.White, 9.dp.toPx(), center)
         }
     }
+}
+
+/** What a drag starting at [touch] adjusts; corner handles win over moving the whole box. */
+internal sealed interface CropDrag {
+    fun apply(region: PixelRegion, delta: Offset, image: IntSize, minimum: Int): PixelRegion
+
+    data class Resize(val corner: CropCorner) : CropDrag {
+        override fun apply(region: PixelRegion, delta: Offset, image: IntSize, minimum: Int) =
+            corner.resize(region, delta, image, minimum)
+    }
+
+    data object Move : CropDrag {
+        override fun apply(region: PixelRegion, delta: Offset, image: IntSize, minimum: Int) =
+            moveCrop(region, delta, image)
+    }
+}
+
+/**
+ * Outside the box, each corner keeps its full [radius] target. Inside, a corner claims at most a
+ * third of the box on each axis, so even a minimum-size box keeps a central core that moves it.
+ */
+internal fun cropDragTarget(rect: Rect, touch: Offset, radius: Float): CropDrag? {
+    if (!rect.contains(touch)) return hitCropCorner(rect, touch, radius)?.let(CropDrag::Resize)
+    val corner = CropCorner.entries.minBy { (touch - it.anchor(rect)).getDistanceSquared() }
+    val delta = touch - corner.anchor(rect)
+    val inCorner = abs(delta.x) <= minOf(radius, rect.width / 3) && abs(delta.y) <= minOf(radius, rect.height / 3)
+    return if (inCorner) CropDrag.Resize(corner) else CropDrag.Move
+}
+
+/** Translates [region] by [delta] image pixels, keeping its size and its edges inside [image]. */
+internal fun moveCrop(region: PixelRegion, delta: Offset, image: IntSize): PixelRegion {
+    val left = (region.left + delta.x.roundToInt()).coerceIn(0, (image.width - region.width).coerceAtLeast(0))
+    val top = (region.top + delta.y.roundToInt()).coerceIn(0, (image.height - region.height).coerceAtLeast(0))
+    return PixelRegion(left, top, left + region.width, top + region.height)
 }
 
 internal fun hitCropCorner(rect: Rect, touch: Offset, radius: Float): CropCorner? {

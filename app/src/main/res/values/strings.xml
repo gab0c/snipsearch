@@ -9,6 +9,7 @@
     <string name="notice_secure_window">This screen is protected and can\'t be captured</string>
     <string name="privacy_title">SnipSearch Privacy</string>
     <string name="privacy_clear_session">Clear SnipSearch session</string>
+    <string name="privacy_clearing">Clearing search session</string>
     <string name="privacy_strict">Strict ephemeral cookies</string>
     <string name="privacy_smart">Smart retention keeps CAPTCHA clearance until the idle timeout. Strict mode clears cookies, web storage and cache whenever SnipSearch closes, so it needs no timeout. Clear Session affects all open search views; search again to continue.</string>
     <string name="privacy_ttl">Smart retention idle timeout (minutes, 1–1440)</string>
