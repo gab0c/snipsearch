@@ -10,6 +10,7 @@ internal object TextSearchPolicy {
     private const val MAX_REDIRECT_UNWRAP_DEPTH = 3
     private val OPAQUE_TOKEN = Regex("[A-Za-z0-9_-]{16,}")
     private val searchHosts = setOf("www.google.com", "google.com")
+    private val visualWrapperHosts = searchHosts + "lens.google.com"
     private val embeddedHosts = searchHosts + setOf(
         "consent.google.com",
         "accounts.google.com",
@@ -28,13 +29,33 @@ internal object TextSearchPolicy {
         val scheme: String,
         val host: String,
         val port: Int,
-        val rawUserInfo: String?,
         val rawPath: String,
-    )
+    ) {
+        val isDefaultHttps: Boolean get() = scheme == "https" && (port == -1 || port == 443)
+    }
+
+    private enum class GoogleRoute { OPAQUE, RESULT, AD, BROWSER, UNSUPPORTED }
+
+    data class VisualWrapper(val browserTarget: Uri?)
 
     fun isEmbeddedPage(uri: Uri): Boolean = classify(uri) is Destination.Embedded
 
     fun externalLinkTarget(uri: Uri): Uri? = (classify(uri) as? Destination.External)?.uri
+
+    fun isSafeBrowserLink(uri: Uri): Boolean = parseOrigin(uri) != null
+
+    /** A recognized wrapper is consumed even when it has no safe browser target. */
+    fun visualGoogleWrapper(uri: Uri): VisualWrapper? {
+        val origin = parseOrigin(uri) ?: return null
+        if (!origin.isDefaultHttps || origin.host !in visualWrapperHosts) return null
+        val route = googleRoute(normalizePath(origin.rawPath) ?: return null) ?: return null
+        val target = when (val destination = classifyWrapper(uri, route, 0, visualWrapperHosts)) {
+            Destination.Redirector -> uri
+            is Destination.External -> destination.uri
+            else -> null
+        }
+        return VisualWrapper(target)
+    }
 
     /**
      * True for Google result redirects whose destination is opaque (`/goto?url=<token>`, or `/url`
@@ -46,37 +67,47 @@ internal object TextSearchPolicy {
         "https://www.google.com/search?q=${Uri.encode(it)}"
     }
 
-    private fun classify(uri: Uri, depth: Int = 0): Destination {
+    private fun classify(uri: Uri, depth: Int = 0, wrapperHosts: Set<String> = searchHosts): Destination {
         if (depth > MAX_REDIRECT_UNWRAP_DEPTH) return Destination.Blocked
         val origin = parseOrigin(uri) ?: return Destination.Blocked
-        val approvedOrigin = origin.scheme == "https" &&
-            origin.rawUserInfo == null &&
-            (origin.port == -1 || origin.port == 443) &&
-            origin.host in embeddedHosts
-        if (!approvedOrigin) {
-            return if (origin.rawUserInfo == null) Destination.External(uri) else Destination.Blocked
+        if (!origin.isDefaultHttps || (origin.host !in embeddedHosts && origin.host !in wrapperHosts)) {
+            return Destination.External(uri)
         }
         val normalizedPath = normalizePath(origin.rawPath) ?: return Destination.Blocked
-        if (origin.host in searchHosts) {
-            when {
-                normalizedPath == "/goto" -> return Destination.Redirector
-                normalizedPath == "/url" -> {
-                    val rawTarget = queryParam(uri, "url") ?: queryParam(uri, "q") ?: return Destination.Blocked
-                    // Google may carry an opaque base64url token instead of a URL; it resolves server-side.
-                    if (OPAQUE_TOKEN.matches(rawTarget)) return Destination.Redirector
-                    return classify(Uri.parse(rawTarget), depth + 1)
-                }
-                normalizedPath == "/aclk" -> {
-                    val rawAdUrl = queryParam(uri, "adurl") ?: return Destination.External(uri)
-                    return classify(Uri.parse(rawAdUrl), depth + 1)
-                }
-                normalizedPath == "/amp" ||
-                    normalizedPath.startsWith("/amp/") ||
-                    normalizedPath == "/maps" ||
-                    normalizedPath.startsWith("/maps/") -> return Destination.External(uri)
-            }
+        val route = if (origin.host in wrapperHosts) googleRoute(normalizedPath) else null
+        return when {
+            route != null -> classifyWrapper(uri, route, depth, wrapperHosts)
+            origin.host in embeddedHosts -> Destination.Embedded
+            else -> Destination.External(uri)
         }
-        return Destination.Embedded
+    }
+
+    private fun googleRoute(path: String): GoogleRoute? = when {
+        path == "/goto" -> GoogleRoute.OPAQUE
+        path == "/url" -> GoogleRoute.RESULT
+        path == "/aclk" -> GoogleRoute.AD
+        path == "/amp" || path.startsWith("/amp/") ||
+            path == "/maps" || path.startsWith("/maps/") -> GoogleRoute.BROWSER
+        path.startsWith("/url/") || path.startsWith("/aclk/") -> GoogleRoute.UNSUPPORTED
+        else -> null
+    }
+
+    private fun classifyWrapper(uri: Uri, route: GoogleRoute, depth: Int, wrapperHosts: Set<String>): Destination {
+        return when (route) {
+            GoogleRoute.OPAQUE -> Destination.Redirector
+            GoogleRoute.RESULT -> {
+                val rawTarget = queryParam(uri, "url") ?: queryParam(uri, "q") ?: return Destination.Blocked
+                // Google may carry an opaque base64url token instead of a URL; it resolves server-side.
+                if (OPAQUE_TOKEN.matches(rawTarget)) Destination.Redirector
+                else classify(Uri.parse(rawTarget), depth + 1, wrapperHosts)
+            }
+            GoogleRoute.AD -> {
+                val rawAdUrl = queryParam(uri, "adurl") ?: return Destination.External(uri)
+                classify(Uri.parse(rawAdUrl), depth + 1, wrapperHosts)
+            }
+            GoogleRoute.BROWSER -> Destination.External(uri)
+            GoogleRoute.UNSUPPORTED -> Destination.Blocked
+        }
     }
 
     private fun parseOrigin(uri: Uri): ParsedOrigin? {
@@ -98,9 +129,10 @@ internal object TextSearchPolicy {
         } catch (_: URISyntaxException) {
             return null
         }
+        if (parsed.rawUserInfo != null || uri.userInfo != null) return null
         val host = parsed.host?.lowercase(Locale.ROOT)?.takeIf(String::isNotEmpty) ?: return null
         val rawPath = afterScheme.substring(authorityEnd).substringBefore('#').substringBefore('?')
-        return ParsedOrigin(scheme, host, parsed.port, parsed.rawUserInfo, rawPath)
+        return ParsedOrigin(scheme, host, parsed.port, rawPath)
     }
 
     private fun normalizePath(rawPath: String): String? {

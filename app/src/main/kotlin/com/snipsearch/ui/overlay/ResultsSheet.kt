@@ -8,6 +8,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewConfiguration
 import android.widget.ImageButton
 import android.widget.FrameLayout
@@ -20,12 +21,34 @@ import kotlin.math.max
 
 internal enum class ResultsPaneMode { FULL, REDUCED }
 
+/** What a [ResultsSheet] needs from the text or image search it shows. */
+internal interface ResultsSheetSession {
+    val isOpen: Boolean
+    val failed: Boolean
+    /** The search a browser handoff opens, if any. */
+    val target: String?
+    val canClearSession: Boolean
+    fun clearSession(onComplete: (Boolean) -> Unit)
+    fun noteInteraction()
+    fun canScrollPageUp(): Boolean
+    /** Shows the session's content in [parent], or [fallback] when it has none. */
+    fun renderInto(parent: ViewGroup, fallback: View)
+    /** Ends the search, as swiping the reduced sheet down does. */
+    fun close()
+}
+
 /** The host stays still; translating its child keeps touch coordinates and page layout stable. */
 internal class ResultsSheet(
     context: Context,
-    private val session: TextSearchSession,
+    private val session: ResultsSheetSession,
     private val onDismiss: () -> Unit,
+    initialMode: ResultsPaneMode = ResultsPaneMode.REDUCED,
+    /** An optional header action at the start edge, such as Back to crop. */
+    private val headerStart: View? = null,
 ) : FrameLayout(context) {
+    constructor(context: Context, session: TextSearchSession, onDismiss: () -> Unit) :
+        this(context, session.asSheetSession(), onDismiss)
+
     private val density = resources.displayMetrics.density
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private val flingSpeed = max(ViewConfiguration.get(context).scaledMinimumFlingVelocity.toFloat(), 500f * density)
@@ -55,7 +78,7 @@ internal class ResultsSheet(
         setOnClickListener { openBrowser() }
     }
     private var animation: ValueAnimator? = null
-    internal var mode = ResultsPaneMode.REDUCED
+    internal var mode = initialMode
         private set
     internal val sheetOffset: Float get() = sheet.translationY
     private var tracker: VelocityTracker? = null
@@ -83,6 +106,7 @@ internal class ResultsSheet(
         header.setOnClickListener { settle(if (mode == ResultsPaneMode.REDUCED) ResultsPaneMode.FULL else ResultsPaneMode.REDUCED) }
         header.addView(grip, LayoutParams(dp(40), dp(4), Gravity.CENTER))
         header.addView(clear, LayoutParams(LayoutParams.WRAP_CONTENT, dp(48), Gravity.END))
+        headerStart?.let { header.addView(it, LayoutParams(LayoutParams.WRAP_CONTENT, dp(48), Gravity.START)) }
         sheet.addView(header, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(48)))
         sheet.addView(body, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         failure.addView(message)
@@ -164,7 +188,8 @@ internal class ResultsSheet(
     override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             val onClear = fromTab && event.x >= clear.left && event.x <= clear.right
-            return fromTab && !onClear
+            val onStart = fromTab && headerStart?.let { it.visibility == View.VISIBLE && event.x >= it.left && event.x <= it.right } == true
+            return fromTab && !onClear && !onStart
         }
         if (event.actionMasked != MotionEvent.ACTION_MOVE || !gestureActive || pageOwnsGesture) return dragging
         val dx = event.x - startX
@@ -226,5 +251,20 @@ internal class ResultsSheet(
         gestureActive = false
         generation++
         super.onDetachedFromWindow()
+    }
+}
+
+private fun TextSearchSession.asSheetSession(): ResultsSheetSession {
+    val text = this
+    return object : ResultsSheetSession {
+        override val isOpen get() = text.isOpen
+        override val failed get() = text.failed
+        override val target get() = text.target
+        override val canClearSession get() = text.canClearSession
+        override fun clearSession(onComplete: (Boolean) -> Unit) = text.clearSession(onComplete)
+        override fun noteInteraction() = text.noteInteraction()
+        override fun canScrollPageUp() = text.canScrollPageUp()
+        override fun renderInto(parent: ViewGroup, fallback: View) = text.renderInto(parent, fallback)
+        override fun close() = text.close()
     }
 }

@@ -1,0 +1,271 @@
+package com.snipsearch.ui.overlay
+
+import android.graphics.Bitmap
+import android.os.Looper
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.unit.IntSize
+import com.snipsearch.extraction.PixelRegion
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.ConscryptMode
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.annotation.LooperMode
+import java.time.Duration
+import kotlin.math.roundToInt
+
+/** Drives the real pointer-input path of a mounted crop box with framework touch events. */
+@RunWith(RobolectricTestRunner::class)
+@ConscryptMode(ConscryptMode.Mode.OFF)
+@LooperMode(LooperMode.Mode.PAUSED)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class AdjustableCropBoxGestureTest {
+    private class Mounted(
+        val view: View,
+        val viewport: CropViewport,
+        val density: Float,
+        val region: () -> PixelRegion,
+        val changes: () -> Int,
+        val close: () -> Unit,
+    )
+
+    private fun frames() = repeat(6) {
+        Snapshot.sendApplyNotifications()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+    }
+
+    private fun descendants(view: View): List<View> = listOf(view) +
+        if (view is ViewGroup) (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
+
+    /** Mounts a crop box over a letterboxed image, with the box given in canvas dp. */
+    private fun mount(image: IntSize, boxDp: (Float) -> PixelRegion): Mounted {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
+        val activity = controller.get()
+        val density = activity.resources.displayMetrics.density
+        var canvas by mutableStateOf(IntSize.Zero)
+        var region by mutableStateOf<PixelRegion?>(null)
+        var changes = 0
+        activity.setContent {
+            Box(Modifier.fillMaxSize().onSizeChanged { canvas = it }) {
+                val current = region
+                // As in ImageViewport, the viewport is remembered per size so the gesture is not restarted.
+                val viewport = remember(canvas) { CropViewport(image, canvas) }
+                if (canvas != IntSize.Zero && current != null) {
+                    AdjustableCropBox(current, viewport, { region = it; changes++ }, Modifier.fillMaxSize())
+                }
+            }
+        }
+        frames()
+        val viewport = CropViewport(image, canvas)
+        region = boxDp(density / viewport.scale)
+        frames()
+        val view = descendants(activity.window.decorView).filterIsInstance<ComposeView>().single()
+        return Mounted(view, viewport, density, { requireNotNull(region) }, { changes }) {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    /** Presses at [from], moves through [path] in small steps, and releases at the last point. */
+    private fun drag(m: Mounted, from: Offset, path: List<Offset> = emptyList()) {
+        // Real uptime stamps: frames() advances the sandbox clock between events.
+        val down = android.os.SystemClock.uptimeMillis()
+        fun send(action: Int, at: Offset) {
+            val event = MotionEvent.obtain(down, android.os.SystemClock.uptimeMillis(), action, at.x, at.y, 0)
+            m.view.dispatchTouchEvent(event)
+            event.recycle()
+            frames()
+        }
+        send(MotionEvent.ACTION_DOWN, from)
+        var last = from
+        for (target in path) {
+            val steps = 12
+            for (i in 1..steps) send(MotionEvent.ACTION_MOVE, last + (target - last) * (i / steps.toFloat()))
+            last = target
+        }
+        send(MotionEvent.ACTION_UP, last)
+    }
+
+    /** Sends one multi-pointer event; [pointers] lists (pointer id, position) in index order. */
+    private fun touch(m: Mounted, down: Long, action: Int, pointers: List<Pair<Int, Offset>>) {
+        val props = pointers.map { (id, _) ->
+            MotionEvent.PointerProperties().apply { this.id = id; toolType = MotionEvent.TOOL_TYPE_FINGER }
+        }.toTypedArray()
+        val coords = pointers.map { (_, at) ->
+            MotionEvent.PointerCoords().apply { x = at.x; y = at.y; pressure = 1f; size = 1f }
+        }.toTypedArray()
+        val event = MotionEvent.obtain(down, android.os.SystemClock.uptimeMillis(), action, pointers.size, props, coords,
+            0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0)
+        m.view.dispatchTouchEvent(event)
+        event.recycle()
+        frames()
+    }
+
+    private fun indexed(action: Int, index: Int) = action or (index shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+
+    /** Finger 0 presses at [a], optionally moves by [firstMove], hands off to finger 1 at [b], which moves by [secondMove]. */
+    private fun handoff(m: Mounted, a: Offset, firstMove: Offset, b: Offset, secondMove: Offset) {
+        val down = android.os.SystemClock.uptimeMillis()
+        touch(m, down, MotionEvent.ACTION_DOWN, listOf(0 to a))
+        for (i in 1..12) touch(m, down, MotionEvent.ACTION_MOVE, listOf(0 to a + firstMove * (i / 12f)))
+        val a2 = a + firstMove
+        touch(m, down, indexed(MotionEvent.ACTION_POINTER_DOWN, 1), listOf(0 to a2, 1 to b))
+        touch(m, down, indexed(MotionEvent.ACTION_POINTER_UP, 0), listOf(0 to a2, 1 to b))
+        for (i in 1..12) touch(m, down, MotionEvent.ACTION_MOVE, listOf(1 to b + secondMove * (i / 12f)))
+        touch(m, down, MotionEvent.ACTION_UP, listOf(1 to b + secondMove))
+    }
+
+    private fun secondFingerTakingOverBeforeOrAfterSlopContinuesWithoutAJump() {
+        val m = mount(IntSize(200, 300)) { px -> PixelRegion((40 * px).roundToInt(), (60 * px).roundToInt(), (160 * px).roundToInt(), (180 * px).roundToInt()) }
+        try {
+            val d = m.density
+            val scale = m.viewport.scale
+            // Before slop: finger 1 lands far from finger 0's press. Only its own travel may move the box.
+            val original = m.region()
+            val a = m.viewport.toCanvas(original).center
+            handoff(m, a, Offset.Zero, a + Offset(60 * d, 40 * d), Offset(24 * d, 0f))
+            val moved = m.region()
+            assertEquals(original.width, moved.width)
+            assertTrue("no vertical jump: $original -> $moved", kotlin.math.abs(moved.top - original.top) <= 1)
+            assertTrue("no jump past the second finger's travel: $original -> $moved",
+                moved.left - original.left in 1..((24 * d / scale).roundToInt() + 1))
+            // After slop: finger 0's exact displacement, then finger 1's own travel, add up.
+            val start = m.region()
+            val c = m.viewport.toCanvas(start).center
+            handoff(m, c, Offset(30 * d, 0f), c + Offset(-50 * d, 20 * d), Offset(0f, 25 * d))
+            assertNear(shifted(start, 30 * d, 25 * d, scale), m.region(), "post-slop handoff")
+        } finally { m.close() }
+    }
+
+    private fun shifted(region: PixelRegion, dx: Float, dy: Float, scale: Float) = PixelRegion(
+        region.left + (dx / scale).roundToInt(), region.top + (dy / scale).roundToInt(),
+        region.right + (dx / scale).roundToInt(), region.bottom + (dy / scale).roundToInt(),
+    )
+
+    /**
+     * One test drives every scenario in sequence. Compose's main frame clock is process-wide, and a
+     * fresh Robolectric sandbox restarts uptime, which would stall gesture resumption in a later test.
+     */
+    @Test fun mountedCropBoxGestures() {
+        interiorDragMovesWithExactFingerOffsetReversesAndClampsWithoutDrift()
+        minimumAndSmallBoxesStillMoveFromTheirCoreWhileExteriorCornersResize()
+        tapsAndOutsideDragsLeaveTheSelectionUnchanged()
+        visualSearchCopiesThePixelsOfTheMovedSelection()
+        secondFingerTakingOverBeforeOrAfterSlopContinuesWithoutAJump()
+    }
+
+    private fun interiorDragMovesWithExactFingerOffsetReversesAndClampsWithoutDrift() {
+        val m = mount(IntSize(200, 300)) { px -> PixelRegion((40 * px).roundToInt(), (60 * px).roundToInt(), (160 * px).roundToInt(), (180 * px).roundToInt()) }
+        try {
+            val original = m.region()
+            val box = m.viewport.toCanvas(original)
+            val grab = box.center
+            val d = m.density
+            // Full displacement after slop: no lag by the touch-slop distance.
+            drag(m, grab, listOf(grab + Offset(30 * d, -20 * d)))
+            assertNear(shifted(original, 30 * d, -20 * d, m.viewport.scale), m.region())
+            // A second drag that goes past the image edge and comes back to its start leaves the box unchanged.
+            val moved = m.region()
+            val again = m.viewport.toCanvas(moved).center
+            drag(m, again, listOf(again + Offset(5_000f, 0f), again))
+            assertEquals(moved, m.region())
+            // Dragging back by the opposite displacement restores the original box exactly.
+            drag(m, again, listOf(again - Offset(30 * d, -20 * d)))
+            assertEquals(original, m.region())
+            // Past the right edge the box is clamped with its size kept.
+            drag(m, grab, listOf(grab + Offset(5_000f, 0f)))
+            assertEquals(m.viewport.image.width, m.region().right)
+            assertEquals(original.width, m.region().width)
+            assertEquals(original.top, m.region().top)
+        } finally { m.close() }
+    }
+
+    private fun minimumAndSmallBoxesStillMoveFromTheirCoreWhileExteriorCornersResize() {
+        for (sizeDp in listOf(24, 40, 64, 72)) {
+            val m = mount(IntSize(200, 300)) { px ->
+                PixelRegion((60 * px).roundToInt(), (80 * px).roundToInt(), ((60 + sizeDp) * px).roundToInt(), ((80 + sizeDp) * px).roundToInt())
+            }
+            try {
+                val d = m.density
+                val original = m.region()
+                val box = m.viewport.toCanvas(original)
+                drag(m, box.center, listOf(box.center + Offset(20 * d, 16 * d)))
+                assertNear(shifted(original, 20 * d, 16 * d, m.viewport.scale), m.region(), "$sizeDp dp")
+                assertEquals("$sizeDp dp", original.width, m.region().width)
+                // Just outside the bottom-right corner, the generous exterior target still resizes.
+                val moved = m.region()
+                val corner = m.viewport.toCanvas(moved).bottomRight + Offset(10 * d, 10 * d)
+                drag(m, corner, listOf(corner + Offset(24 * d, 24 * d)))
+                assertEquals("$sizeDp dp", moved.left, m.region().left)
+                assertEquals("$sizeDp dp", moved.top, m.region().top)
+                assertTrue("$sizeDp dp", m.region().width > moved.width && m.region().height > moved.height)
+            } finally { m.close() }
+        }
+    }
+
+    private fun tapsAndOutsideDragsLeaveTheSelectionUnchanged() {
+        val m = mount(IntSize(200, 300)) { px -> PixelRegion((40 * px).roundToInt(), (60 * px).roundToInt(), (120 * px).roundToInt(), (140 * px).roundToInt()) }
+        try {
+            val original = m.region()
+            val box = m.viewport.toCanvas(original)
+            drag(m, box.center)
+            drag(m, Offset(box.right + 80 * m.density, box.bottom + 80 * m.density), listOf(Offset(box.right + 160 * m.density, box.bottom + 160 * m.density)))
+            assertEquals(original, m.region())
+            assertEquals(0, m.changes())
+        } finally { m.close() }
+    }
+
+    private fun visualSearchCopiesThePixelsOfTheMovedSelection() {
+        val source = Bitmap.createBitmap(200, 300, Bitmap.Config.ARGB_8888)
+        // Every pixel encodes its own coordinates, so a copy reveals exactly which region it came from.
+        for (y in 0 until 300) for (x in 0 until 200) source.setPixel(x, y, android.graphics.Color.rgb(x, y % 256, y / 256 * 128))
+        val m = mount(IntSize(200, 300)) { px -> PixelRegion((40 * px).roundToInt(), (60 * px).roundToInt(), (120 * px).roundToInt(), (140 * px).roundToInt()) }
+        try {
+            val original = m.region()
+            val grab = m.viewport.toCanvas(original).center
+            drag(m, grab, listOf(grab + Offset(24 * m.density, 32 * m.density)))
+            val moved = m.region()
+            assertNotEquals(original, moved)
+            val crop = assertNotNullCopy(source, moved)
+            try {
+                for ((x, y) in listOf(0 to 0, crop.width - 1 to 0, 0 to crop.height - 1, crop.width / 2 to crop.height / 2)) {
+                    assertEquals("($x,$y)", source.getPixel(moved.left + x, moved.top + y), crop.getPixel(x, y))
+                }
+                assertNotEquals(source.getPixel(original.left, original.top), crop.getPixel(0, 0))
+            } finally { crop.recycle() }
+        } finally { m.close(); source.recycle() }
+    }
+
+    /** Float pointer steps may land one image pixel either side of a rounding boundary. */
+    private fun assertNear(expected: PixelRegion, actual: PixelRegion, label: String = "") {
+        val ok = kotlin.math.abs(expected.left - actual.left) <= 1 && kotlin.math.abs(expected.top - actual.top) <= 1 &&
+            actual.width == expected.width && actual.height == expected.height
+        assertTrue("$label expected ~$expected but was $actual", ok)
+    }
+
+    private fun assertNotNullCopy(source: Bitmap, region: PixelRegion): Bitmap =
+        copyCrop(source, region).also { assertNotNull(it) }!!.also {
+            assertEquals(region.width, it.width)
+            assertEquals(region.height, it.height)
+        }
+}

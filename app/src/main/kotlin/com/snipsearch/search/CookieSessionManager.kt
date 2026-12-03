@@ -18,9 +18,6 @@ class PrivacyPreferences(context: Context) {
     var idleMinutes: Int
         get() = try { prefs.getInt("privacy_idle_minutes", 30).coerceIn(1, 1440) } catch (_: ClassCastException) { 30 }
         set(value) { prefs.edit().putInt("privacy_idle_minutes", value.coerceIn(1, 1440)).apply() }
-    var confirmBeforeUpload: Boolean
-        get() = try { prefs.getBoolean("confirm_before_upload", true) } catch (_: ClassCastException) { true }
-        set(value) { prefs.edit().putBoolean("confirm_before_upload", value).apply() }
     internal var lastUse: Long
         get() = try { prefs.getLong("privacy_last_use", 0) } catch (_: ClassCastException) { 0 }
         set(value) { prefs.edit().putLong("privacy_last_use", value).apply() }
@@ -66,6 +63,7 @@ class CookieSessionManager internal constructor(
         private val clearCache: () -> Unit,
         private val unblock: () -> Unit,
         private val onRevoke: () -> Unit,
+        internal val preparationOnly: Boolean,
     ) {
         private var generation = 0L
         /** Advanced only by request changes (authorize, cancel, revoke, deny, close), not by suspends. */
@@ -103,7 +101,7 @@ class CookieSessionManager internal constructor(
                 val expired = last <= 0 || time < last || time - last >= idleLimit
                 if (!initialized || !cleanupHealthy || expired) {
                     initialized = true
-                    if (cleanups == 0 && (mode || expired || !cleanupHealthy)) cleanup(false, this)
+                    if (cleanups == 0 && (mode || expired || !cleanupHealthy)) cleanup(false, this, housekeeping = true)
                 }
                 if (superseded()) return
             } catch (failure: RuntimeException) {
@@ -218,6 +216,8 @@ class CookieSessionManager internal constructor(
             allowed = false
             clients.remove(this)
             runCatching { block() }
+            // A preparation observer never owns cookies or a WebView cache.
+            if (preparationOnly) return
             if (mode || strict()) {
                 runCatching { clearCache() }
                 // Inside a cleanup, its queued removal already follows this revocation.
@@ -236,8 +236,9 @@ class CookieSessionManager internal constructor(
         clearCache: () -> Unit,
         unblock: () -> Unit = {},
         onRevoke: () -> Unit = {},
+        preparationOnly: Boolean = false,
     ): Session {
-        val session = Session(block, clearCache, unblock, onRevoke)
+        val session = Session(block, clearCache, unblock, onRevoke, preparationOnly)
         clients.add(session)
         try { block() } catch (failure: RuntimeException) {
             clients.remove(session)
@@ -266,7 +267,7 @@ class CookieSessionManager internal constructor(
         }
     }
 
-    private fun cleanup(resume: Boolean, preservingRequester: Session? = null, onComplete: (Boolean) -> Unit = {}) {
+    private fun cleanup(resume: Boolean, preservingRequester: Session? = null, housekeeping: Boolean = false, onComplete: (Boolean) -> Unit = {}) {
         transactionDepth++
         // Any wipe, including one for a policy change, serves as the first-use wipe.
         initialized = true
@@ -304,9 +305,13 @@ class CookieSessionManager internal constructor(
                 catch (_: RuntimeException) { finish(false) }
             }
             // Cache callbacks run before external revocation callbacks, which may destroy views.
-            val revoked = if (resume) emptyList() else snapshot.filter { it !== preservingRequester }
+            val revoked = if (resume) emptyList() else snapshot.filter {
+                it !== preservingRequester && (!housekeeping || !it.preparationOnly)
+            }
             snapshot.forEach { if (it in revoked) it.suspendForRevoke() else it.suspendRequest() }
-            revoked.forEach { it.revoke() }
+            if (!resume) snapshot.filter { it !== preservingRequester }.forEach {
+                if (it in revoked) it.revoke() else it.revokeRequest()
+            }
             runCatching { writeLastUse(0) }
             if (resume) snapshot.forEach { it.resumeRequest() }
         } finally { transactionDepth--; drain() }

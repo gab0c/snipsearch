@@ -2,7 +2,7 @@
 
 Open **SnipSearch**, then **SnipSearch Privacy** from its main Settings screen to choose Smart Retention (default,
 30 minute idle timeout, configurable from 1 minute to 24 hours) or Strict Ephemeral
-mode. Upload confirmation defaults to enabled. These controls share the nonsecret
+mode. These controls share the nonsecret
 `snipsearch_settings` preferences file. No query, screen text, image, URL, or
 credential is stored there.
 

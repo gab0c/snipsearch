@@ -34,6 +34,7 @@ class WebViewFormUploadBridge(
     private val createWebView: () -> WebView = { WebView(context) },
     private val imageEncoder: UploadImageEncoder = DefaultUploadImageEncoder(),
     private val onExternalNavigation: ((Uri) -> Boolean)? = null,
+    private val onAllowedNavigation: ((Uri) -> Boolean)? = null,
     private val onStateChanged: ((UploadBridgeState) -> Unit)? = null,
     private val cookieSessionManager: () -> CookieSessionManager = { CookieSessionManager.get(context) },
 ) : AutoCloseable {
@@ -364,6 +365,12 @@ class WebViewFormUploadBridge(
         }
     }
 
+    /** Whether the owned results page can scroll up. Main thread only. */
+    fun canScrollPageUp(): Boolean {
+        val web = synchronized(lock) { if (closed) null else ownedWebView } ?: return false
+        return web.canScrollVertically(-1)
+    }
+
     /** Attaches the hardened owned [WebView] to [parent] when available and active. */
     fun attachTo(parent: ViewGroup): Boolean {
         val web = synchronized(lock) {
@@ -477,6 +484,7 @@ class WebViewFormUploadBridge(
         }
 
         if (request == null) return blobStore.blockedBlobResponse()
+        if (handleBootstrapFailureSignal(request)) return blobStore.blockedBlobResponse()
 
         var submittedState: UploadBridgeState? = null
         val allowed = synchronized(lock) {
@@ -490,7 +498,7 @@ class WebViewFormUploadBridge(
                         if (isBootstrapDocumentRequest(request) && !bootstrapDocumentRequestConsumed) {
                             bootstrapDocumentRequestConsumed = true
                             true
-                        } else if (UploadOriginPolicy.isExactEndpointPost(request, req.canonicalEndpointUrl)) {
+                        } else if (UploadOriginPolicy.isExactEndpointPost(request, req)) {
                             phase = Phase.SUBMITTED
                             blobStore.scrubPendingOnly()
                             val next = UploadBridgeState.Submitted(
@@ -527,7 +535,10 @@ class WebViewFormUploadBridge(
             return true
         }
 
+        if (handleBootstrapFailureSignal(request)) return true
+
         var externalUriToLaunch: Uri? = null
+        var allowedUriToCheck: Uri? = null
         val shouldOverride = synchronized(lock) {
             val req = activeRequest
             if (closed || req == null) {
@@ -536,7 +547,7 @@ class WebViewFormUploadBridge(
                 when (phase) {
                     Phase.IDLE, Phase.FAILED -> true
                     Phase.BOOTSTRAP_PENDING -> {
-                        !UploadOriginPolicy.isExactEndpointPost(request, req.canonicalEndpointUrl)
+                        !UploadOriginPolicy.isExactEndpointPost(request, req)
                     }
                     Phase.SUBMITTED -> {
                         if (request.isForMainFrame) {
@@ -545,6 +556,10 @@ class WebViewFormUploadBridge(
                                 req.effectiveAllowedOrigins,
                             )
                             if (isAllowed) {
+                                // Only a clicked GET link can be handed to the browser, which opens it as GET.
+                                if (request.hasGesture() && !request.isRedirect && request.method == "GET") {
+                                    allowedUriToCheck = request.url
+                                }
                                 false
                             } else {
                                 val scheme = request.url.scheme
@@ -566,10 +581,25 @@ class WebViewFormUploadBridge(
             }
         }
 
+        if (allowedUriToCheck != null && onAllowedNavigation?.invoke(allowedUriToCheck) == true) {
+            return true
+        }
         externalUriToLaunch?.let { uri ->
             onExternalNavigation?.invoke(uri)
         }
         return shouldOverride
+    }
+
+    private fun handleBootstrapFailureSignal(request: WebResourceRequest): Boolean {
+        if (!request.isForMainFrame || request.method != "GET") return false
+        val submissionId = synchronized(lock) {
+            val req = activeRequest ?: return false
+            if (request.url.toString() != req.canonicalOrigin + UploadBootstrapHtml.UPLOAD_FAILURE_PATH) return false
+            activeSubmissionId
+        }
+        val fail = Runnable { failActiveSubmission(submissionId, UploadFailureReason.LOAD_ERROR) }
+        if (Looper.myLooper() === ownerHandler.looper) fail.run() else ownerHandler.post(fail)
+        return true
     }
 
     internal fun handleReceivedError(

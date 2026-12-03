@@ -31,6 +31,9 @@
         android:usesCleartextTraffic="false"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+        <!-- Provider settings exposes image choices only when this flow is compiled in. -->
+        <meta-data android:name="com.snipsearch.VISUAL_SEARCH_AVAILABLE" android:value="true" />
+
 
         <service
             android:name=".assistant.SnipVoiceInteractionService"

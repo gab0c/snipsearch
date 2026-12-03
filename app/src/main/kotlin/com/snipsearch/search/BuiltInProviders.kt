@@ -88,8 +88,8 @@ internal object BuiltInProviders {
     val YANDEX_IMAGES: SearchProviderConfig.BrowserFormVisualProvider = SearchProviderConfig.BrowserFormVisualProvider(
         id = "yandex-images",
         displayName = "Yandex Images",
-        uploadEndpointUrl = "https://yandex.com/images/touch/search?rpt=imageview",
-        fileFormFieldName = "upfile",
+        uploadEndpointUrl = "https://yandex.com/images-apphost/image-download?cbird=111&images_avatars_size=preview&images_avatars_namespace=images-cbir",
+        fileFormFieldName = "upfile", // Used by custom form clients; the Yandex adapter sends a raw image.
         textSearchUrlTemplate = "https://yandex.com/search/?text={searchTerms}",
     )
 
@@ -97,8 +97,9 @@ internal object BuiltInProviders {
     val BING_VISUAL: SearchProviderConfig.BrowserFormVisualProvider = SearchProviderConfig.BrowserFormVisualProvider(
         id = "bing-visual",
         displayName = "Bing Visual Search",
-        uploadEndpointUrl = "https://www.bing.com/images/search?view=detailv2&iss=sbiupload",
+        uploadEndpointUrl = "https://www.bing.com/images/kblob?iss=sbiupload&FORM=SBIIRP&sbisrc=ImgPicker",
         fileFormFieldName = "imageBin",
+        extraFormFields = mapOf("imgurl" to "", "cbir" to "sbi"),
         textSearchUrlTemplate = "https://www.bing.com/search?q={searchTerms}",
     )
 

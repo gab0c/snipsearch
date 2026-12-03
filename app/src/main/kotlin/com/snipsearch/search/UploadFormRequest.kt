@@ -1,5 +1,8 @@
 package com.snipsearch.search
 
+import android.net.Uri
+import java.util.Locale
+
 /** Supported in-memory upload image formats re-encoded without EXIF or device metadata. */
 enum class UploadImageFormat(
     val mimeType: String,
@@ -77,6 +80,9 @@ sealed interface UploadSubmissionResult {
     data class Failed(val reason: UploadFailureReason) : UploadSubmissionResult
 }
 
+/** Wire format used by the provider’s browser client. */
+enum class UploadProtocol { MULTIPART_FILE, BING_IMAGE_UPLOAD, YANDEX_IMAGE_DOWNLOAD }
+
 /**
  * Explicit visual multipart form upload request accepted by [WebViewFormUploadBridge].
  *
@@ -95,6 +101,7 @@ data class UploadFormRequest(
     val allowedNavigationOrigins: Set<String> = emptySet(),
     val imageFormat: UploadImageFormat = UploadImageFormat.WEBP_LOSSY,
     val imageQuality: Int = DEFAULT_IMAGE_QUALITY,
+    val protocol: UploadProtocol = UploadProtocol.MULTIPART_FILE,
 ) {
     internal fun validate(): ValidatedUploadRequest? {
         if (imageQuality !in 0..100) return null
@@ -104,6 +111,12 @@ data class UploadFormRequest(
             expectedCanonicalOrigin = canonicalOrigin,
         ) ?: return null
         if (!isValidFieldName(fileFormFieldName)) return null
+        val endpointPath = canonicalEndpoint.substringBefore('?')
+        when (protocol) {
+            UploadProtocol.BING_IMAGE_UPLOAD -> if (endpointPath != "https://www.bing.com/images/kblob") return null
+            UploadProtocol.YANDEX_IMAGE_DOWNLOAD -> if (endpointPath != "https://yandex.com/images-apphost/image-download") return null
+            UploadProtocol.MULTIPART_FILE -> Unit
+        }
         if (extraFormFields.size > MAX_EXTRA_FIELDS) return null
 
         val validatedExtras = LinkedHashMap<String, String>(extraFormFields.size)
@@ -141,6 +154,7 @@ data class UploadFormRequest(
             effectiveAllowedOrigins = effectiveOrigins,
             imageFormat = imageFormat,
             imageQuality = imageQuality,
+            protocol = protocol,
         )
     }
 
@@ -172,4 +186,23 @@ internal data class ValidatedUploadRequest(
     val effectiveAllowedOrigins: Set<String>,
     val imageFormat: UploadImageFormat,
     val imageQuality: Int,
+    val protocol: UploadProtocol,
 )
+
+/** The dimensions and length describe the newly encoded RAM buffer, never the source screen. */
+internal fun bingImageEndpoint(endpoint: String, image: UploadEncodedImage): String {
+    val base64Length = ((image.size.toLong() + 2) / 3) * 4
+    val kibibytes = String.format(Locale.ROOT, "%.2f", base64Length * 3 / 4096.0)
+    val width = image.width.toString()
+    val height = image.height.toString()
+    return Uri.parse(endpoint).buildUpon()
+        .appendQueryParameter("sbifsz", "$width x $height · $kibibytes kB · ${image.format.fileExtension}")
+        .appendQueryParameter("sbifnm", image.format.uploadFilename)
+        .appendQueryParameter("thw", width)
+        .appendQueryParameter("thh", height)
+        .appendQueryParameter("dlen", base64Length.toString())
+        .appendQueryParameter("expw", width)
+        .appendQueryParameter("exph", height)
+        .build()
+        .toString()
+}

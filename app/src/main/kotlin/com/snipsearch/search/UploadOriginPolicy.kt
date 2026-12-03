@@ -79,10 +79,11 @@ internal object UploadOriginPolicy {
         return extractCanonicalOrigin(uri) != null
     }
 
-    fun isExactEndpointPost(request: WebResourceRequest, canonicalEndpointUrl: String): Boolean {
-        if (!request.isForMainFrame || request.method != "POST") return false
+    fun isExactEndpointPost(request: WebResourceRequest, upload: ValidatedUploadRequest): Boolean {
+        val mainFrame = upload.protocol != UploadProtocol.YANDEX_IMAGE_DOWNLOAD
+        if (request.isForMainFrame != mainFrame || request.method != "POST") return false
         val origin = extractCanonicalOrigin(request.url) ?: return false
-        return canonicalizeEndpoint(request.url.toString(), origin) == canonicalEndpointUrl
+        return canonicalizeEndpoint(request.url.toString(), origin) == upload.canonicalEndpointUrl
     }
 
     internal fun containsInternalBlobMarker(value: String?): Boolean =

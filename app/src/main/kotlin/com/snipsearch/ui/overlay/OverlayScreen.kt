@@ -99,9 +99,10 @@ internal fun OverlayScreen(
     fullScreenScanId: Long = 0L,
     timing: OcrTiming? = null,
 ) {
-    val context = LocalContext.current.applicationContext
-    val ownedRunner = remember(context, ocrRunner) {
-        if (ocrRunner == null) SessionOcrRunner(OcrCoordinator(context)) else null
+    val sessionContext = LocalContext.current
+    val appContext = sessionContext.applicationContext
+    val ownedRunner = remember(appContext, ocrRunner) {
+        if (ocrRunner == null) SessionOcrRunner(OcrCoordinator(appContext)) else null
     }
     DisposableEffect(ownedRunner) {
         onDispose { ownedRunner?.onSessionDestroy() }
@@ -114,10 +115,17 @@ internal fun OverlayScreen(
     var cropFailed by remember(screenshot) { mutableStateOf(false) }
     var localFullScanId by remember(screenshot) { mutableLongStateOf(0L) }
     var cropScanId by remember { mutableLongStateOf(0L) }
+    // Scan each locked crop once; reopening it after the visual pane keeps that scan's result.
+    var scannedCrop by remember { mutableStateOf<LockedCrop?>(null) }
     val search = rememberTextSearchSession()
+    val visual = remember(sessionContext) { VisualSearchSession(sessionContext, onDismiss = onDismiss) }
 
-    DisposableEffect(Unit) {
-        onDispose { locked?.bitmap?.scrubAndRecycle() }
+    DisposableEffect(visual) {
+        onDispose {
+            visual.close()
+            locked?.bitmap?.scrubAndRecycle()
+            locked = null
+        }
     }
 
     val crop = locked
@@ -140,10 +148,11 @@ internal fun OverlayScreen(
                         activeRunner.startScan(id, screenshot, timing)
                     }
                 }
-            } else if (crop.initialOcrLines == null) {
+            } else if (crop.initialOcrLines == null && !visual.isOpen && scannedCrop !== crop) {
                 LaunchedEffect(crop) {
                     val id = activeRunner.nextScanId()
                     cropScanId = id
+                    scannedCrop = crop
                     activeRunner.startScan(id, crop.bitmap, timing = null)
                 }
             }
@@ -165,10 +174,10 @@ internal fun OverlayScreen(
                 (scanState.status == OcrScanSnapshot.Status.COMPLETE || scanState.status == OcrScanSnapshot.Status.FAILED))
             LaunchedEffect(ocrComplete) { if (ocrComplete) search.warm() }
             val textMode = crop != null || !imageMode
-            val ocrLoading = textMode && !ocrComplete
+            val ocrLoading = textMode && !ocrComplete && !visual.isOpen
 
             ImageViewport(source, originalSize, activeRegion, Modifier.fillMaxSize()) { viewport ->
-                if (crop != null) {
+                if (crop != null && !visual.isOpen) {
                     val cropPixels = PixelRegion(0, 0, crop.region.width, crop.region.height)
                     val codes = rememberCodes(crop.bitmap, cropPixels, crop.region)
                     TextSelection(
@@ -185,7 +194,7 @@ internal fun OverlayScreen(
                         search = search,
                         onDismiss = onDismiss,
                     )
-                } else if (imageMode) {
+                } else if (crop == null && imageMode) {
                     val region = imageSelection
                     val codes = if (region != null) rememberCodes(source, region, region) else null
                     if (region == null) {
@@ -236,13 +245,14 @@ internal fun OverlayScreen(
                                         } else {
                                             locked = LockedCrop(bitmap, originalSize, region, reusedLines)
                                             onScreenshotConsumed()
+                                            visual.begin(bitmap)
                                         }
                                     }
-                                }) { Text(stringResource(R.string.overlay_lock_selection)) }
+                                }) { Text(stringResource(R.string.visual_search)) }
                             }
                         }
                     }
-                } else {
+                } else if (crop == null) {
                     TextSelection(
                         bitmap = source,
                         region = fullImage,
@@ -270,8 +280,15 @@ internal fun OverlayScreen(
             }
             BorderGlow(ocrLoading, Modifier.fillMaxSize())
         }
+        if (visual.isOpen) VisualSearchPane(visual, Modifier.align(Alignment.BottomCenter))
         if (search.isOpen) TextSearchPane(search, onDismiss, Modifier.align(Alignment.BottomCenter))
-        if (!search.isOpen) Surface(
+        if (!search.isOpen && !visual.isOpen && crop != null && !crop.bitmap.isRecycled) Surface(
+            modifier = Modifier.align(Alignment.TopStart).safeDrawingPadding().padding(12.dp),
+            shape = MaterialTheme.shapes.extraLarge,
+        ) {
+            TextButton(onClick = { visual.begin(crop.bitmap) }) { Text(stringResource(R.string.visual_search)) }
+        }
+        if (!search.isOpen && !visual.isOpen) Surface(
             modifier = Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(12.dp),
             shape = MaterialTheme.shapes.extraLarge,
         ) {
@@ -592,7 +609,7 @@ internal fun cropOcrLines(lines: List<OcrLine>, region: PixelRegion): List<OcrLi
     }
 }
 
-private fun copyCrop(screenshot: Bitmap, region: PixelRegion): Bitmap? =
+internal fun copyCrop(screenshot: Bitmap, region: PixelRegion): Bitmap? =
     screenshot.withSoftwarePixels { source ->
         val crop = createBitmap(region.width, region.height)
         val from = Rect(region.left, region.top, region.right, region.bottom)
