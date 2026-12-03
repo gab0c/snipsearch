@@ -529,7 +529,7 @@ All GitHub Actions MUST be pinned to full 40-character commit SHAs with top-leve
 - **Verification:** Unit tests for `KeystoreSecretCipher`, provider config serialization, one-time RAM blob interception, and offline degradation.
 
 ### Milestone 6: Settings UI, Onboarding & Release Hardening
-- Current privacy entry point: the main Settings screen opens the privacy controls. Strict mode and idle TTL are edited with an explicit Save action; the confirmation toggle is supplied only by the visual-search build that consumes it.
+- Current privacy entry point: the main Settings screen opens the privacy controls. The Strict switch saves and applies immediately, and the Smart idle TTL applies from a checkmark beside its field; the confirmation toggle is supplied only by the visual-search build that consumes it.
 - Remaining settings work (provider and role controls are delivered independently):
   1. Digital Assistant role status card & 1-tap shortcut to `Settings.ACTION_VOICE_INPUT_SETTINGS`.
   2. Power Button Behavior selector (Ignore / Delegate to installed Voice Assistant / Trigger SnipSearch).
