@@ -2,6 +2,9 @@ package com.snipsearch.assistant
 
 import android.app.Activity
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import androidx.annotation.VisibleForTesting
 
 /**
  * Puts SnipSearch in the foreground long enough for a tile capture.
@@ -10,11 +13,20 @@ import android.os.Bundle
  * from a session the assistant starts itself unless that app's UID is already the
  * foreground UID (or a hotword fired in the last 30 seconds). The session window
  * does not satisfy the check. The Quick Settings tile starts this translucent
- * activity from the user's tap; the activity shows the session with capture flags,
- * then finishes so the previous screen is what comes back when the session hides.
+ * activity from the user's tap. [TileCaptureGate] holds the request until the
+ * shade has collapsed, so the screenshot shows the app underneath. The activity
+ * then shows the session with capture flags and finishes, so the previous screen
+ * is what comes back when the session hides.
+ *
+ * The manifest gives this activity an empty `taskAffinity`. Without it, a
+ * `FLAG_ACTIVITY_NEW_TASK` launch joins an existing SnipSearch task and brings that
+ * task's activities (such as settings) to the front, and Android withholds assist
+ * data about the assistant's own app.
  */
 class TileCaptureActivity : Activity() {
-    private var requested = false
+    private val gate = TileCaptureGate()
+    private val handler = Handler(Looper.getMainLooper())
+    private val deadline = Runnable { apply(gate.onDeadline()) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -24,12 +36,51 @@ class TileCaptureActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (requested) {
-            finish()
-            return
+        apply(gate.onResume())
+        if (hasWindowFocus()) {
+            apply(gate.onWindowFocusChanged(true))
         }
-        requested = true
-        SnipVoiceInteractionService.showOverlayFromTile()
-        finish()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        apply(gate.onWindowFocusChanged(hasFocus))
+    }
+
+    override fun onPause() {
+        apply(gate.onPause())
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(deadline)
+        super.onDestroy()
+    }
+
+    private fun apply(step: TileCaptureGate.Step) {
+        when (step) {
+            TileCaptureGate.Step.NONE -> Unit
+            TileCaptureGate.Step.AWAIT_FOCUS -> schedule(TileCaptureGate.FOCUS_TIMEOUT_MS)
+            TileCaptureGate.Step.SETTLE -> schedule(TileCaptureGate.SETTLE_MS)
+            TileCaptureGate.Step.SHOW -> {
+                handler.removeCallbacks(deadline)
+                showOverlay()
+                finish()
+            }
+            TileCaptureGate.Step.ABANDON -> {
+                handler.removeCallbacks(deadline)
+                finish()
+            }
+        }
+    }
+
+    private fun schedule(delayMs: Long) {
+        handler.removeCallbacks(deadline)
+        handler.postDelayed(deadline, delayMs)
+    }
+
+    companion object {
+        @VisibleForTesting
+        internal var showOverlay: () -> Boolean = SnipVoiceInteractionService::showOverlayFromTile
     }
 }

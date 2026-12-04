@@ -1,0 +1,116 @@
+package com.snipsearch.assistant
+
+import android.os.Looper
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.ConscryptMode
+import org.robolectric.annotation.LooperMode
+import java.io.File
+import java.time.Duration
+
+@RunWith(RobolectricTestRunner::class)
+@ConscryptMode(ConscryptMode.Mode.OFF)
+@LooperMode(LooperMode.Mode.PAUSED)
+class TileCaptureActivityTest {
+    private var shows = 0
+    private val original = TileCaptureActivity.showOverlay
+
+    @Before
+    fun countShows() {
+        TileCaptureActivity.showOverlay = {
+            shows++
+            true
+        }
+    }
+
+    @After
+    fun restore() {
+        TileCaptureActivity.showOverlay = original
+    }
+
+    @Test
+    fun runsInItsOwnTaskSoAnOpenSettingsScreenStaysBehind() {
+        val manifest = File("src/main/AndroidManifest.xml").takeIf { it.exists() }
+            ?: File("app/src/main/AndroidManifest.xml")
+        val element = Regex("""<activity\s+android:name="\.assistant\.TileCaptureActivity"[^>]*>""")
+            .find(manifest.readText())
+            ?.value
+            ?: error("TileCaptureActivity is not declared")
+
+        assertTrue(element.contains("""android:taskAffinity="""""))
+        assertTrue(element.contains("""android:excludeFromRecents="true""""))
+        assertTrue(element.contains("""android:noHistory="true""""))
+        assertTrue(element.contains("""android:exported="false""""))
+    }
+
+    @Test
+    fun doesNotShowWhileTheShadeStillHasFocus() {
+        val controller = resumed()
+
+        idle(TileCaptureGate.FOCUS_TIMEOUT_MS - 1)
+
+        assertEquals(0, shows)
+        assertFalse(controller.get().isFinishing)
+    }
+
+    @Test
+    fun showsOnceAfterFocusAndTheSettleDelay() {
+        val controller = resumed()
+        idle(500)
+        controller.focused()
+
+        idle(TileCaptureGate.SETTLE_MS - 1)
+        assertEquals(0, shows)
+
+        idle(1)
+        assertEquals(1, shows)
+        assertTrue(controller.get().isFinishing)
+
+        idle(TileCaptureGate.FOCUS_TIMEOUT_MS)
+        assertEquals(1, shows)
+    }
+
+    @Test
+    fun showsAfterTheTimeoutWhenFocusNeverArrives() {
+        val controller = resumed()
+
+        idle(TileCaptureGate.FOCUS_TIMEOUT_MS)
+
+        assertEquals(1, shows)
+        assertTrue(controller.get().isFinishing)
+    }
+
+    @Test
+    fun leavingBeforeTheShowFinishesWithoutShowing() {
+        val controller = resumed()
+        controller.focused()
+        controller.pause()
+
+        idle(TileCaptureGate.FOCUS_TIMEOUT_MS)
+
+        assertEquals(0, shows)
+        assertTrue(controller.get().isFinishing)
+    }
+
+    private fun resumed(): ActivityController<TileCaptureActivity> =
+        Robolectric.buildActivity(TileCaptureActivity::class.java).create().start().resume()
+
+    /** The shade released focus; the window is attached and focused. */
+    private fun ActivityController<TileCaptureActivity>.focused() {
+        visible()
+        windowFocusChanged(true)
+    }
+
+    private fun idle(ms: Long) {
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+    }
+}
