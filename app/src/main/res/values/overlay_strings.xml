@@ -13,6 +13,8 @@
     <string name="overlay_copy_coupon">Copy coupon %1$s</string>
     <string name="overlay_copy_tracking">Copy tracking code %1$s</string>
     <string name="overlay_copy_qr">Copy QR code</string>
+    <string name="overlay_copy_link">Copy link</string>
+    <string name="overlay_open_link">Open link</string>
     <string name="overlay_copy_barcode">Copy barcode</string>
     <string name="overlay_copy_text">Copy text</string>
     <string name="overlay_search_text">Search</string>
