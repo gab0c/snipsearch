@@ -164,6 +164,30 @@ class ScreenCodeScansTest {
     }
 
     @Test
+    fun resizingBackToAScannedAreaStopsTheScanInFlight() {
+        val queued = ArrayDeque<Runnable>()
+        val scans = ScreenCodeScans(
+            java.util.concurrent.Executor { queued += it }.asCoroutineDispatcher(),
+            Dispatchers.Unconfined,
+        ) { plane, region, _, _ ->
+            calls += Call(plane, region)
+            listOf(top)
+        }
+        val cached = PixelRegion(0, 0, 400, 400)
+        scans.scanRegion(screenshot, cached, cached)
+        while (queued.isNotEmpty()) queued.removeFirst().run()
+        val larger = PixelRegion(0, 0, 400, 1200)
+        scans.scanRegion(screenshot, larger, larger)
+
+        scans.cancelRegionScan(keep = larger)
+        scans.cancelRegionScan(keep = cached)
+        while (queued.isNotEmpty()) queued.removeFirst().run()
+        assertEquals("the larger area's pixels were never read", listOf(cached), calls.map { it.region })
+        assertEquals(listOf(top), scans.codesIn(cached))
+        assertNull(scans.codesIn(larger))
+    }
+
+    @Test
     fun lockingACropAfterTheFullScanKeepsOnlyCodesInsideIt() {
         val scans = scans()
         scans.startFullScan(screenshot)

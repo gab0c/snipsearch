@@ -263,6 +263,8 @@ internal fun OverlayScreen(
                             fullOcrDone = fullOcrDone,
                         )
                         LaunchedEffect(region, needsScan) {
+                            // A resize back to a cached area starts no scan, so stop the old one here.
+                            codeScans.cancelRegionScan(keep = region)
                             if (needsScan) {
                                 // Let a crop-box drag settle before scanning.
                                 delay(100)

@@ -144,10 +144,12 @@ internal class ScreenCodeScans(
     }
 
     /**
-     * Stops the scan of a selection the user cleared, so it no longer competes with restarted
-     * OCR. Results of finished scans stay cached.
+     * Stops the scan of a selection the user cleared or changed, unless it is scanning [keep], so
+     * it no longer competes with OCR or holds pixels outside the selection. Results of finished
+     * scans stay cached.
      */
-    fun cancelRegionScan() {
+    fun cancelRegionScan(keep: PixelRegion? = null) {
+        if (regionInFlight == null || regionInFlight == keep) return
         regionJob?.cancel()
         regionJob = null
         regionInFlight = null
