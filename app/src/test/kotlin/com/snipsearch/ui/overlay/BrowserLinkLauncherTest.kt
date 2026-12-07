@@ -7,6 +7,7 @@ import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.content.pm.ResolveInfo
 import android.net.Uri
+import android.os.Looper
 import android.webkit.WebResourceRequest
 import org.junit.Assert.*
 import org.junit.Test
@@ -360,6 +361,289 @@ class BrowserLinkLauncherTest {
         assertTrue(client.shouldOverrideUrlLoading(web, request(uri = Uri.parse("https://evil.example/go/v1/x"))))
         assertEquals("https://evil.example/go/v1/x", launches.single().dataString)
         session.close()
+    }
+
+    @Test fun duckDuckGoBangRedirectOpensExternallyOnceAndClosesBlankSheet() = withTextProvider(com.snipsearch.search.BuiltInProviders.DUCKDUCKGO) {
+        val google = Uri.parse("https://www.google.com/search?q=cats")
+        val cases = listOf(
+            Triple("cats !g", false, google),
+            Triple("cats !g", true, google),
+            Triple("cats !g", false, Uri.parse("https://duckduckgo.com/l/?uddg=${Uri.encode(google.toString())}")),
+            Triple("\\cats", false, Uri.parse("https://en.wikipedia.org/wiki/Cat")),
+            Triple("\\\\cats", false, Uri.parse("https://en.wikipedia.org/wiki/Cat")),
+        )
+        for ((query, serverRedirect, redirectUri) in cases) {
+            val launches = mutableListOf<Intent>()
+            val context = object : ContextWrapper(app) {
+                override fun startActivity(intent: Intent) { launches += intent }
+            }
+            var handoffs = 0
+            val session = TextSearchSession(context, cookies = immediateCookies(), online = { true }, clock = { 1_000L }, onHandoff = { handoffs++ })
+            session.submit(query)
+            val web = requireNotNull(session.webView)
+            val client = shadowOf(web).webViewClient
+            // Intermediate same-origin hop before the bang resolves stays embedded without disarming.
+            assertFalse(query, client.shouldOverrideUrlLoading(web, request(gesture = false, redirect = false, uri = Uri.parse("https://duckduckgo.com/?q=cats+%21g&t=h_"))))
+            assertTrue(launches.isEmpty())
+            assertTrue(query, client.shouldOverrideUrlLoading(web, request(gesture = false, redirect = serverRedirect, uri = redirectUri)))
+            val expected = if (redirectUri.host == "duckduckgo.com") google else redirectUri
+            assertEquals(query, 1, launches.size)
+            assertEquals(query, expected, launches.single().data)
+            assertTrue(query, launches.single().hasExtra(BrowserLinkLauncher.SESSION))
+            // Sheet closes immediately so the user never sees DDG's blank redirect stub.
+            assertFalse(query, session.isOpen)
+            assertNull(query, session.target)
+            assertTrue(query, web.settings.blockNetworkLoads)
+            // One-shot: a second unsolicited redirect immediately after must not open anything.
+            assertTrue(query, client.shouldOverrideUrlLoading(web, request(gesture = false, redirect = serverRedirect, uri = clicked)))
+            assertEquals(query, 1, launches.size)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(query, shadowOf(web).wasDestroyCalled())
+            assertNull(query, session.webView)
+            // The handoff ends the overlay, as the sheet's own open-in-browser action does.
+            assertEquals(query, 1, handoffs)
+            session.close()
+        }
+    }
+
+    @Test fun bangHandoffThatNoBrowserAcceptsKeepsTheSheetOpen() = withTextProvider(com.snipsearch.search.BuiltInProviders.DUCKDUCKGO) {
+        val context = object : ContextWrapper(app) {
+            override fun startActivity(intent: Intent) { throw ActivityNotFoundException() }
+        }
+        var handoffs = 0
+        val session = TextSearchSession(context, cookies = immediateCookies(), online = { true }, clock = { 1_000L }, onHandoff = { handoffs++ })
+        session.submit("cats !g")
+        val web = requireNotNull(session.webView)
+        val client = shadowOf(web).webViewClient
+        assertTrue(client.shouldOverrideUrlLoading(web, request(gesture = false, uri = Uri.parse("https://www.google.com/search?q=cats"))))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(session.isOpen)
+        assertSame(web, session.webView)
+        assertFalse(shadowOf(web).wasDestroyCalled())
+        assertEquals(0, handoffs)
+        session.close()
+    }
+
+    @Test fun clickedOpaqueRedirectSurvivesAHopThatCannotOpen() = withTextProvider(com.snipsearch.search.BuiltInProviders.BRAVE) {
+        val launches = mutableListOf<Intent>()
+        val context = object : ContextWrapper(app) {
+            override fun startActivity(intent: Intent) { launches += intent }
+        }
+        val session = TextSearchSession(context, cookies = immediateCookies(), online = { true }, clock = { 1_000L })
+        session.submit("SnipSearch")
+        val web = requireNotNull(session.webView)
+        val client = shadowOf(web).webViewClient
+        val go = Uri.parse("https://search.brave.com/go/v1/AfTsUFG1nU0taxCklAFWgPZwqDvPROnFROF9YeJwAGJ2Jm4dsDD1Du")
+        assertFalse(client.shouldOverrideUrlLoading(web, request(gesture = true, uri = go)))
+        assertTrue(client.shouldOverrideUrlLoading(web, request(gesture = false, uri = Uri.parse("intent://app#Intent;end"))))
+        assertTrue(launches.isEmpty())
+        assertTrue(client.shouldOverrideUrlLoading(web, request(gesture = false, uri = clicked)))
+        assertEquals(clicked, launches.single().data)
+        session.close()
+    }
+
+    @Test fun refusedOpaqueRedirectLaunchStillReturnsToResults() = withTextProvider(com.snipsearch.search.BuiltInProviders.BRAVE) {
+        val go = Uri.parse("https://search.brave.com/go/v1/AfTsUFG1nU0taxCklAFWgPZwqDvPROnFROF9YeJwAGJ2Jm4dsDD1Du")
+        val context = object : ContextWrapper(app) {
+            override fun startActivity(intent: Intent) { throw ActivityNotFoundException() }
+        }
+        var wentBack = false
+        val session = TextSearchSession(context, cookies = immediateCookies(), online = { true }, clock = { 1_000L }, createWebView = {
+            object : android.webkit.WebView(context) {
+                override fun getUrl(): String = go.toString()
+                override fun canGoBack(): Boolean = true
+                override fun goBack() { wentBack = true }
+            }
+        })
+        session.submit("SnipSearch")
+        val web = requireNotNull(session.webView)
+        val client = shadowOf(web).webViewClient
+        assertFalse(client.shouldOverrideUrlLoading(web, request(gesture = true, uri = go)))
+        assertTrue(client.shouldOverrideUrlLoading(web, request(gesture = false, uri = clicked)))
+        assertTrue(wentBack)
+        session.close()
+    }
+
+    @Test fun braveBangRedirectOpensExternallyOnceAndPreservesGoProtection() = withTextProvider(com.snipsearch.search.BuiltInProviders.BRAVE) {
+        val google = Uri.parse("https://www.google.com/search?q=cats")
+        val go = Uri.parse("https://search.brave.com/go/v1/AfTsUFG1nU0taxCklAFWgPZwqDvPROnFROF9YeJwAGJ2Jm4dsDD1Du")
+        for (serverRedirect in listOf(true, false)) {
+            val launches = mutableListOf<Intent>()
+            val context = object : ContextWrapper(app) {
+                override fun startActivity(intent: Intent) { launches += intent }
+            }
+            val session = TextSearchSession(context, cookies = immediateCookies(), online = { true }, clock = { 1_000L })
+            session.submit("cats !g")
+            val web = requireNotNull(session.webView)
+            val client = shadowOf(web).webViewClient
+            // Arming a bang must never weaken Brave's /go/ opaque-redirect click gate.
+            assertTrue(client.shouldOverrideUrlLoading(web, request(gesture = false, uri = go)))
+            assertNotNull(client.shouldInterceptRequest(web, request(gesture = false, uri = go)))
+            assertTrue(launches.isEmpty())
+            assertTrue(client.shouldOverrideUrlLoading(web, request(gesture = false, redirect = serverRedirect, uri = google)))
+            assertEquals(1, launches.size)
+            assertEquals(google, launches.single().data)
+            assertFalse(session.isOpen)
+            assertNull(session.target)
+            // One-shot: a second unsolicited redirect is blocked.
+            assertTrue(client.shouldOverrideUrlLoading(web, request(gesture = false, redirect = true, uri = clicked)))
+            assertEquals(1, launches.size)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(shadowOf(web).wasDestroyCalled())
+            session.close()
+        }
+    }
+
+    @Test fun nonBangQueriesAndUnsupportedProvidersStillBlockUnsolicitedForeignRedirects() {
+        val foreign = Uri.parse("https://en.wikipedia.org/wiki/Cat")
+        val cases = listOf(
+            com.snipsearch.search.BuiltInProviders.DUCKDUCKGO to "cats",
+            com.snipsearch.search.BuiltInProviders.BRAVE to "cats",
+            com.snipsearch.search.BuiltInProviders.GOOGLE to "cats !g",
+            com.snipsearch.search.BuiltInProviders.STARTPAGE to "cats !g",
+        )
+        for ((provider, query) in cases) withTextProvider(provider) {
+            val launches = mutableListOf<Intent>()
+            val context = object : ContextWrapper(app) {
+                override fun startActivity(intent: Intent) { launches += intent }
+            }
+            val session = TextSearchSession(context, cookies = immediateCookies(), online = { true }, clock = { 1_000L })
+            session.submit(query)
+            val web = requireNotNull(session.webView)
+            val client = shadowOf(web).webViewClient
+            assertTrue(provider.id, client.shouldOverrideUrlLoading(web, request(gesture = false, redirect = false, uri = foreign)))
+            assertTrue(provider.id, client.shouldOverrideUrlLoading(web, request(gesture = false, redirect = true, uri = clicked)))
+            assertTrue(provider.id, launches.isEmpty())
+            assertTrue(provider.id, session.isOpen)
+            session.close()
+        }
+    }
+
+    @Test fun bangRedirectRejectsUnsafeTargetsNonGetAndExpiredOrSupersededArms() {
+        val unsafeTargets = listOf(
+            "javascript:alert(1)",
+            "https://user@evil.example/",
+            "https://user:pw@evil.example/",
+            "intent://evil#Intent;end",
+            "file:///sdcard/secret.png",
+            "https://evil.example\\@google.com/",
+        )
+        val google = Uri.parse("https://www.google.com/search?q=cats")
+        for (provider in listOf(com.snipsearch.search.BuiltInProviders.DUCKDUCKGO, com.snipsearch.search.BuiltInProviders.BRAVE)) {
+            withTextProvider(provider) {
+                for (unsafe in unsafeTargets) {
+                    val launches = mutableListOf<Intent>()
+                    val context = object : ContextWrapper(app) {
+                        override fun startActivity(intent: Intent) { launches += intent }
+                    }
+                    val session = TextSearchSession(context, cookies = immediateCookies(), online = { true }, clock = { 1_000L })
+                    session.submit("cats !g")
+                    val web = requireNotNull(session.webView)
+                    val client = shadowOf(web).webViewClient
+                    assertTrue(unsafe, client.shouldOverrideUrlLoading(web, request(gesture = false, uri = Uri.parse(unsafe))))
+                    assertTrue(unsafe, launches.isEmpty())
+                    // An unsafe first hop ends the arm, so a later navigation cannot use it.
+                    assertTrue(unsafe, client.shouldOverrideUrlLoading(web, request(gesture = false, uri = google)))
+                    assertTrue(unsafe, launches.isEmpty())
+                    session.close()
+                }
+                // Non-GET, expired, superseded, clicked-away, and strict-cookie-cleared arms never open externally.
+                val launches = mutableListOf<Intent>()
+                val context = object : ContextWrapper(app) {
+                    override fun startActivity(intent: Intent) { launches += intent }
+                }
+                var now = 1_000L
+                val cookies = com.snipsearch.search.CookieSessionManager(object : com.snipsearch.search.CookieSessionManager.Backend {
+                    override fun remove(done: () -> Unit) = done()
+                    override fun seed(origin: String, done: (Boolean) -> Unit) = done(true)
+                    override fun clearStorage() = Unit
+                }, { true }, { 60_000L }, { 1_000L }, {}, { 1_500L })
+                val session = TextSearchSession(context, cookies = cookies, online = { true }, clock = { now })
+                session.submit("cats !g")
+                val web = requireNotNull(session.webView)
+                val client = shadowOf(web).webViewClient
+                assertTrue(client.shouldOverrideUrlLoading(web, request(gesture = false, method = "POST", uri = google)))
+                assertTrue(client.shouldOverrideUrlLoading(web, request(gesture = false, uri = google)))
+                assertTrue(launches.isEmpty())
+
+                session.submit("cats !g")
+                now += 10_001L
+                assertTrue(client.shouldOverrideUrlLoading(web, request(gesture = false, uri = google)))
+                assertTrue(launches.isEmpty())
+
+                session.submit("cats !g")
+                session.submit("cats")
+                assertTrue(client.shouldOverrideUrlLoading(web, request(gesture = false, uri = google)))
+                assertTrue(launches.isEmpty())
+
+                // If an unrecognized bang renders results and the user clicks a normal result, the sheet stays open and disarms.
+                session.submit("cats !notabang")
+                assertTrue(client.shouldOverrideUrlLoading(web, request(gesture = true, uri = clicked)))
+                assertEquals(1, launches.size)
+                assertTrue(session.isOpen)
+                assertTrue(client.shouldOverrideUrlLoading(web, request(gesture = false, uri = google)))
+                assertEquals(1, launches.size)
+
+                // A strict cookie barrier from another surface drops a pending bang arm.
+                session.submit("cats !g")
+                cookies.onHide()
+                assertTrue(client.shouldOverrideUrlLoading(web, request(gesture = false, uri = google)))
+                assertEquals(1, launches.size)
+                session.close()
+            }
+        }
+    }
+
+    @Test fun inPageBangSubmissionOpensExternallyOnceAndKeepsResultsSheetOpen() {
+        val google = Uri.parse("https://www.google.com/search?q=cats")
+        val cases = listOf(
+            com.snipsearch.search.BuiltInProviders.DUCKDUCKGO to "https://duckduckgo.com/?q=cats+!g",
+            com.snipsearch.search.BuiltInProviders.BRAVE to "https://search.brave.com/search?q=cats+%21g",
+        )
+        for ((provider, bangUrl) in cases) withTextProvider(provider) {
+            val launches = mutableListOf<Intent>()
+            val context = object : ContextWrapper(app) {
+                override fun startActivity(intent: Intent) { launches += intent }
+            }
+            val session = TextSearchSession(context, cookies = immediateCookies(), online = { true }, clock = { 1_000L })
+            session.submit("cats")
+            val web = requireNotNull(session.webView)
+            val client = shadowOf(web).webViewClient
+            // User submits a bang query inside the provider's search box.
+            assertFalse(provider.id, client.shouldOverrideUrlLoading(web, request(gesture = true, uri = Uri.parse(bangUrl))))
+            assertTrue(provider.id, client.shouldOverrideUrlLoading(web, request(gesture = false, redirect = provider.id == "brave", uri = google)))
+            assertEquals(provider.id, 1, launches.size)
+            assertEquals(provider.id, google, launches.single().data)
+            // Prior results page remains open (no blank sheet), and a second unsolicited redirect is blocked.
+            assertTrue(provider.id, session.isOpen)
+            assertTrue(provider.id, client.shouldOverrideUrlLoading(web, request(gesture = false, uri = clicked)))
+            assertEquals(provider.id, 1, launches.size)
+            session.close()
+        }
+        // When an in-page DDG bang commits a blank redirect stub on top of prior results, goBack() restores them.
+        withTextProvider(com.snipsearch.search.BuiltInProviders.DUCKDUCKGO) {
+            val launches = mutableListOf<Intent>()
+            val context = object : ContextWrapper(app) {
+                override fun startActivity(intent: Intent) { launches += intent }
+            }
+            var wentBack = false
+            val session = TextSearchSession(context, cookies = immediateCookies(), online = { true }, clock = { 1_000L }, createWebView = {
+                object : android.webkit.WebView(context) {
+                    override fun getUrl(): String = "https://duckduckgo.com/?q=cats+!g"
+                    override fun canGoBack(): Boolean = true
+                    override fun goBack() { wentBack = true }
+                }
+            })
+            session.submit("cats")
+            val web = requireNotNull(session.webView)
+            val client = shadowOf(web).webViewClient
+            assertFalse(client.shouldOverrideUrlLoading(web, request(gesture = true, uri = Uri.parse("https://duckduckgo.com/?q=cats+!g"))))
+            assertTrue(client.shouldOverrideUrlLoading(web, request(gesture = false, uri = google)))
+            assertEquals(google, launches.single().data)
+            assertTrue(wentBack)
+            assertTrue(session.isOpen)
+            session.close()
+        }
     }
 
     private fun request(gesture: Boolean = true, redirect: Boolean = false, mainFrame: Boolean = true, method: String = "GET", uri: Uri? = null) = object : WebResourceRequest {
