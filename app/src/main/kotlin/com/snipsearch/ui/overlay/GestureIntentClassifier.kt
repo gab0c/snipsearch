@@ -251,37 +251,37 @@ private fun classifyOpenTextStroke(
     val paddedWords = wordRects.map { it.expanded(wordPadX, wordPadY) }
     val paddedLineRects = lines.map { it.bounds.expanded(wordPadX, wordPadY) }
     val anchorTolerance = maxOf(10f * density, typicalLineHeight * 0.6f)
-    val startWord = anchorWord(filtered, start, wordRects, paddedWords, anchorTolerance, fromEnd = false)
-    val endWord = anchorWord(filtered, end, wordRects, paddedWords, anchorTolerance, fromEnd = true)
-    if (startWord < 0 || endWord < 0) return GestureIntent.Ambiguous
-    // A straight diagonal could also describe a crop, so it selects text only when both
-    // ends sit on or just past words; otherwise the stroke stays ambiguous and creates nothing.
+    // A straight diagonal could also describe a crop, so it selects text only when both ends
+    // sit on words. An end may run a little past a word along its line, but not above or below it.
     val diagonalEndTolerance = maxOf(DIAGONAL_END_TOLERANCE_DP * density, typicalLineHeight * 1.2f)
-    if (diagonal &&
-        (nearestWord(wordRects, start, diagonalEndTolerance) < 0 || nearestWord(wordRects, end, diagonalEndTolerance) < 0)
-    ) {
-        return GestureIntent.Ambiguous
+    val startWord = if (diagonal) {
+        nearestWordWithin(wordRects, start, diagonalEndTolerance, anchorTolerance)
+    } else {
+        anchorWord(filtered, start, wordRects, paddedWords, anchorTolerance, fromEnd = false)
     }
+    val endWord = if (diagonal) {
+        nearestWordWithin(wordRects, end, diagonalEndTolerance, anchorTolerance)
+    } else {
+        anchorWord(filtered, end, wordRects, paddedWords, anchorTolerance, fromEnd = true)
+    }
+    if (startWord < 0 || endWord < 0) return GestureIntent.Ambiguous
     val samples = resamplePolyline(filtered, 4f * density)
     val wordBandCoverage = fractionInside(samples, paddedLineRects)
     val touched = lines.filter { line ->
         val padded = line.bounds.expanded(wordPadX, wordPadY)
         samples.any { padded.contains(it) } || filteredSegmentsIntersect(filtered, padded)
     }.sortedBy { it.bounds.center.y }
-    // Short lines the stroke passes beside (ragged paragraph ends) still bridge the gap
-    // between the lines it touches.
-    val chain = if (touched.size <= 1) touched else {
-        val first = touched.first().bounds.center.y
-        val last = touched.last().bounds.center.y
-        val left = touched.minOf { it.bounds.left }
-        val right = touched.maxOf { it.bounds.right }
-        lines.filter { line ->
-            line in touched || (line.bounds.center.y in first..last && line.bounds.right >= left && line.bounds.left <= right)
+    // A short line the stroke passes beside (a ragged paragraph end) still bridges the gap
+    // between two touched lines when it sits under both of them, but text in another column does not.
+    val linesAreAdjacent = touched.size <= 1 || touched.zipWithNext().all { (above, below) ->
+        val bridges = lines.filter { line ->
+            line.bounds.center.y > above.bounds.center.y && line.bounds.center.y < below.bounds.center.y &&
+                overlapsHorizontally(line.bounds, above.bounds) && overlapsHorizontally(line.bounds, below.bounds)
         }.sortedBy { it.bounds.center.y }
-    }
-    val linesAreAdjacent = chain.size <= 1 || chain.zipWithNext().all { (above, below) ->
-        (below.bounds.top - above.bounds.bottom) <=
-            maxOf(2.5f * maxOf(above.bounds.height, below.bounds.height), 44f * density)
+        (listOf(above) + bridges + below).zipWithNext().all { (upper, lower) ->
+            (lower.bounds.top - upper.bounds.bottom) <=
+                maxOf(2.5f * maxOf(upper.bounds.height, lower.bounds.height), 44f * density)
+        }
     }
     val accepted = if (!straight || (dx >= dy && !diagonal)) {
         wordBandCoverage >= 0.45f && linesAreAdjacent
@@ -356,6 +356,25 @@ private fun anchorWord(
         if (padded >= 0) return padded
     }
     return -1
+}
+
+private fun overlapsHorizontally(a: Rect, b: Rect) = a.left <= b.right && b.left <= a.right
+
+/** Like [nearestWord], with separate tolerances along the line and across it. */
+private fun nearestWordWithin(rects: List<Rect>, point: Offset, toleranceX: Float, toleranceY: Float): Int {
+    var index = -1
+    var best = Float.POSITIVE_INFINITY
+    for ((candidate, rect) in rects.withIndex()) {
+        val horizontal = maxOf(rect.left - point.x, point.x - rect.right, 0f)
+        val vertical = maxOf(rect.top - point.y, point.y - rect.bottom, 0f)
+        if (horizontal > toleranceX || vertical > toleranceY) continue
+        val distance = horizontal + 3 * vertical + 0.001f * abs(rect.center.y - point.y)
+        if (distance < best) {
+            best = distance
+            index = candidate
+        }
+    }
+    return index
 }
 
 private fun filteredSegmentsIntersect(points: List<Offset>, rect: Rect): Boolean {

@@ -160,11 +160,11 @@ class GestureIntentClassifierTest {
             assertEquals(end.toString(), GesturePreview.Neutral, previewGestureIntent(line(start, end), 1f))
         }
         // Down-left at about 30, 45 and 63 degrees, and the reversed up-right strokes.
-        for ((end, first) in listOf(Offset(130f, 122f) to 7, Offset(147f, 158f) to 10, Offset(163f, 230f) to 16)) {
+        for ((end, last) in listOf(Offset(130f, 122f) to 7, Offset(147f, 158f) to 10, Offset(163f, 230f) to 16)) {
             val downLeft = classify(line(Offset(255f, 50f), end), words)
-            assertEquals(end.toString(), GestureIntent.TextSelection(2..first, SelectionHandle.END), downLeft)
+            assertEquals(end.toString(), GestureIntent.TextSelection(2..last, SelectionHandle.END), downLeft)
             val upRight = classify(line(end, Offset(255f, 50f)), words)
-            assertEquals(end.toString(), GestureIntent.TextSelection(2..first, SelectionHandle.START), upRight)
+            assertEquals(end.toString(), GestureIntent.TextSelection(2..last, SelectionHandle.START), upRight)
         }
         // Just above the 0.5 axis ratio, and ending slightly past the last word of a line.
         val shallow = classify(line(start, Offset(195f, 122f)), words)
@@ -185,6 +185,31 @@ class GestureIntentClassifierTest {
         )
         val stroke = line(Offset(150f, 48f), Offset(240f, 116f))
         assertEquals(GestureIntent.TextSelection(1..6, SelectionHandle.END), classify(stroke, words))
+    }
+
+    @Test
+    fun textInAnotherColumnDoesNotBridgeAGap() {
+        val besideImage = listOf(
+            Rect(40f, 40f, 360f, 56f), Rect(220f, 74f, 360f, 90f), Rect(220f, 108f, 360f, 124f), Rect(40f, 142f, 180f, 158f),
+        )
+        assertEquals(GestureIntent.Ambiguous, classify(line(Offset(80f, 48f), Offset(80f, 150f)), besideImage))
+        val columns = listOf(
+            Rect(40f, 40f, 180f, 56f), Rect(220f, 74f, 360f, 90f), Rect(220f, 108f, 360f, 124f), Rect(220f, 142f, 360f, 158f),
+        )
+        assertEquals(GestureIntent.Ambiguous, classify(line(Offset(60f, 48f), Offset(240f, 150f)), columns))
+        val shallow = listOf(Rect(40f, 40f, 180f, 56f), Rect(220f, 74f, 360f, 90f), Rect(220f, 110f, 360f, 126f))
+        assertEquals(GestureIntent.Ambiguous, classify(line(Offset(60f, 40f), Offset(250f, 126f)), shallow))
+    }
+
+    @Test
+    fun diagonalEndsAboveOrBelowTextStayAmbiguous() {
+        val paragraph = paragraph(lines = 4, top = 40f)
+        assertEquals(GestureIntent.Ambiguous, classify(line(Offset(26f, 16f), Offset(286f, 192f)), paragraph))
+        val singleLine = listOf(Rect(40f, 90f, 220f, 110f))
+        assertEquals(GestureIntent.Ambiguous, classify(line(Offset(60f, 76f), Offset(108f, 124f)), singleLine))
+        // A steep stroke running 20 dp past the last word keeps that word's line.
+        val steep = classify(line(Offset(220f, 50f), Offset(282f, 158f)), paragraph)
+        assertEquals(GestureIntent.TextSelection(2..11, SelectionHandle.END), steep)
     }
 
     @Test
