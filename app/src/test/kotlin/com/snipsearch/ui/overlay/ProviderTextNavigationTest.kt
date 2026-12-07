@@ -105,9 +105,14 @@ class ProviderTextNavigationTest {
             assertFalse("google: $bang", google.isBangQuery(bang))
             assertFalse("startpage: $bang", startpage.isBangQuery(bang))
         }
-        for (nonBang in listOf("cats", "hello!world", "cats!", "(!g)", "x!g y", "", "   ")) {
+        for (nonBang in listOf("cats", "cats!", "", "   ")) {
             assertFalse("ddg: $nonBang", ddg.isBangQuery(nonBang))
             assertFalse("brave: $nonBang", brave.isBangQuery(nonBang))
+        }
+        // DuckDuckGo also redirects a bang attached to a word; Brave searches it as text.
+        for (attached in listOf("example!g", "hello!world", "(!g)", "x!g y")) {
+            assertTrue("ddg: $attached", ddg.isBangQuery(attached))
+            assertFalse("brave: $attached", brave.isBangQuery(attached))
         }
         // DuckDuckGo also supports a leading backslash ("I'm Feeling Ducky") redirect.
         assertTrue(ddg.isBangQuery("\\cats"))
@@ -123,7 +128,8 @@ class ProviderTextNavigationTest {
         assertTrue(ddg.isBangSearchUrl(Uri.parse("https://duckduckgo.com/?q=cats%20%21g")))
         assertTrue(ddg.isBangSearchUrl(Uri.parse("https://duckduckgo.com/?q=cats+!g&t=h_")))
         assertTrue(ddg.isBangSearchUrl(Uri.parse("https://duckduckgo.com/?q=%5Ccats")))
-        assertFalse(ddg.isBangSearchUrl(Uri.parse("https://duckduckgo.com/?q=cats%2B%21g")))
+        assertTrue(ddg.isBangSearchUrl(Uri.parse("https://duckduckgo.com/?q=example%21g")))
+        assertFalse(brave.isBangSearchUrl(Uri.parse("https://search.brave.com/search?q=example%2B%21g")))
         assertFalse(ddg.isBangSearchUrl(Uri.parse("https://duckduckgo.com/?q=cats")))
         assertFalse(ddg.isBangSearchUrl(Uri.parse("https://evil.example/?q=cats+!g")))
         assertFalse(ddg.isBangSearchUrl(Uri.parse("https://duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2F&q=!g")))

@@ -17,6 +17,8 @@ internal enum class ProviderTextNavigation(
     private val bangQueryParameter: String? = null,
     /** Whether a leading backslash triggers a direct redirect on this provider (DuckDuckGo). */
     private val supportsBackslashShortcut: Boolean = false,
+    /** Whether a bang attached to a word (`example!g`) still redirects on this provider (DuckDuckGo). */
+    private val supportsAttachedBangs: Boolean = false,
 ) {
     GOOGLE("google"),
     DUCKDUCKGO(
@@ -26,6 +28,7 @@ internal enum class ProviderTextNavigation(
         destinationParameter = "uddg",
         bangQueryParameter = "q",
         supportsBackslashShortcut = true,
+        supportsAttachedBangs = true,
     ),
     // Brave rewrites a tapped result to /go/v1/<token>, whose page decodes it and navigates by script.
     BRAVE(
@@ -62,6 +65,7 @@ internal enum class ProviderTextNavigation(
     fun isBangQuery(query: String): Boolean {
         if (bangQueryParameter == null) return false
         if (bangTokenPattern.containsMatchIn(query)) return true
+        if (supportsAttachedBangs && attachedBangPattern.containsMatchIn(query)) return true
         if (supportsBackslashShortcut) {
             val trimmed = query.trim()
             if (trimmed.startsWith('\\') && trimmed.length > 1) return true
@@ -115,6 +119,8 @@ internal enum class ProviderTextNavigation(
         private val hostPattern = Regex("^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$")
         /** A whitespace-delimited `!` token: a named bang (`!g`, `!c++`) or DuckDuckGo's bare `!` first-result shortcut. */
         private val bangTokenPattern = Regex("(?:^|\\s)!\\S*(?=\\s|$)")
+        /** A `!` followed by a non-space anywhere, as DuckDuckGo also redirects `example!g`. */
+        private val attachedBangPattern = Regex("!\\S")
 
         /** Splits at the first `/`, `?` or `#` after `scheme://`, so a query or fragment never shapes the authority. */
         private fun split(raw: String): Parts? {
