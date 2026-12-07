@@ -25,6 +25,7 @@ private const val LASSO_MIN_SWEEP_DEG = 225f
 private const val DIAGONAL_MIN_AXIS_DP = 28f
 private const val DIAGONAL_MIN_AXIS_RATIO = 0.50f
 private const val DIAGONAL_MIN_STRAIGHTNESS = 0.82f
+private const val DIAGONAL_END_TOLERANCE_DP = 24f
 private const val PREVIEW_MIN_RADIUS_DP = 12f
 
 internal sealed interface GestureIntent {
@@ -254,9 +255,10 @@ private fun classifyOpenTextStroke(
     val endWord = anchorWord(filtered, end, wordRects, paddedWords, anchorTolerance, fromEnd = true)
     if (startWord < 0 || endWord < 0) return GestureIntent.Ambiguous
     // A straight diagonal could also describe a crop, so it selects text only when both
-    // ends sit on words; otherwise the stroke stays ambiguous and creates nothing.
+    // ends sit on or just past words; otherwise the stroke stays ambiguous and creates nothing.
+    val diagonalEndTolerance = maxOf(DIAGONAL_END_TOLERANCE_DP * density, typicalLineHeight * 1.2f)
     if (diagonal &&
-        (nearestWord(wordRects, start, anchorTolerance) < 0 || nearestWord(wordRects, end, anchorTolerance) < 0)
+        (nearestWord(wordRects, start, diagonalEndTolerance) < 0 || nearestWord(wordRects, end, diagonalEndTolerance) < 0)
     ) {
         return GestureIntent.Ambiguous
     }
@@ -266,7 +268,18 @@ private fun classifyOpenTextStroke(
         val padded = line.bounds.expanded(wordPadX, wordPadY)
         samples.any { padded.contains(it) } || filteredSegmentsIntersect(filtered, padded)
     }.sortedBy { it.bounds.center.y }
-    val linesAreAdjacent = touched.size <= 1 || touched.zipWithNext().all { (above, below) ->
+    // Short lines the stroke passes beside (ragged paragraph ends) still bridge the gap
+    // between the lines it touches.
+    val chain = if (touched.size <= 1) touched else {
+        val first = touched.first().bounds.center.y
+        val last = touched.last().bounds.center.y
+        val left = touched.minOf { it.bounds.left }
+        val right = touched.maxOf { it.bounds.right }
+        lines.filter { line ->
+            line in touched || (line.bounds.center.y in first..last && line.bounds.right >= left && line.bounds.left <= right)
+        }.sortedBy { it.bounds.center.y }
+    }
+    val linesAreAdjacent = chain.size <= 1 || chain.zipWithNext().all { (above, below) ->
         (below.bounds.top - above.bounds.bottom) <=
             maxOf(2.5f * maxOf(above.bounds.height, below.bounds.height), 44f * density)
     }

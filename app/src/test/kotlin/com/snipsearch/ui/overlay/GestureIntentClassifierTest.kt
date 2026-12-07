@@ -159,8 +159,32 @@ class GestureIntentClassifierTest {
             assertEquals(end.toString(), GestureIntent.TextSelection(0..last, SelectionHandle.START), backward)
             assertEquals(end.toString(), GesturePreview.Neutral, previewGestureIntent(line(start, end), 1f))
         }
-        val downLeft = classify(line(Offset(255f, 50f), Offset(147f, 158f)), words)
-        assertEquals(GestureIntent.TextSelection(2..10, SelectionHandle.END), downLeft)
+        // Down-left at about 30, 45 and 63 degrees, and the reversed up-right strokes.
+        for ((end, first) in listOf(Offset(130f, 122f) to 7, Offset(147f, 158f) to 10, Offset(163f, 230f) to 16)) {
+            val downLeft = classify(line(Offset(255f, 50f), end), words)
+            assertEquals(end.toString(), GestureIntent.TextSelection(2..first, SelectionHandle.END), downLeft)
+            val upRight = classify(line(end, Offset(255f, 50f)), words)
+            assertEquals(end.toString(), GestureIntent.TextSelection(2..first, SelectionHandle.START), upRight)
+        }
+        // Just above the 0.5 axis ratio, and ending slightly past the last word of a line.
+        val shallow = classify(line(start, Offset(195f, 122f)), words)
+        assertEquals(GestureIntent.TextSelection(0..8, SelectionHandle.END), shallow)
+        for (overshoot in listOf(4f, 13f, 20f)) {
+            val end = Offset(262f + overshoot, 158f)
+            val stroke = line(Offset(150f, 50f), end)
+            assertEquals(end.toString(), GestureIntent.TextSelection(1..11, SelectionHandle.END), classify(stroke, words))
+        }
+    }
+
+    @Test
+    fun diagonalsPastAShortRaggedLineSelectText() {
+        val words = listOf(
+            Rect(40f, 40f, 110f, 56f), Rect(120f, 40f, 200f, 56f), Rect(210f, 40f, 280f, 56f),
+            Rect(40f, 74f, 95f, 90f),
+            Rect(40f, 108f, 110f, 124f), Rect(120f, 108f, 200f, 124f), Rect(210f, 108f, 280f, 124f),
+        )
+        val stroke = line(Offset(150f, 48f), Offset(240f, 116f))
+        assertEquals(GestureIntent.TextSelection(1..6, SelectionHandle.END), classify(stroke, words))
     }
 
     @Test
@@ -168,6 +192,7 @@ class GestureIntentClassifierTest {
         val paragraph = paragraph(lines = 4, top = 40f)
         val intoBlankSpace = line(Offset(55f, 50f), Offset(255f, 250f))
         assertEquals(GestureIntent.Ambiguous, classify(intoBlankSpace, paragraph))
+        assertEquals(GestureIntent.Ambiguous, classify(intoBlankSpace.reversed(), paragraph))
         val emptyDiagonal = line(Offset(0f, 0f), Offset(220f, 220f))
         val throughText = line(Offset(20f, 30f), Offset(300f, 310f))
         val obliqueLine = line(Offset(10f, 20f), Offset(240f, 180f))
