@@ -19,8 +19,6 @@ class UploadBootstrapHtmlTest {
             uploadEndpointUrl = "https://lens.google.com/v3/upload",
             fileFormFieldName = "encoded_image",
             extraFormFields = mapOf("submit" to "override", "hl" to "en"),
-            multimodalQueryFieldName = "q",
-            explicitMultimodalQuery = "  find blue sneakers  ",
             allowedNavigationOrigins = setOf("https://www.google.com"),
         ).validate()!!
 
@@ -51,13 +49,12 @@ class UploadBootstrapHtmlTest {
         assertTrue(html1.contains("""<input id="snipsearch-upload-file" type="file" name="encoded_image">"""))
         assertTrue(html1.contains("""<input type="hidden" name="submit" value="override">"""))
         assertTrue(html1.contains("""<input type="hidden" name="hl" value="en">"""))
-        assertTrue(html1.contains("""<input type="hidden" name="q" value="find blue sneakers">"""))
         assertTrue(html1.contains("""HTMLFormElement.prototype.submit.call(f);"""))
         assertTrue(html1.contains("""credentials:"omit",cache:"no-store",mode:"same-origin""""))
     }
 
     @Test
-    fun omitsBlankMultimodalQueryAndEscapesHostileInputsInHtmlAndJs() {
+    fun escapesHostileInputsInHtmlAndJs() {
         val hostileName = "\"><script>alert(1)</script><input name='evil' value=\"x&"
         val hostileValue = "${hostileName}\r\n&"
         val request = UploadFormRequest(
@@ -65,8 +62,6 @@ class UploadBootstrapHtmlTest {
             uploadEndpointUrl = "https://search.example.org/upload?x=a&b=1",
             fileFormFieldName = "file_$hostileName",
             extraFormFields = mapOf("k_$hostileName" to "v_$hostileValue"),
-            multimodalQueryFieldName = "q",
-            explicitMultimodalQuery = "   ",
         ).validate()!!
 
         org.junit.Assert.assertNull(
@@ -89,7 +84,6 @@ class UploadBootstrapHtmlTest {
 
         val html = UploadBootstrapHtml.generate(request, blob)
         assertFalse(html.contains("<script>alert(1)"))
-        assertFalse(html.contains("name=\"q\""))
         assertTrue(html.contains("""action="https://search.example.org/upload?x=a&amp;b=1""""))
         assertTrue(html.contains("&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;"))
         assertTrue(html.contains("&#13;&#10;&amp;"))

@@ -80,7 +80,6 @@ internal object BuiltInProviders {
         displayName = "Google Lens",
         uploadEndpointUrl = "https://lens.google.com/v3/upload",
         fileFormFieldName = "encoded_image",
-        multimodalQueryFieldName = "q",
         textSearchUrlTemplate = GOOGLE.textSearchUrlTemplate,
     )
 
@@ -189,7 +188,7 @@ internal object BuiltInProviders {
         ConfigurableProviderTemplate(
             defaultId = OPENAI_VISION_DEFAULT_ID,
             displayName = "OpenAI-compatible vision",
-            capabilities = setOf(ProviderCapability.VISUAL, ProviderCapability.MULTIMODAL_PROMPT),
+            capabilities = setOf(ProviderCapability.VISUAL),
             availability = ProviderAvailability.ROADMAP,
             endpointSource = EndpointSource.DOCUMENTED,
             note = "OpenAI-compatible Chat Completions endpoint with image content parts on a public HTTPS host. REST transport is implemented through RestVisionApiClient; UI wiring is pending; local-network hosts are rejected because local network permission is not requested.",

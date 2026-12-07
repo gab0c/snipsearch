@@ -60,11 +60,6 @@ class ProviderValidatorTest {
             "extraFormFields.note",
         )
         assertField(
-            browser(file = "image", multimodal = "image"),
-            ProviderConfigErrorCode.DUPLICATE_FIELD,
-            "multimodalQueryFieldName",
-        )
-        assertField(
             browser(upload = "https://example.com/{x}"),
             ProviderConfigErrorCode.UNSUPPORTED_PLACEHOLDER,
             "uploadEndpointUrl",
@@ -160,14 +155,12 @@ class ProviderValidatorTest {
         upload: String = "https://example.com/upload",
         file: String = "encoded_image",
         extra: Map<String, String> = emptyMap(),
-        multimodal: String? = null,
     ) = SearchProviderConfig.BrowserFormVisualProvider(
         id = "custom-visual",
         displayName = "Visual",
         uploadEndpointUrl = upload,
         fileFormFieldName = file,
         extraFormFields = extra,
-        multimodalQueryFieldName = multimodal,
     )
 
     private fun rest(

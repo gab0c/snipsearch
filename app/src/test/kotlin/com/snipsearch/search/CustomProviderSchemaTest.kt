@@ -32,7 +32,6 @@ class CustomProviderSchemaTest {
             uploadEndpointUrl = "https://lens.google.com/v3/upload",
             fileFormFieldName = "encoded_image",
             extraFormFields = mapOf("z" to "1", "a" to "2"),
-            multimodalQueryFieldName = "q",
             textSearchUrlTemplate = "https://www.google.com/search?q={searchTerms}",
         )
         assertEquals(BROWSER_JSON, (CustomProviderSchema.encode(browser) as ProviderResult.Valid).value)
@@ -77,7 +76,6 @@ class CustomProviderSchemaTest {
                 uploadEndpointUrl = "https://lens.google.com/v3/upload",
                 fileFormFieldName = "encoded_image",
                 extraFormFields = mapOf("z" to "1", "a" to "2"),
-                multimodalQueryFieldName = "q",
                 textSearchUrlTemplate = "https://www.google.com/search?q={searchTerms}",
             ),
             SearchProviderConfig.RestVisionProvider(
@@ -246,7 +244,7 @@ class CustomProviderSchemaTest {
         const val TEXT_JSON =
             """{"schema":"com.snipsearch.provider","version":1,"provider":{"type":"text","id":"custom-ddg-lite","displayName":"DDG Lite","textSearchUrlTemplate":"https://lite.duckduckgo.com/lite/?q={searchTerms}"}}"""
         const val BROWSER_JSON =
-            """{"schema":"com.snipsearch.provider","version":1,"provider":{"type":"browser_form_visual","id":"custom-visual","displayName":"Visual","uploadEndpointUrl":"https://lens.google.com/v3/upload","fileFormFieldName":"encoded_image","extraFormFields":{"a":"2","z":"1"},"multimodalQueryFieldName":"q","textSearchUrlTemplate":"https://www.google.com/search?q={searchTerms}"}}"""
+            """{"schema":"com.snipsearch.provider","version":1,"provider":{"type":"browser_form_visual","id":"custom-visual","displayName":"Visual","uploadEndpointUrl":"https://lens.google.com/v3/upload","fileFormFieldName":"encoded_image","extraFormFields":{"a":"2","z":"1"},"textSearchUrlTemplate":"https://www.google.com/search?q={searchTerms}"}}"""
         const val OPENAI_JSON =
             """{"schema":"com.snipsearch.provider","version":1,"provider":{"type":"rest_vision","id":"custom-openai","displayName":"OpenAI","endpointUrl":"https://api.example.com/v1/chat/completions","requestFormat":"openai_chat_completions","modelName":"gpt-4o","systemPrompt":"line\n\"quoted\"","credential":{"ref":"vision-key","headerName":"Authorization","scheme":"bearer"}}}"""
         const val MULTIPART_JSON =

@@ -88,16 +88,13 @@ enum class UploadProtocol { MULTIPART_FILE, BING_IMAGE_UPLOAD, YANDEX_IMAGE_DOWN
  *
  * Security boundary:
  * - [originUrl] and [uploadEndpointUrl] must share the exact same canonical HTTPS origin.
- * - [explicitMultimodalQuery] must only hold explicit user-entered follow-up text; never populate
- *   it automatically from OCR or view-hierarchy extraction results.
+ * - The form carries only the image and static [extraFormFields]; never add screen text to it.
  */
 data class UploadFormRequest(
     val originUrl: String,
     val uploadEndpointUrl: String,
     val fileFormFieldName: String,
     val extraFormFields: Map<String, String> = emptyMap(),
-    val multimodalQueryFieldName: String? = null,
-    val explicitMultimodalQuery: String? = null,
     val allowedNavigationOrigins: Set<String> = emptySet(),
     val imageFormat: UploadImageFormat = UploadImageFormat.WEBP_LOSSY,
     val imageQuality: Int = DEFAULT_IMAGE_QUALITY,
@@ -126,17 +123,6 @@ data class UploadFormRequest(
             validatedExtras[name] = value
         }
 
-        val queryField = multimodalQueryFieldName
-        if (queryField != null) {
-            if (!isValidFieldName(queryField)) return null
-            if (queryField == fileFormFieldName || queryField in validatedExtras) return null
-        }
-
-        val trimmedQuery = explicitMultimodalQuery?.trim()?.takeIf { it.isNotEmpty() }
-        if (trimmedQuery != null) {
-            if (queryField == null || !isValidFieldValue(trimmedQuery)) return null
-        }
-
         val effectiveOrigins = LinkedHashSet<String>(allowedNavigationOrigins.size + 1)
         effectiveOrigins.add(canonicalOrigin)
         for (rawAllowedOrigin in allowedNavigationOrigins) {
@@ -149,8 +135,6 @@ data class UploadFormRequest(
             canonicalEndpointUrl = canonicalEndpoint,
             fileFormFieldName = fileFormFieldName,
             extraFormFields = validatedExtras,
-            multimodalQueryFieldName = queryField,
-            explicitMultimodalQuery = trimmedQuery,
             effectiveAllowedOrigins = effectiveOrigins,
             imageFormat = imageFormat,
             imageQuality = imageQuality,
@@ -181,8 +165,6 @@ internal data class ValidatedUploadRequest(
     val canonicalEndpointUrl: String,
     val fileFormFieldName: String,
     val extraFormFields: Map<String, String>,
-    val multimodalQueryFieldName: String?,
-    val explicitMultimodalQuery: String?,
     val effectiveAllowedOrigins: Set<String>,
     val imageFormat: UploadImageFormat,
     val imageQuality: Int,
