@@ -274,7 +274,7 @@ When `invocationType == 6` (`POWER_BUTTON_LONG_PRESS`), `InvocationRouter` appli
 ### 4.4 Search-Engine Agnostic Provider Architecture
 
 #### Declarative Provider Schema (`SearchProviderConfig.kt`)
-Configurations perform no I/O. Capabilities are derived from the fields and never stored. `CustomProviderSchema` encodes and decodes them as canonical JSON.
+Provider configurations perform no I/O. Their capabilities are derived from the fields and never stored. `CustomProviderSchema` encodes and decodes provider configurations as canonical JSON.
 ```kotlin
 enum class ProviderCapability { TEXT, VISUAL }
 

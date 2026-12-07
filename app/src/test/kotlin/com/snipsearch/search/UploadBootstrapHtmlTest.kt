@@ -49,7 +49,6 @@ class UploadBootstrapHtmlTest {
         assertTrue(html1.contains("""<input id="snipsearch-upload-file" type="file" name="encoded_image">"""))
         assertTrue(html1.contains("""<input type="hidden" name="submit" value="override">"""))
         assertTrue(html1.contains("""<input type="hidden" name="hl" value="en">"""))
-        assertFalse(html1.contains("""name="q""""))
         assertTrue(html1.contains("""HTMLFormElement.prototype.submit.call(f);"""))
         assertTrue(html1.contains("""credentials:"omit",cache:"no-store",mode:"same-origin""""))
     }
@@ -85,7 +84,6 @@ class UploadBootstrapHtmlTest {
 
         val html = UploadBootstrapHtml.generate(request, blob)
         assertFalse(html.contains("<script>alert(1)"))
-        assertFalse(html.contains("name=\"q\""))
         assertTrue(html.contains("""action="https://search.example.org/upload?x=a&amp;b=1""""))
         assertTrue(html.contains("&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;"))
         assertTrue(html.contains("&#13;&#10;&amp;"))

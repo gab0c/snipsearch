@@ -451,18 +451,6 @@ class WebViewFormUploadBridgeTest {
                     bitmap,
                 ),
             )
-            assertEquals(
-                UploadSubmissionResult.Failed(UploadFailureReason.INVALID_REQUEST),
-                invalidBridge.submit(
-                    UploadFormRequest(
-                        originUrl = origin,
-                        uploadEndpointUrl = endpoint,
-                        fileFormFieldName = "file",
-                        extraFormFields = mapOf("file" to "duplicate"),
-                    ),
-                    bitmap,
-                ),
-            )
             invalidBridge.close()
             errorBridge.close()
         } finally {

@@ -204,7 +204,7 @@ class VisualSearchSessionTest {
         drainMainLooper()
         assertEquals(VisualSearchSession.Phase.RESULTS, session.phase)
         val initial = requireNotNull(shadowOf(web).lastLoadDataWithBaseURL).data
-        // Lens accepts a text field ("q"), but no text is ever sent with the crop.
+        // No text is ever sent with the crop.
         assertFalse(initial.contains("name=\"q\""))
         assertTrue(initial.contains("https://consent.google.com"))
         assertFalse(initial.contains("https://accounts.google.com"))
