@@ -25,23 +25,49 @@ For non-interactive shells, keep the workstation’s shell exports in `${XDG_CON
 
 This runs strict Gradle dependency verification, unit and security regression tests, release lint, unsigned release assembly, debug and instrumentation APK assembly, ELF 16 KB alignment checks, APK release/debug isolation checks ([check-release-isolation.sh](../scripts/check-release-isolation.sh)), and Python host text-suite tests (`scripts/test_*.py`). These host checks run without an emulator or phone. See the [CI workflow](../.github/workflows/ci.yml), [text-test-suite.md](text-test-suite.md), and the [dependency-update instructions](../AGENTS.md) when changing version pins.
 
-## Test on the GrapheneOS Pixel 7 Pro
+## Test on the GrapheneOS test phones
 
-Use the physical Pixel 7 Pro as the primary run and debug target. It exercises the arm64 OCR runtime, assistant gestures, Vanadium WebView, and GrapheneOS Network permission on the device users carry.
+Two physical GrapheneOS phones on Android 17 (API 37) serve as run and debug targets. They exercise the arm64 OCR runtime, assistant gestures, Vanadium WebView, and GrapheneOS Network permission on the devices users carry.
+
+| Phone | Codename | Role |
+| --- | --- | --- |
+| Pixel 7 Pro | `cheetah` | Primary target. The only phone that matches the committed text-suite baseline, so run the standard text gate and baseline updates here. |
+| Pixel 6 Pro | `raven` | Second target, for compatibility checks, manual scenarios, and a second agent while the Pixel 7 Pro is busy. Its text-suite results are diagnostic only. |
 
 ### Connect and deploy
 
-1. In the phone's Settings, tap **About phone → Build number** seven times, then enable **System → Developer options → USB debugging**. Unlock the phone before plugging in a USB data cable. If the USB-C port policy restricts data, use a mode that permits connections while unlocked and reconnect. Approve this workstation's RSA fingerprint on the phone.
-2. Run `scripts/with-android-env.sh adb devices -l`. Look for `model:Pixel_7_Pro`, `device:cheetah`, and state `device`. For `unauthorized`, unlock the phone and acknowledge the prompt. For an empty list, check the cable, USB port, and USB-C policy. For `no permissions`, check the workstation's Android udev rules.
-3. In Android Studio, select **Pixel 7 Pro** in the run-target menu and Run or Debug the **app** configuration. For a shell deployment, run the following from the checkout. The helper selects the single USB device, checks the Pixel 7 Pro codename and API level, builds the arm64 debug APK, and installs it over a matching debug build. Running emulators can stay connected.
+1. In the phone's Settings, tap **About phone → Build number** seven times, then enable **System → Developer options → USB debugging**. On a dedicated test phone, also enable **Disable adb authorization timeout** so the workstation key does not expire after seven days without a connection. Unlock the phone before plugging in a USB data cable. If the USB-C port policy restricts data, use a mode that permits connections while unlocked and reconnect. Approve this workstation's RSA fingerprint on the phone and tick **Always allow from this computer**.
+2. Run `scripts/with-android-env.sh adb devices -l`. Look for `model:Pixel_7_Pro`, `device:cheetah` or `model:Pixel_6_Pro`, `device:raven`, with state `device`. For `unauthorized`, unlock the phone and acknowledge the prompt. For an empty list, check the cable, USB port, and USB-C policy. Each phone needs its own data-capable cable and port, or a powered hub. A charge-only cable leaves the phone absent from `lsusb` as well as from `adb`. For `no permissions`, check the workstation's Android udev rules.
+3. In Android Studio, select the phone in the run-target menu and Run or Debug the **app** configuration. For a shell deployment, run the following from the checkout. The helper checks the codename (Pixel 7 Pro or Pixel 6 Pro) and API level, builds the arm64 debug APK, and installs it over a matching debug build. With one USB phone attached it selects that phone. With both attached, pass the target's serial (from `adb devices -l`) or set `ANDROID_SERIAL`, otherwise the helper lists the phones and stops. Running emulators can stay connected.
 
 ```bash
-./scripts/install-pixel-debug.sh
+./scripts/install-pixel-debug.sh            # one USB phone attached
+./scripts/install-pixel-debug.sh <serial>   # several phones attached
 ```
 
-Reuse the same workstation debug key for updates. If Android reports `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, check which key signed the installed app before proceeding. For a confirmed debug-key mismatch on the dedicated test Pixel, follow the standing reinstall authorization in AGENTS.md. Uninstalling SnipSearch erases its settings and stored credentials.
+Reuse the same workstation debug key for updates. If Android reports `INSTALL_FAILED_UPDATE_INCOMPATIBLE`, check which key signed the installed app before proceeding. For a confirmed debug-key mismatch on either dedicated test phone, follow the standing reinstall authorization in AGENTS.md. Uninstalling SnipSearch erases its settings and stored credentials.
 
 Open SnipSearch. In **Settings → Apps → Default apps → Digital assistant app**, select SnipSearch and enable **Use screen and app data**. For gesture navigation, search Settings for **Swipe to invoke assistant** and enable it. In the Quick Settings tile editor, tap the plus on **SnipSearch** under Utilities. A newly added tile may appear on the second page. Repeat the deploy command after a code change. The assistant selection and tile normally carry over.
+
+For automation, the same setup is available over adb. Target the phone explicitly, because both may be attached:
+
+```bash
+serial=PHONE_SERIAL  # from adb devices -l
+adb_phone() { scripts/with-android-env.sh adb -s "$serial" shell "$@"; }
+adb_phone cmd role add-role-holder android.app.role.ASSISTANT com.snipsearch
+for key in assist_structure_enabled assist_screenshot_enabled assist_touch_gesture_enabled; do
+  adb_phone settings put secure "$key" 1
+done
+adb_phone settings get secure voice_interaction_service  # com.snipsearch/.assistant.SnipVoiceInteractionService
+```
+
+If the screenshot and structure settings are `0`, the overlay hides immediately, as it does on a protected screen.
+
+### Share the phones between agents
+
+In T3, each agent opens a phone with `device_list` and `device_open` and drives it through the returned agent-device command. Several agents can work at once, one per phone. A phone is claimed by the first agent-device `open` of a session, not by `device_open`. `device_open` returns a command even when another agent holds the phone and does not report the holder. A second agent's `open` on a held phone fails at once with `DEVICE_IN_USE` and names the holding session. To queue for it, run the same `open` with `--wait <ms>`. The command blocks, printing `Waiting for <phone>: held by session …`, and claims the phone as soon as the holder runs `close`. A budget of `--wait 120000` works. agent-device 0.21.41 rejects `300000` as invalid. Do not pipe a waiting `open` into `head`, which ends the wait early. Redirect its output to a file instead.
+
+Release a phone with the bound command's `close` as soon as device work ends, so queued agents can proceed. To avoid waiting, pick a free phone that meets the check. For example, use the Pixel 6 Pro for a manual scenario while another agent runs the text gate on the Pixel 7 Pro.
 
 ### Keep a dedicated test phone reachable
 
@@ -51,7 +77,7 @@ The GrapheneOS default, **Charging-only when locked**, lets an established USB c
 
 On Linux, repeated Pixel disconnects or device descriptor timeouts in `journalctl -k` indicate a USB transport problem. Try a known-good data cable and a direct workstation port. To keep using the physical phone over a trusted Wi-Fi network, enable **Wireless debugging** in the phone's Developer options. Choose **Pair device using pairing code**, then use **Pair Devices Using Wi-Fi** in Android Studio and enter the code there. Select the paired Pixel as the run target. The shell helper uses USB. Turn off wireless debugging when finished.
 
-### Smoke test on the Pixel
+### Smoke test on a phone
 
 - Open Files or a page with harmless sample text in Vanadium. Swipe inward from a bottom corner in gesture navigation, or long-press Home in three-button navigation. Verify the overlay opens and stays local until you act.
 - Wait for OCR, select a word, drag the handles across a line, and adjust a crop. Check highlight alignment after scrolling. Dismiss the overlay and invoke it from the Quick Settings tile on a different screen. Check that the previous selection is gone.
@@ -62,7 +88,7 @@ For a test report, record the commit, Pixel model, GrapheneOS build, API level, 
 
 ### Run the text regression and benchmark suite
 
-To run the on-device PP-OCRv6 Tiny text, gesture, QR/barcode, entity, and performance suite against the committed Pixel 7 Pro baseline:
+To run the on-device PP-OCRv6 Tiny text, gesture, QR/barcode, entity, and performance suite against the committed Pixel 7 Pro baseline, run the following on the Pixel 7 Pro. With both phones attached, add `--serial <serial>` for the Pixel 7 Pro, because the runner refuses an ambiguous target:
 
 ```bash
 scripts/with-android-env.sh python3 scripts/run-text-suite.py run \
