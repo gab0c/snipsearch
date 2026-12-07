@@ -401,13 +401,18 @@ internal fun selectionHighlightRects(
     return result
 }
 
-internal fun nearestWord(rects: List<Rect>, point: Offset, tolerance: Float = Float.POSITIVE_INFINITY): Int {
+internal fun nearestWord(
+    rects: List<Rect>,
+    point: Offset,
+    tolerance: Float = Float.POSITIVE_INFINITY,
+    toleranceY: Float = tolerance,
+): Int {
     var index = -1
     var best = Float.POSITIVE_INFINITY
     for ((candidate, rect) in rects.withIndex()) {
         val horizontal = maxOf(rect.left - point.x, point.x - rect.right, 0f)
         val vertical = maxOf(rect.top - point.y, point.y - rect.bottom, 0f)
-        if (horizontal > tolerance || vertical > tolerance) continue
+        if (horizontal > tolerance || vertical > toleranceY) continue
         val distance = horizontal + 3 * vertical + 0.001f * abs(rect.center.y - point.y)
         if (distance < best) {
             best = distance

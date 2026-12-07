@@ -255,12 +255,12 @@ private fun classifyOpenTextStroke(
     // sit on words. An end may run a little past a word along its line, but not above or below it.
     val diagonalEndTolerance = maxOf(DIAGONAL_END_TOLERANCE_DP * density, typicalLineHeight * 1.2f)
     val startWord = if (diagonal) {
-        nearestWordWithin(wordRects, start, diagonalEndTolerance, anchorTolerance)
+        nearestWord(wordRects, start, diagonalEndTolerance, anchorTolerance)
     } else {
         anchorWord(filtered, start, wordRects, paddedWords, anchorTolerance, fromEnd = false)
     }
     val endWord = if (diagonal) {
-        nearestWordWithin(wordRects, end, diagonalEndTolerance, anchorTolerance)
+        nearestWord(wordRects, end, diagonalEndTolerance, anchorTolerance)
     } else {
         anchorWord(filtered, end, wordRects, paddedWords, anchorTolerance, fromEnd = true)
     }
@@ -362,23 +362,6 @@ private fun anchorWord(
 }
 
 private fun overlapsHorizontally(a: Rect, b: Rect) = a.left <= b.right && b.left <= a.right
-
-/** Like [nearestWord], with separate tolerances along the line and across it. */
-private fun nearestWordWithin(rects: List<Rect>, point: Offset, toleranceX: Float, toleranceY: Float): Int {
-    var index = -1
-    var best = Float.POSITIVE_INFINITY
-    for ((candidate, rect) in rects.withIndex()) {
-        val horizontal = maxOf(rect.left - point.x, point.x - rect.right, 0f)
-        val vertical = maxOf(rect.top - point.y, point.y - rect.bottom, 0f)
-        if (horizontal > toleranceX || vertical > toleranceY) continue
-        val distance = horizontal + 3 * vertical + 0.001f * abs(rect.center.y - point.y)
-        if (distance < best) {
-            best = distance
-            index = candidate
-        }
-    }
-    return index
-}
 
 private fun filteredSegmentsIntersect(points: List<Offset>, rect: Rect): Boolean {
     for (index in 0 until points.lastIndex) {
