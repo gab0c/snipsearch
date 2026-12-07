@@ -168,6 +168,8 @@ private fun CodeChip(code: ScreenCode, onExternalAction: () -> Unit) {
         else -> stringResource(R.string.overlay_copy_qr)
     }
     val copied = url ?: code.entity.value
+    // Screen readers get the whole payload, not the shortened chip label.
+    val spoken = copied
     Surface(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -176,7 +178,6 @@ private fun CodeChip(code: ScreenCode, onExternalAction: () -> Unit) {
         modifier = Modifier
             .widthIn(max = 280.dp)
             .heightIn(min = 48.dp)
-            .clearAndSetSemantics { contentDescription = description }
             .combinedClickable(
                 role = Role.Button,
                 onClickLabel = description,
@@ -192,7 +193,9 @@ private fun CodeChip(code: ScreenCode, onExternalAction: () -> Unit) {
                         context.copyCode(copied)
                     }
                 },
-            ),
+            )
+            // After the clickable, so its role and actions stay; the chip reads as one label.
+            .clearAndSetSemantics { contentDescription = spoken },
     ) {
         Row(
             Modifier.padding(start = 14.dp, end = 18.dp, top = 10.dp, bottom = 10.dp),

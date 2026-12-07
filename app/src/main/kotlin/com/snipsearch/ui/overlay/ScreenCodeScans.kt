@@ -125,9 +125,16 @@ internal class ScreenCodeScans(
     /**
      * Narrows the session to a locked crop. A running full-screen scan stops, so its uncropped
      * pixels are zeroed when the current decoding pass returns, and the crop can then be scanned
-     * on its own. Codes outside [crop] are dropped.
+     * on its own. A scan of an earlier selection stops the same way. Codes outside [crop] are
+     * dropped.
      */
     fun lockTo(crop: PixelRegion) {
+        if (regionInFlight != null && regionInFlight != crop) {
+            // An earlier, wider selection's pixels must not outlive the locked crop.
+            regionJob?.cancel()
+            regionJob = null
+            regionInFlight = null
+        }
         if (fullScan == Status.RUNNING) {
             fullJob?.cancel()
             fullJob = null

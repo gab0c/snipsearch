@@ -117,6 +117,26 @@ class ScreenCodeScansTest {
     }
 
     @Test
+    fun lockingACropStopsTheScanOfAnEarlierWiderSelection() {
+        val queued = ArrayDeque<Runnable>()
+        val scans = ScreenCodeScans(
+            java.util.concurrent.Executor { queued += it }.asCoroutineDispatcher(),
+            Dispatchers.Unconfined,
+        ) { plane, region, _, _ ->
+            calls += Call(plane, region)
+            listOf(top, bottom)
+        }
+        val wide = PixelRegion(0, 0, 400, 2000)
+        val crop = PixelRegion(0, 0, 400, 1000)
+        scans.scanRegion(screenshot, wide, wide)
+        scans.lockTo(crop)
+        while (queued.isNotEmpty()) queued.removeFirst().run()
+        assertEquals("the wide selection's pixels were never read", 0, calls.size)
+        assertEquals(emptyList<ScreenCode>(), scans.codes)
+        assertNull("the crop still needs its own scan", scans.codesIn(crop))
+    }
+
+    @Test
     fun lockingACropAfterTheFullScanKeepsOnlyCodesInsideIt() {
         val scans = scans()
         scans.startFullScan(screenshot)
