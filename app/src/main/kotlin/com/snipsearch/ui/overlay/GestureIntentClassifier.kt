@@ -243,12 +243,8 @@ private fun classifyOpenTextStroke(
     val minAxis = minOf(dx, dy)
     val maxAxis = maxOf(dx, dy)
     val axisRatio = if (maxAxis > 0f) minAxis / maxAxis else 0f
-    if (minAxis >= DIAGONAL_MIN_AXIS_DP * density &&
-        axisRatio >= DIAGONAL_MIN_AXIS_RATIO &&
-        straightness >= DIAGONAL_MIN_STRAIGHTNESS
-    ) {
-        return GestureIntent.Ambiguous
-    }
+    val straight = straightness >= DIAGONAL_MIN_STRAIGHTNESS
+    val diagonal = straight && minAxis >= DIAGONAL_MIN_AXIS_DP * density && axisRatio >= DIAGONAL_MIN_AXIS_RATIO
     val wordPadX = 8f * density
     val wordPadY = maxOf(6f * density, typicalLineHeight * 0.35f)
     val paddedWords = wordRects.map { it.expanded(wordPadX, wordPadY) }
@@ -257,6 +253,13 @@ private fun classifyOpenTextStroke(
     val startWord = anchorWord(filtered, start, wordRects, paddedWords, anchorTolerance, fromEnd = false)
     val endWord = anchorWord(filtered, end, wordRects, paddedWords, anchorTolerance, fromEnd = true)
     if (startWord < 0 || endWord < 0) return GestureIntent.Ambiguous
+    // A straight diagonal could also describe a crop, so it selects text only when both
+    // ends sit on words; otherwise the stroke stays ambiguous and creates nothing.
+    if (diagonal &&
+        (nearestWord(wordRects, start, anchorTolerance) < 0 || nearestWord(wordRects, end, anchorTolerance) < 0)
+    ) {
+        return GestureIntent.Ambiguous
+    }
     val samples = resamplePolyline(filtered, 4f * density)
     val wordBandCoverage = fractionInside(samples, paddedLineRects)
     val touched = lines.filter { line ->
@@ -267,7 +270,7 @@ private fun classifyOpenTextStroke(
         (below.bounds.top - above.bounds.bottom) <=
             maxOf(2.5f * maxOf(above.bounds.height, below.bounds.height), 44f * density)
     }
-    val accepted = if (dx >= dy || straightness < DIAGONAL_MIN_STRAIGHTNESS) {
+    val accepted = if (!straight || (dx >= dy && !diagonal)) {
         wordBandCoverage >= 0.45f && linesAreAdjacent
     } else if (touched.size >= 2) {
         val span = touched.map { it.bounds }.reduce { acc, rect -> acc.union(rect) }.expanded(wordPadX, wordPadY)

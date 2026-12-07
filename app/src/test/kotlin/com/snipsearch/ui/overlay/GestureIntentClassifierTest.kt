@@ -141,8 +141,33 @@ class GestureIntentClassifierTest {
     }
 
     @Test
-    fun straightDiagonalsStayAmbiguousAndNeutral() {
+    fun straightDiagonalsBetweenWordsSelectTextAtEveryAngle() {
+        val words = paragraph(lines = 6, top = 40f)
+        val start = Offset(55f, 50f)
+        // Ends land on lower lines at roughly 30, 45, 55, 63 and 70 degrees below horizontal.
+        val cases = listOf(
+            Offset(180f, 122f) to 7,
+            Offset(163f, 158f) to 10,
+            Offset(156f, 194f) to 13,
+            Offset(147f, 230f) to 16,
+            Offset(122f, 230f) to 16,
+        )
+        for ((end, last) in cases) {
+            val forward = classify(line(start, end), words)
+            assertEquals(end.toString(), GestureIntent.TextSelection(0..last, SelectionHandle.END), forward)
+            val backward = classify(line(end, start), words)
+            assertEquals(end.toString(), GestureIntent.TextSelection(0..last, SelectionHandle.START), backward)
+            assertEquals(end.toString(), GesturePreview.Neutral, previewGestureIntent(line(start, end), 1f))
+        }
+        val downLeft = classify(line(Offset(255f, 50f), Offset(147f, 158f)), words)
+        assertEquals(GestureIntent.TextSelection(2..10, SelectionHandle.END), downLeft)
+    }
+
+    @Test
+    fun straightDiagonalsOffTextStayAmbiguousAndNeutral() {
         val paragraph = paragraph(lines = 4, top = 40f)
+        val intoBlankSpace = line(Offset(55f, 50f), Offset(255f, 250f))
+        assertEquals(GestureIntent.Ambiguous, classify(intoBlankSpace, paragraph))
         val emptyDiagonal = line(Offset(0f, 0f), Offset(220f, 220f))
         val throughText = line(Offset(20f, 30f), Offset(300f, 310f))
         val obliqueLine = line(Offset(10f, 20f), Offset(240f, 180f))
