@@ -19,6 +19,7 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -41,9 +42,9 @@ import com.snipsearch.assistant.SnipQuickSettingsTileService
  * First-run steps at the top of Settings: the assistant role, the system's screen content
  * switches, the Quick Settings tile, and the ways to open SnipSearch.
  *
- * The steps show while the role is missing. They stay open for the visit in which the user
- * grants it, so the remaining steps stay in view; later visits start with a short summary
- * that can reopen them. Nothing is stored.
+ * The steps show while the role is missing. They stay open for the rest of a visit in which
+ * the role was missing, so the remaining steps stay in view after the user grants it; later
+ * visits start with a short summary that can reopen them. Nothing is stored.
  */
 @Composable
 internal fun AssistantSetupCard(
@@ -53,6 +54,8 @@ internal fun AssistantSetupCard(
 ) {
     val context = LocalContext.current
     var openWhileHeld by rememberSaveable { mutableStateOf(!roleHeld) }
+    // Granting the role later in this visit keeps the remaining steps in view.
+    SideEffect { if (!roleHeld) openWhileHeld = true }
     var tile by rememberSaveable { mutableStateOf(TileStatus.Idle) }
     OutlinedCard(modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {

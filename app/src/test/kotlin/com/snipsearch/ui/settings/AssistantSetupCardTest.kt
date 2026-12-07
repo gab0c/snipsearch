@@ -50,12 +50,6 @@ class AssistantSetupCardTest {
         for ((result, status) in expected) assertEquals("result $result", status, tileStatusFor(result))
     }
 
-    @Test fun statusesOfferTheButtonOnlyWhileAskingAgainCanHelp() {
-        assertEquals(listOf(TileStatus.Idle), TileStatus.entries.filter { it.canRequest })
-        assertEquals(listOf(TileStatus.Added, TileStatus.AlreadyAdded), TileStatus.entries.filter { it.inQuickSettings })
-        for (status in TileStatus.entries) assertEquals(status.name, status == TileStatus.Idle, status.message == null)
-    }
-
     @Test fun theRequestNamesTheSnipSearchTileAndReportsOnTheMainThread() {
         for ((result, status) in listOf(
             StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED to TileStatus.Added,

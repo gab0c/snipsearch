@@ -111,6 +111,26 @@ class SettingsActivityTest {
         } finally { controller.pause().stop().destroy() }
     }
 
+    @Test fun stepsStayOpenWhenTheRoleIsGrantedAgainInTheSameVisit() {
+        val roles = shadowOf(RuntimeEnvironment.getApplication().getSystemService(RoleManager::class.java))
+        roles.addAvailableRole(RoleManager.ROLE_ASSISTANT)
+        roles.addHeldRole(RoleManager.ROLE_ASSISTANT)
+        val controller = Robolectric.buildActivity(SettingsActivity::class.java).setup().visible()
+        try {
+            assertTrue(controller.get().getString(R.string.setup_show) in controller.get().semantics().mapNotNull { it.label })
+            // The user picks another assistant, then grants SnipSearch the role again.
+            roles.removeHeldRole(RoleManager.ROLE_ASSISTANT)
+            controller.recreate()
+            controller.get().semantics()
+            roles.addHeldRole(RoleManager.ROLE_ASSISTANT)
+            controller.recreate()
+            val activity = controller.get()
+            val labels = activity.semantics().mapNotNull { it.label }
+            for (id in setupSteps + R.string.setup_hide) assertTrue(activity.getString(id), activity.getString(id) in labels)
+            assertFalse(activity.getString(R.string.setup_open_summary) in labels)
+        } finally { controller.pause().stop().destroy() }
+    }
+
     private val setupSteps = listOf(
         R.string.setup_role_title,
         R.string.settings_assistant_button,
