@@ -6,8 +6,8 @@
 
 ### Core Value Proposition
 - **Native Assistant Trigger Without Accessibility Abuse:** Uses Android's `VoiceInteractionService` (`ROLE_ASSISTANT`) to receive an on-demand screenshot (`onHandleScreenshot`) and view hierarchy (`onHandleAssist`) strictly at the moment the user invokes it—requiring **zero** `AccessibilityService`, **zero** `SYSTEM_ALERT_WINDOW`, and **zero** persistent background observation.
-- **Coexistence with Secondary Voice Assistants:** Uses AOSP `invocation_type` trigger-source routing so swiping up from a bottom corner (or long-pressing Home in 3-button navigation) opens SnipSearch while long-pressing the power button (the stock Android assistant trigger; GrapheneOS keeps the power menu there) can delegate directly to Gemini, Google Assistant, Dicio, Home Assistant, or do nothing.
-- **Unified In-App Bottom-Sheet UX:** Mounts a Jetpack Compose `BottomSheetScaffold` hosting the system `WebView` (Vanadium WebView on GrapheneOS) directly inside the `VoiceInteractionSession` window so users can resize the crop box, add follow-up text (*"Add to your search"*), and browse results seamlessly.
+- **Trigger-Source Routing:** Uses AOSP `invocation_type` routing so swiping up from a bottom corner (or long-pressing Home in 3-button navigation) opens SnipSearch.
+- **Unified In-App Bottom-Sheet UX:** Mounts a Jetpack Compose `BottomSheetScaffold` hosting the system `WebView` (Vanadium WebView on GrapheneOS) directly inside the `VoiceInteractionSession` window so users can resize the crop box and browse results seamlessly.
 - **100% Offline Text, Entity & QR Extraction:** Uses **PP-OCRv6 Tiny** via **ONNX Runtime** on background workers in the main app process for on-screen text and its positions. `AssistStructure` supplies correction hints and fallback text. Pure JVM `ZXing` decodes QR codes and barcodes.
 - **GrapheneOS Hardened & Reproducible:** Supports synchronous hardware Memory Tagging (`memtagMode="sync"`), 16KB page sizes, graceful offline degradation when the GrapheneOS Network toggle is disabled, `AndroidKeyStore` StrongBox/TEE encryption for custom API keys, and reproducible multi-ABI GitHub Releases with SLSA Level 3 provenance and `apksigcopier` verification.
 
@@ -18,21 +18,21 @@
 | Area | Locked Decision | Rationale |
 | :--- | :--- | :--- |
 | **Target Platform** | Android 16–17 (API 36–37): `minSdk` 36, `targetSdk` 37, `compileSdk` 37. 100% Kotlin + Jetpack Compose | Covers current GrapheneOS (Android 17) and the previous release; modern `VoiceInteractionSession`, in-memory OCR, and 16KB page-alignment support; zero legacy bloat. See §2.1 for what targeting API 37 changes. |
-| **Assistant Role & Trigger** | `VoiceInteractionService` (`ROLE_ASSISTANT`) + AOSP `invocation_type` routing + Quick Settings `TileService` (`showSession()`) | Zero `AccessibilityService` or `MediaProjection` permissions; coexists with power-button voice assistants. |
+| **Assistant Role & Trigger** | `VoiceInteractionService` (`ROLE_ASSISTANT`) + AOSP `invocation_type` routing + Quick Settings `TileService` (`showSession()`) | Zero `AccessibilityService` or `MediaProjection` permissions. |
 | **Process & Network Model** | Single APK with `INTERNET` + in-process OCR on background workers + GrapheneOS Network toggle degradation | Enables native single-window bottom-sheet `WebView` UX and offline OCR. OCR shares the app UID and address space; the OS Network toggle applies to the app as a whole. No OCR isolation guarantee is made. |
 | **Text & Entity Extraction** | Primary: Bundled **PP-OCRv6 Tiny** (`onnxruntime-android >= 1.22.0`) in `/assets/ocr/`<br>Hints and fallback: `AssistStructure` ViewNode tree<br>Offline `com.google.zxing:core` QR/barcode and regex URL/email/phone chips | Screenshot-based word positions, zero disk I/O, zero Play Services, and 16KB page alignment. |
 | **Visual Upload Pipeline** | **Hybrid Pipeline:**<br>1. In-WebView Chromium `<form>` POST (via `shouldInterceptRequest` RAM stream) for browser engines<br>2. `HttpsURLConnection` for REST/JSON Vision APIs | Preserves authentic Vanadium/Chromium TLS (JA3/JA4) & HTTP/2/3 fingerprint to prevent VPN CAPTCHAs and allows inline CAPTCHA solving. |
 | **Cookie & Anti-CAPTCHA Policy** | **Smart Cookie Retention (Default)** + Pre-seeded `SOCS` consent cookie + 1-tap "Clear Session" broom button + "Strict Ephemeral" toggle | Prevents endless CAPTCHA loops on Mullvad/Proton VPNs and bypasses EU GDPR consent walls that drop image POST payloads. |
-| **Post-Gesture UX** | Text selection on the frozen screen, an explicit **Search** action for image crops, and a unified *"Add to your search"* bar. | Keeps offline text selection separate from image upload and supports multimodal refinement. |
-| **Search Providers** | Built-in Presets (Google Lens, Yandex, Bing Visual, SearXNG, Google, DuckDuckGo, Brave, Startpage) + Custom Provider & Vision LLM Builder | Works out-of-the-box for all users while remaining 100% search-engine agnostic. |
-| **Secret Storage** | Zero-dependency `AndroidKeyStore` (`AES-256-GCM`, StrongBox with TEE fallback, `setUnlockedDeviceRequired(true)`) stored in Jetpack `DataStore` | Protects custom API keys/headers against AFU lock-screen state, LFI, and rooted/recovery file extraction across GrapheneOS and Stock Android. |
+| **Post-Gesture UX** | Text selection on the frozen screen and an explicit **Search** action for image crops. | Keeps offline text selection separate from image upload. |
+| **Search Providers** | Built-in Presets (Google Lens, Yandex, Bing Visual, Google, DuckDuckGo, Brave, Startpage) | Works out-of-the-box for all users while remaining 100% search-engine agnostic. |
+| **Secret Storage** | Zero-dependency `AndroidKeyStore` (`AES-256-GCM`, StrongBox with TEE fallback, `setUnlockedDeviceRequired(true)`) | Protects custom API keys/headers against AFU lock-screen state, LFI, and rooted/recovery file extraction across GrapheneOS and Stock Android. |
 | **Release & Supply Chain** | ABI Splits (`arm64-v8a`, `x86_64`) + Universal APK, signed in a protected GitHub `release` Environment + SLSA v1.0 provenance + `apksigcopier` reproducibility | Keeps Pixel/GrapheneOS APK ~18 MB smaller, isolates signing keys from coding agents, and enables cryptographic verification via Obtainium/AppVerifier. |
 
 ### 2.1 What Targeting Android 17 (API 37) Changes
 `targetSdk = 37` opts the app into these Android 17 behaviours. Later milestones must account for them:
 - **Local network endpoints are not supported for now:** on Android 17, connecting to a host on the local network requires the `ACCESS_LOCAL_NETWORK` runtime permission, which SnipSearch does not declare or request. A user-configured SearXNG or OpenAI-compatible endpoint on the LAN (for example a self-hosted SearXNG or Ollama) is therefore not supported on Android 17. Built-in presets and internet-hosted endpoints are unaffected. No milestone covers this.
 - **Certificate Transparency is on by default** for the app's TLS connections. Do not opt out in `network_security_config.xml`.
-- **Orientation, resizability and aspect-ratio locks are ignored on large screens (sw >= 600dp).** The overlay and settings UI must lay out correctly at any window size and must not rely on `screenOrientation`.
+- **Orientation, resizability and aspect-ratio locks are ignored on large screens (sw >= 600dp).** The settings UI must lay out correctly at any window size and must not rely on `screenOrientation`. The overlay keeps the orientation it opened in (§4.2); verify that this also holds on a large-screen emulator.
 - **Native libraries loaded with `System.load()` must be read-only.** Bundled libraries loaded from the APK with `System.loadLibrary()` are unaffected; never extract and load a `.so` from writable storage.
 
 ---
@@ -60,7 +60,6 @@ snipsearch/
 │       │   │   ├── PP-OCRv6_tiny_rec_infer.onnx
 │       │   │   └── ppocrv6_tiny_keys.txt
 │       │   ├── kotlin/com/snipsearch/
-│       │   │   ├── SnipSearchApp.kt
 │       │   │   ├── assistant/
 │       │   │   │   ├── SnipVoiceInteractionService.kt
 │       │   │   │   ├── SnipVoiceInteractionSessionService.kt
@@ -77,7 +76,7 @@ snipsearch/
 │       │   │   │       ├── PaddleOcrEngine.kt
 │       │   │   │       └── CtcBeamDecoder.kt
 │       │   │   ├── search/
-│       │   │   │   ├── SearchProvider.kt
+│       │   │   │   ├── SearchProviderConfig.kt
 │       │   │   │   ├── BuiltInProviders.kt
 │       │   │   │   ├── CustomProviderSchema.kt
 │       │   │   │   ├── WebViewFormUploadBridge.kt
@@ -85,11 +84,9 @@ snipsearch/
 │       │   │   │   └── CookieSessionManager.kt
 │       │   │   ├── security/
 │       │   │   │   ├── KeystoreSecretCipher.kt
-│       │   │   │   ├── MemoryScrubber.kt
-│       │   │   │   └── NetworkCapabilityMonitor.kt
+│       │   │   │   └── MemoryScrubber.kt
 │       │   │   ├── storage/
-│       │   │   │   ├── SettingsRepository.kt
-│       │   │   │   └── ProviderConfigStore.kt
+│       │   │   │   └── ProviderSelectionStore.kt
 │       │   │   └── ui/
 │       │   │       ├── overlay/
 │       │   │       │   ├── OverlayScreen.kt
@@ -97,14 +94,11 @@ snipsearch/
 │       │   │       │   ├── AdjustableCropBox.kt
 │       │   │       │   ├── SelectableTextLayer.kt
 │       │   │       │   ├── EntityActionChipsRow.kt
-│       │   │       │   ├── MultimodalSearchBar.kt
-│       │   │       │   └── SearchWebViewBottomSheet.kt
+│       │   │       │   └── ResultsSheet.kt
 │       │   │       └── settings/
 │       │   │           ├── SettingsActivity.kt
 │       │   │           ├── AssistantSetupCard.kt
-│       │   │           ├── PowerButtonRoutingSection.kt
-│       │   │           ├── ProviderManagerScreen.kt
-│       │   │           └── PrivacyAndSecurityScreen.kt
+│       │   │           └── PrivacySettingsActivity.kt
 │       │   └── res/
 │       │       └── xml/
 │       │           ├── interaction_service.xml
@@ -128,7 +122,7 @@ snipsearch/
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
-    <!-- Visibility query so user can pick installed voice assistants for Power Button delegation -->
+    <!-- Visibility queries DelegationTargets uses to resolve power-button hand-off targets -->
     <queries>
         <intent>
             <action android:name="android.intent.action.VOICE_COMMAND" />
@@ -139,7 +133,6 @@ snipsearch/
     </queries>
 
     <application
-        android:name=".SnipSearchApp"
         android:label="@string/app_name"
         android:memtagMode="sync"
         android:allowBackup="false"
@@ -222,13 +215,7 @@ The first three values come from the hidden `com.android.internal.app.AssistUtil
 
 Long-pressing the navigation handle does not open the `ROLE_ASSISTANT` app. AOSP's launcher sends it to Contextual Search (`config_defaultContextualSearchPackageName`), which is Circle to Search on stock Pixel and is unset in the AOSP and GrapheneOS framework configuration.
 
-When `invocationType == 6` (`POWER_BUTTON_LONG_PRESS`):
-1. If user setting is `PowerButtonAction.IGNORE`: immediately scrub any queued screenshot/assist references and call `hide()`.
-2. If user setting is `PowerButtonAction.DELEGATE`:
-   - Scrub any queued screenshot/assist references.
-   - Launch `Intent(Intent.ACTION_VOICE_COMMAND).setPackage(delegatedPackage).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)` (with fallback to `Intent.ACTION_ASSIST`).
-   - Call `hide()`.
-3. If user setting is `PowerButtonAction.OPEN_SNIPSEARCH`: proceed to render the SnipSearch overlay.
+When `invocationType == 6` (`POWER_BUTTON_LONG_PRESS`), `InvocationRouter` applies the action from `PowerButtonPolicy`: `IGNORE` scrubs and hides, `DELEGATE` scrubs, launches the chosen assistant and hides, and `OPEN_SNIPSEARCH` opens the overlay. `PowerButtonPolicy` always returns `OPEN_SNIPSEARCH`; no setting selects another action.
 
 ---
 
@@ -236,6 +223,7 @@ When `invocationType == 6` (`POWER_BUTTON_LONG_PRESS`):
 
 1. **Frozen screen and floating controls**
    - Use the session's full drawing area for the screenshot. Anchor translucent controls above it and apply system insets to the controls. Moving or resizing a card must preserve the screenshot's scale, position, and selection coordinates.
+   - Lock the overlay to the display orientation at launch. Rotating the device during a session must not rotate the overlay or move the screenshot.
    - Treat protected and unavailable captures according to §4.1.
 2. **Text selection**
    - Start in text mode. Tap a word to select it, drag across words to select a range, and adjust either endpoint with a handle. Draw the highlight over the screenshot pixels at their existing positions.
@@ -280,7 +268,7 @@ When `invocationType == 6` (`POWER_BUTTON_LONG_PRESS`):
 
 ---
 
-### 4.4 Search-Engine Agnostic Provider Architecture & Multimodal Bar
+### 4.4 Search-Engine Agnostic Provider Architecture
 
 #### Declarative Provider Schema (`SearchProvider.kt`)
 ```kotlin
@@ -336,23 +324,16 @@ sealed interface SearchProviderConfig {
 ```
 
 #### Built-In Out-of-the-Box Presets (`BuiltInProviders.kt`)
-1. **Google Lens (Visual + Multimodal + Text):**
+1. **Google Lens (Visual + Text):**
    - Upload Endpoint: `https://lens.google.com/v3/upload`
    - File Field: `encoded_image`
-   - Multimodal Follow-Up Query Field: `q` (passes the user's *"Add to your search"* text alongside the image upload or updates the query inside the bottom sheet).
    - Pre-seeds stateless `SOCS=CAESHAgBEhJnd3NfMjAyMzA4MTAtMF9SQzIaAmVuIAEaBgiAo_CmBg` cookie on `.google.com` to bypass EU/VPN GDPR interstitials.
 2. **Yandex Visual Search:**
    - The mobile image picker sends the PNG body to `https://yandex.com/images-apphost/image-download` and opens image results using the returned search ID and Yandex image URL.
 3. **Bing Visual Search:**
    - The image picker submits `imageBin` as a base64 form field to `https://www.bing.com/images/kblob` and follows the same-origin redirect to visual results.
-4. **SearXNG (Configurable Instance URL — Visual + Text):**
-   - Supports standard SearXNG `GET /search?q=%s` and visual/reverse-image proxy endpoints.
-5. **OpenAI-Compatible Vision API (Ollama / OpenWebUI / vLLM / Custom):**
-   - Sends base64 WebP image + optional *"Add to your search"* prompt to `/v1/chat/completions` and renders formatted Markdown responses natively inside the bottom sheet.
-6. **Text Search Presets:**
+4. **Text Search Presets:**
    - **Google**, **DuckDuckGo**, **Brave Search**, **Startpage**.
-
-User-configured endpoints (a SearXNG instance URL, an OpenAI-compatible API, or a custom provider) on the local network are not supported on Android 17 for now, because the app does not request `ACCESS_LOCAL_NETWORK` (see §2.1). Built-in presets and internet-hosted endpoints are unaffected.
 
 #### Hybrid Upload Pipeline & Anti-CAPTCHA Execution (`WebViewFormUploadBridge.kt`)
 To avoid `HttpsURLConnection` TLS fingerprint mismatches (JA3/JA4) that trigger Google/Yandex/Cloudflare CAPTCHAs on VPNs:
@@ -365,7 +346,7 @@ To avoid `HttpsURLConnection` TLS fingerprint mismatches (JA3/JA4) that trigger 
 
 ### 4.5 Hardware-Backed Secret Storage (`KeystoreSecretCipher.kt`)
 
-For Custom Providers and Vision APIs requiring API keys or custom headers:
+`KeystoreSecretCipher` encrypts provider secrets such as API keys and custom headers:
 1. Generate a 256-bit AES-GCM master key in `"AndroidKeyStore"` under alias `"snipsearch_provider_secrets_v1"`:
    ```kotlin
    val specBuilder = KeyGenParameterSpec.Builder(
@@ -382,7 +363,7 @@ For Custom Providers and Vision APIs requiring API keys or custom headers:
    }
    ```
 2. Include a safe fallback catch for `StrongBoxUnavailableException` to regenerate in standard hardware TEE on non-Pixel devices.
-3. Encrypt each secret with a fresh 12-byte IV (`Cipher.getInstance("AES/GCM/NoPadding")`, 128-bit auth tag) and persist `base64(iv + ciphertext)` inside Jetpack `DataStore`.
+3. Encrypt each secret with a fresh 12-byte IV (`Cipher.getInstance("AES/GCM/NoPadding")`, 128-bit auth tag) and return a `base64(version + iv + ciphertext)` envelope. The cipher does not persist envelopes.
 
 ---
 
@@ -522,20 +503,18 @@ All GitHub Actions MUST be pinned to full 40-character commit SHAs with top-leve
 - Successful external activity launches dismiss the assistant window after launch, including Custom Tabs and URL/email/phone actions. The session observes visible-activity changes only while shown; after user interaction, another activity (such as the system clipboard editor) taking over dismisses and scrubs the overlay. Copy alone leaves selection available. Initial visibility callbacks and tile-capture startup transitions do not dismiss the session; callbacks are unregistered on hide/destroy.
 - User-tapped main-frame non-search-engine links (including Google outbound redirect links such as `/url`, `/aclk`, `/amp/`, and `/maps/`) open a Custom Tab in the default browser, with a regular browser-tab fallback. Search-engine navigation such as modified queries, pagination, consent, and CAPTCHA stays embedded within its approved provider origins. Warm-up does not prefetch or bind the browser.
 - Cookie retention is implemented: Smart Retention uses a validated idle TTL renewed by explicit interaction, Strict Ephemeral clears on hide, and Clear Session reports asynchronous completion/failure. Privacy controls are reached from the main Settings screen.
-- Implementation boundaries: provider preferences and text routing, and browser-form visual sessions, are separate integrations, each with its own verification. The REST vision transport is already on main (see below). Endpoint definitions already exist. This list does not mark the UI for these integrations as delivered. Custom provider editing remains future work.
-- Implement `SearchProviderConfig` schema, `BuiltInProviders` (Google Lens, Yandex, Bing, SearXNG, Google, DuckDuckGo, Brave, Startpage, Vision LLM), and `KeystoreSecretCipher` (`AndroidKeyStore` AES-256-GCM).
+- Implementation boundaries: provider preferences and text routing, browser-form visual sessions, and the REST vision transport are separate integrations, each with its own verification.
+- Implement `SearchProviderConfig` schema, `BuiltInProviders` (Google Lens, Yandex, Bing, Google, DuckDuckGo, Brave, Startpage), and `KeystoreSecretCipher` (`AndroidKeyStore` AES-256-GCM).
 - Implement `WebViewFormUploadBridge` (`shouldInterceptRequest` in-memory multipart `<form>` submission), `RestVisionApiClient` (`HttpsURLConnection`), and `CookieSessionManager` (pre-seeded `SOCS` cookie + Smart Retention + 1-tap Clear Session).
-- REST vision delivery: the in-memory transport is implemented; provider editing, credential-envelope persistence and result UI remain deferred. See [REST vision verification](rest-vision-verification.md) for deadlines, platform DNS limits and host/device evidence.
-- Build `SearchWebViewBottomSheet`, `MultimodalSearchBar` (*"Add to your search"*), and `NetworkCapabilityMonitor` (graceful fallback when GrapheneOS Network toggle is OFF).
+- REST vision transport: see [REST vision verification](rest-vision-verification.md) for deadlines, platform DNS limits and host/device evidence.
 - **Verification:** Unit tests for `KeystoreSecretCipher`, provider config serialization, one-time RAM blob interception, and offline degradation.
 
 ### Milestone 6: Settings UI, Onboarding & Release Hardening
 - Current privacy entry point: the main Settings screen opens the privacy controls. The Strict switch saves and applies immediately, and the Smart idle TTL applies from a checkmark beside its field.
 - Settings integration contracts:
   1. Digital Assistant role status and a guarded system-settings shortcut.
-  2. Power Button Behavior selector (Ignore / Delegate / Trigger SnipSearch), still outstanding.
-  3. Validated built-in default providers, exposing choices only for installed capabilities. Custom Provider / Vision API editing remains outstanding.
-  4. Strict cookie mode and idle TTL are delivered by the privacy integration. The network-status indicator remains outstanding.
+  2. Validated built-in default providers, exposing choices only for installed capabilities.
+  3. Strict cookie mode and idle TTL, delivered by the privacy integration.
 - Configure R8 `proguard-rules.pro` and verify full release build shrinking and reproducibility.
 
 Delivered provider-settings behavior and query limits are recorded in [Provider settings](provider-settings.md).
