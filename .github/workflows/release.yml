@@ -60,9 +60,14 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Builds the tag twice in other directories and fails if the APKs differ. Gets no secrets.
+  reproducibility:
+    name: Check reproducibility
+    uses: ./.github/workflows/reproducible-build.yml
+
   sign-and-attest:
     name: Sign, attest, publish
-    needs: build-unsigned
+    needs: [build-unsigned, reproducibility]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: release

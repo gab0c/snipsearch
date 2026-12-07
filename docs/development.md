@@ -25,6 +25,21 @@ For non-interactive shells, keep the workstation’s shell exports in `${XDG_CON
 
 This runs strict Gradle dependency verification, unit and security regression tests, release lint, unsigned release assembly, debug and instrumentation APK assembly, ELF 16 KB alignment checks, APK release/debug isolation checks ([check-release-isolation.sh](../scripts/check-release-isolation.sh)), and Python host text-suite tests (`scripts/test_*.py`). These host checks run without an emulator or phone. See the [CI workflow](../.github/workflows/ci.yml), [text-test-suite.md](text-test-suite.md), and the [dependency-update instructions](../AGENTS.md) when changing version pins.
 
+## Check that release builds are reproducible
+
+Anyone must be able to rebuild a release tag and get the same unsigned APKs, which `apksigcopier compare` checks against the signed release. To check a commit:
+
+```bash
+scripts/check-reproducible-release.sh             # HEAD
+scripts/check-reproducible-release.sh <revision>
+```
+
+The script clones the revision into two new directories at different paths and runs `assembleRelease` in each, with strict dependency verification and without the Gradle build cache. It prints the SHA-256 of each unsigned APK and fails if any APK differs between the two builds. Only committed files are built, so commit a change before checking it. Expect two full release builds.
+
+The [reproducible build workflow](../.github/workflows/reproducible-build.yml) runs the same script after every merge to `main`, weekly, and in [release.yml](../.github/workflows/release.yml) before the APKs are signed. It does not run on pull requests.
+
+If the APKs differ, rerun with `KEEP_BUILDS=1` to keep both clones, then compare a pair of APKs with `diffoscope`, or unzip both and diff the entries. Typical causes are timestamps, absolute paths, and unordered file lists in generated code, resources or assets.
+
 ## Test on the GrapheneOS test phones
 
 Two physical GrapheneOS phones on Android 17 (API 37) serve as run and debug targets. They exercise the arm64 OCR runtime, assistant gestures, Vanadium WebView, and GrapheneOS Network permission on the devices users carry.
