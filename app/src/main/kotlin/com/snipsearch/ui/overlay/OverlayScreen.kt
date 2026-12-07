@@ -192,6 +192,10 @@ internal fun OverlayScreen(
                     screenshotUsable = screenshot != null && !screenshot.isRecycled,
                     interrupted = ocrInterrupted,
                 )
+                // Start over or Text clears the selection, so its unfinished code scan is moot.
+                LaunchedEffect(imageMode && imageSelection != null) {
+                    if (!imageMode || imageSelection == null) codeScans.cancelRegionScan()
+                }
                 // Keyed on every input the decision reads, so no transition goes unevaluated.
                 LaunchedEffect(interruptState) {
                     when (ocrInterruptAction(interruptState)) {

@@ -137,6 +137,33 @@ class ScreenCodeScansTest {
     }
 
     @Test
+    fun clearingTheSelectionStopsItsScanButKeepsFinishedResults() {
+        val queued = ArrayDeque<Runnable>()
+        val scans = ScreenCodeScans(
+            java.util.concurrent.Executor { queued += it }.asCoroutineDispatcher(),
+            Dispatchers.Unconfined,
+        ) { plane, region, _, _ ->
+            calls += Call(plane, region)
+            listOf(top)
+        }
+        val done = PixelRegion(0, 0, 400, 400)
+        scans.scanRegion(screenshot, done, done)
+        while (queued.isNotEmpty()) queued.removeFirst().run()
+        val cleared = PixelRegion(0, 1000, 400, 2000)
+        scans.scanRegion(screenshot, cleared, cleared)
+
+        scans.cancelRegionScan()
+        while (queued.isNotEmpty()) queued.removeFirst().run()
+        assertEquals("the cleared selection's pixels were never read", listOf(done), calls.map { it.region })
+        assertEquals(listOf(top), scans.codesIn(done))
+        assertNull(scans.codesIn(cleared))
+        // Selecting the same area again scans it from scratch.
+        scans.scanRegion(screenshot, cleared, cleared)
+        while (queued.isNotEmpty()) queued.removeFirst().run()
+        assertEquals(listOf(done, cleared), calls.map { it.region })
+    }
+
+    @Test
     fun lockingACropAfterTheFullScanKeepsOnlyCodesInsideIt() {
         val scans = scans()
         scans.startFullScan(screenshot)

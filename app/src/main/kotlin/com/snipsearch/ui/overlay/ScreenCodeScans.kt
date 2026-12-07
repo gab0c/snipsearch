@@ -143,6 +143,16 @@ internal class ScreenCodeScans(
         codes = codes.filter { it.isInside(crop) }
     }
 
+    /**
+     * Stops the scan of a selection the user cleared, so it no longer competes with restarted
+     * OCR. Results of finished scans stay cached.
+     */
+    fun cancelRegionScan() {
+        regionJob?.cancel()
+        regionJob = null
+        regionInFlight = null
+    }
+
     /** Codes inside [region], or null while they are still being looked for. */
     fun codesIn(region: PixelRegion): List<ScreenCode>? {
         regionScans
