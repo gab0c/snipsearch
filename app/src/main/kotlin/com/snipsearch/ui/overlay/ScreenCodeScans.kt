@@ -199,7 +199,7 @@ internal class ScreenCodeScans(
 
 private const val TAG = "SnipCodes"
 
-/** Chip actions for [codes]: each code, plus an open-link action for a web QR code. */
+/** Chip actions for [codes]: each code, plus an open-link action for a web link. */
 internal fun List<ScreenCode>.toEntities(): List<DetectedEntity> = flatMap { code ->
     val url = code.webUrl
     if (url != null) listOf(code.entity, DetectedEntity(EntityKind.URL, url)) else listOf(code.entity)

@@ -121,6 +121,8 @@ internal fun ScreenCodeLinkLayer(
     viewport: CropViewport,
     onExternalAction: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Height of a panel covering the bottom of the layer, such as the image-mode card. */
+    bottomReserved: Int = 0,
 ) {
     if (codes.isEmpty()) return
     val density = LocalDensity.current
@@ -144,7 +146,7 @@ internal fun ScreenCodeLinkLayer(
             left = insets.getLeft(density, layoutDirection) + margin,
             top = insets.getTop(density) + topClearance,
             right = constraints.maxWidth - insets.getRight(density, layoutDirection) - margin,
-            bottom = constraints.maxHeight - insets.getBottom(density) - margin,
+            bottom = constraints.maxHeight - maxOf(insets.getBottom(density), bottomReserved) - margin,
         )
         val offsets = placeCodeChips(anchors, chips.map { IntSize(it.width, it.height) }, area, gap)
         layout(constraints.maxWidth, constraints.maxHeight) {

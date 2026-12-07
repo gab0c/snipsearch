@@ -35,6 +35,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -270,8 +271,13 @@ internal fun OverlayScreen(
                     } else {
                         AdjustableCropBox(region, viewport, { imageSelection = it }, Modifier.fillMaxSize())
                     }
-                    ScreenCodeLinkLayer(codeScans.visibleCodes(region), viewport, onDismiss, Modifier.fillMaxSize())
-                    OverlayCard(Modifier.align(Alignment.BottomCenter)) {
+                    // Chips under the card could not be tapped, so keep them above it.
+                    var cardHeight by remember { mutableIntStateOf(0) }
+                    ScreenCodeLinkLayer(
+                        codeScans.visibleCodes(region), viewport, onDismiss, Modifier.fillMaxSize(),
+                        bottomReserved = cardHeight,
+                    )
+                    OverlayCard(Modifier.align(Alignment.BottomCenter).onSizeChanged { cardHeight = it.height }) {
                         if (region != null) {
                             SelectionActions(
                                 selectedText = "",

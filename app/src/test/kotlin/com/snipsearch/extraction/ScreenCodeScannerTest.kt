@@ -84,12 +84,17 @@ class ScreenCodeScannerTest {
     }
 
     @Test
-    fun onlyAQrCodeWithAWebAddressIsALink() {
+    fun onlyACodeWithAWebAddressIsALink() {
         val bounds = PixelRegion(0, 0, 10, 10)
         assertEquals("https://a.example/", ScreenCode(DetectedEntity(EntityKind.QR_CODE, "https://a.example/"), bounds).webUrl)
         assertNull(ScreenCode(DetectedEntity(EntityKind.QR_CODE, "javascript:alert(1)"), bounds).webUrl)
         assertNull(ScreenCode(DetectedEntity(EntityKind.QR_CODE, "https://user@a.example/"), bounds).webUrl)
-        assertNull(ScreenCode(DetectedEntity(EntityKind.BARCODE, "https://a.example/"), bounds).webUrl)
+        assertEquals(
+            "a Data Matrix or Aztec link opens too",
+            "https://a.example/",
+            ScreenCode(DetectedEntity(EntityKind.BARCODE, "https://a.example/"), bounds).webUrl,
+        )
+        assertNull(ScreenCode(DetectedEntity(EntityKind.BARCODE, "ORDER-4321"), bounds).webUrl)
         assertEquals(
             "QR alphanumeric links get a scheme Android can resolve",
             "https://QRTO.EXAMPLE/RPCEUM",
