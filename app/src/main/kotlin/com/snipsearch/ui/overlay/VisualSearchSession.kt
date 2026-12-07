@@ -177,8 +177,6 @@ internal class VisualSearchSession(
                             fileFormFieldName = selected.fileFormFieldName,
                             extraFormFields = selected.extraFormFields,
                             // Only the crop is uploaded; no text accompanies it.
-                            multimodalQueryFieldName = selected.multimodalQueryFieldName,
-                            explicitMultimodalQuery = null,
                             imageFormat = imageFormat,
                             protocol = protocol,
                             imageQuality = DEFAULT_UPLOAD_QUALITY,

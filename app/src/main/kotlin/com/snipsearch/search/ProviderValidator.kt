@@ -84,7 +84,7 @@ internal object ProviderValidator {
                 val nameError = formFieldName(entry.key, field)
                 when {
                     nameError != null -> errors += nameError
-                    entry.key == config.fileFormFieldName || entry.key == config.multimodalQueryFieldName ->
+                    entry.key == config.fileFormFieldName ->
                         errors += error(ProviderConfigErrorCode.DUPLICATE_FIELD, field, "The field duplicates another field.")
                     !ProviderEndpointPolicy.isWellFormedUtf16(entry.value) ->
                         errors += error(ProviderConfigErrorCode.MALFORMED_TEXT, field, "The field value is not well-formed.")
@@ -93,15 +93,6 @@ internal object ProviderValidator {
                     entry.value.any { Character.isISOControl(it) } ->
                         errors += error(ProviderConfigErrorCode.INVALID_FIELD_VALUE, field, "The field value is invalid.")
                 }
-            }
-        }
-        val multimodal = config.multimodalQueryFieldName
-        if (multimodal != null) {
-            val nameError = formFieldName(multimodal, "multimodalQueryFieldName")
-            when {
-                nameError != null -> errors += nameError
-                multimodal == config.fileFormFieldName ->
-                    errors += error(ProviderConfigErrorCode.DUPLICATE_FIELD, "multimodalQueryFieldName", "The field duplicates another field.")
             }
         }
         val template = config.textSearchUrlTemplate

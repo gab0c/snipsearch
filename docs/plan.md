@@ -273,56 +273,45 @@ When `invocationType == 6` (`POWER_BUTTON_LONG_PRESS`), `InvocationRouter` appli
 
 ### 4.4 Search-Engine Agnostic Provider Architecture
 
-#### Declarative Provider Schema (`SearchProvider.kt`)
+#### Declarative Provider Schema (`SearchProviderConfig.kt`)
+Configurations perform no I/O. Capabilities are derived from the fields and never stored. `CustomProviderSchema` encodes and decodes them as canonical JSON.
 ```kotlin
-@Serializable
+enum class ProviderCapability { TEXT, VISUAL }
+
 sealed interface SearchProviderConfig {
     val id: String
     val displayName: String
-    val supportsText: Boolean
-    val supportsVisual: Boolean
-    val supportsMultimodalPrompt: Boolean
+    val capabilities: Set<ProviderCapability>
 
-    @Serializable
+    // GET text search; exactly one {searchTerms} placeholder as a whole query-parameter value.
+    data class TextOnlyProvider(
+        override val id: String,
+        override val displayName: String,
+        val textSearchUrlTemplate: String,
+    ) : SearchProviderConfig // capabilities = {TEXT}
+
+    // Mode 1: embedded browser multipart <form> POST (WebViewFormUploadBridge).
     data class BrowserFormVisualProvider(
         override val id: String,
         override val displayName: String,
         val uploadEndpointUrl: String,
-        val originUrl: String,
         val fileFormFieldName: String,
         val extraFormFields: Map<String, String> = emptyMap(),
-        val multimodalQueryFieldName: String? = null,
         val textSearchUrlTemplate: String? = null,
-        override val supportsText: Boolean = textSearchUrlTemplate != null,
-        override val supportsVisual: Boolean = true,
-        override val supportsMultimodalPrompt: Boolean = multimodalQueryFieldName != null
-    ) : SearchProviderConfig
+    ) : SearchProviderConfig // capabilities = {VISUAL} plus TEXT when a template is set
 
-    @Serializable
+    // Mode 2: scoped HTTPS REST/JSON vision API (RestVisionApiClient).
     data class RestVisionProvider(
         override val id: String,
         override val displayName: String,
         val endpointUrl: String,
-        val requestFormat: VisionRequestFormat, // MULTIPART_REDIRECT_JSON or OPENAI_CHAT_COMPLETIONS
+        val requestFormat: VisionRequestFormat, // OPENAI_CHAT_COMPLETIONS or MULTIPART_REDIRECT_JSON
         val modelName: String? = null,
         val systemPrompt: String? = null,
         val jsonRedirectPath: String? = null,
-        val encryptedApiKeyAlias: String? = null,
-        val customHeaders: Map<String, String> = emptyMap(),
-        override val supportsText: Boolean = true,
-        override val supportsVisual: Boolean = true,
-        override val supportsMultimodalPrompt: Boolean = true
-    ) : SearchProviderConfig
-
-    @Serializable
-    data class TextOnlyProvider(
-        override val id: String,
-        override val displayName: String,
-        val urlTemplate: String, // e.g., "https://duckduckgo.com/?q=%s"
-        override val supportsText: Boolean = true,
-        override val supportsVisual: Boolean = false,
-        override val supportsMultimodalPrompt: Boolean = false
-    ) : SearchProviderConfig
+        val fileFormFieldName: String? = null,
+        val credential: CredentialBinding? = null, // opaque store reference, never secret material
+    ) : SearchProviderConfig // capabilities = {VISUAL}
 }
 ```
 

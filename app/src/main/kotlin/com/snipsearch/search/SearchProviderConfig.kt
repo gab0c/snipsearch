@@ -11,8 +11,6 @@ internal enum class ProviderCapability {
     TEXT,
     /** Image upload via a deferred transport. */
     VISUAL,
-    /** Text prompt sent with an image. */
-    MULTIMODAL_PROMPT,
 }
 
 /** Wire shape of a REST vision call. */
@@ -73,8 +71,6 @@ internal sealed interface SearchProviderConfig {
         val fileFormFieldName: String,
         /** Additional static form fields. */
         val extraFormFields: Map<String, String> = emptyMap(),
-        /** Form field that carries an optional text prompt. */
-        val multimodalQueryFieldName: String? = null,
         /** Optional text-search template. */
         val textSearchUrlTemplate: String? = null,
     ) : SearchProviderConfig {
@@ -82,7 +78,6 @@ internal sealed interface SearchProviderConfig {
             get() = buildSet {
                 if (textSearchUrlTemplate != null) add(ProviderCapability.TEXT)
                 add(ProviderCapability.VISUAL)
-                if (multimodalQueryFieldName != null) add(ProviderCapability.MULTIMODAL_PROMPT)
             }
 
         /** `https://<host>` of [uploadEndpointUrl], or null when that URL is invalid. Base URL for the deferred bootstrap page. */
@@ -110,10 +105,6 @@ internal sealed interface SearchProviderConfig {
         val credential: CredentialBinding? = null,
     ) : SearchProviderConfig {
         override val capabilities: Set<ProviderCapability>
-            get() = if (requestFormat == VisionRequestFormat.OPENAI_CHAT_COMPLETIONS) {
-                setOf(ProviderCapability.VISUAL, ProviderCapability.MULTIMODAL_PROMPT)
-            } else {
-                setOf(ProviderCapability.VISUAL)
-            }
+            get() = setOf(ProviderCapability.VISUAL)
     }
 }

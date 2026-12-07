@@ -27,7 +27,6 @@ internal object CustomProviderSchema {
         "uploadEndpointUrl",
         "fileFormFieldName",
         "extraFormFields",
-        "multimodalQueryFieldName",
         "textSearchUrlTemplate",
     )
     private val restKeys = setOf(
@@ -189,7 +188,6 @@ internal object CustomProviderSchema {
                     }
                     members["extraFormFields"] = JsonValue.JObject(extra)
                 }
-                config.multimodalQueryFieldName?.let { members["multimodalQueryFieldName"] = JsonValue.JString(it) }
                 config.textSearchUrlTemplate?.let { members["textSearchUrlTemplate"] = JsonValue.JString(it) }
             }
             is SearchProviderConfig.RestVisionProvider -> {
@@ -285,7 +283,6 @@ internal object CustomProviderSchema {
                 val upload = takeString("uploadEndpointUrl", required = true)
                 val file = takeString("fileFormFieldName", required = true)
                 val extra = readExtra(obj, prefix, errors)
-                val multimodal = takeString("multimodalQueryFieldName", required = false)
                 val template = takeString("textSearchUrlTemplate", required = false)
                 if (errors.isEmpty() && id != null && displayName != null && upload != null && file != null && extra != null) {
                     SearchProviderConfig.BrowserFormVisualProvider(
@@ -294,7 +291,6 @@ internal object CustomProviderSchema {
                         uploadEndpointUrl = upload,
                         fileFormFieldName = file,
                         extraFormFields = extra,
-                        multimodalQueryFieldName = multimodal,
                         textSearchUrlTemplate = template,
                     )
                 } else {

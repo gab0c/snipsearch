@@ -40,13 +40,12 @@ class RestVisionApiClientTest {
         val pixels = byteArrayOf(1, 2, 3, 4)
         val secretBytes = "abc-123".toByteArray()
         val secret = SecretBytes.adopt(secretBytes)
-        val provider = config().copy(systemPrompt = "describe\nthis", credential = CredentialBinding("key"))
-        val call = client(conn, VisionSecretResolver { secret }).newCall(provider, image(pixels), "say \"hi\"\\\n")
+        val provider = config().copy(systemPrompt = "say \"hi\"\\\ndescribe\nthis", credential = CredentialBinding("key"))
+        val call = client(conn, VisionSecretResolver { secret }).newCall(provider, image(pixels))
         assertEquals(RestVisionResult.Text("A result"), call.execute())
         val body = conn.sent.toString("UTF-8")
         assertTrue(body.contains("data:image/png;base64,AQIDBA=="))
-        assertTrue(body.contains("say \\\"hi\\\"\\\\\\n"))
-        assertTrue(body.contains("describe\\nthis"))
+        assertTrue(body.contains("say \\\"hi\\\"\\\\\\ndescribe\\nthis"))
         assertEquals("Bearer abc-123", conn.getRequestProperty("Authorization"))
         assertEquals("POST", conn.requestMethod)
         assertEquals("SnipSearch", conn.getRequestProperty("User-Agent"))
@@ -91,9 +90,6 @@ class RestVisionApiClientTest {
             assertEquals(0.toByte(), pixels[0])
         }
         val client = RestVisionApiClient({ error("must not open") }, isMainThread = { false })
-        assertFailure(RestVisionError.INVALID_INPUT, client.newCall(multipart(), image(), "unsupported").execute())
-        assertFailure(RestVisionError.INVALID_INPUT, client.newCall(config(), image(), "x".repeat(4001)).execute())
-        assertFailure(RestVisionError.INVALID_INPUT, client.newCall(config(), image(), "\uD800").execute())
         assertFailure(RestVisionError.INVALID_INPUT, client.newCall(config(), image(ByteArray(RestVisionApiClient.MAX_IMAGE_BYTES + 1))).execute())
     }
 
@@ -350,22 +346,7 @@ class RestVisionApiClientTest {
         assertFailure(RestVisionError.CANCELLED, call.execute())
     }
 
-    @Test fun promptNormalizationBearerWhitespaceAndAcceptHeader() {
-        // Blank prompt normalized to absent (works on multipart too)
-        val mpConn = Fake("""{"data":{"items":[{"url":"https://results.example.com/ok"}]}}""")
-        assertEquals(
-            RestVisionResult.Redirect("https://results.example.com/ok"),
-            client(mpConn).newCall(multipart(), image(), "   \r\n\t  ").execute(),
-        )
-
-        // CRLF -> LF in chat prompt
-        val chatConn = Fake(chat)
-        assertEquals(
-            RestVisionResult.Text("A result"),
-            client(chatConn).newCall(config(), image(), "line1\r\nline2").execute(),
-        )
-        assertTrue(chatConn.sent.toString("UTF-8").contains("line1\\nline2"))
-
+    @Test fun bearerWhitespaceAndAcceptHeader() {
         // Bearer whitespace rejected
         val bearerProvider = config().copy(credential = CredentialBinding("key", "Authorization", CredentialScheme.BEARER))
         val bearerConn = Fake(chat)
@@ -752,10 +733,10 @@ class RestVisionApiClientTest {
         val result = BuiltInProviders.openAiCompatibleVision("https://api.example.com/v1/chat/completions", "synthetic-model")
         val provider = (result as ProviderResult.Valid).value
         val conn = Fake(chat)
-        assertEquals(RestVisionResult.Text("A result"), client(conn).newCall(provider, image(), "synthetic prompt").execute())
+        assertEquals(RestVisionResult.Text("A result"), client(conn).newCall(provider, image()).execute())
         val body = conn.sent.toString("UTF-8")
         assertTrue(body.contains("synthetic-model"))
-        assertTrue(body.contains("synthetic prompt"))
+        assertFalse(body.contains("\"type\":\"text\""))
         assertTrue(body.contains("data:image/png;base64,"))
     }
 

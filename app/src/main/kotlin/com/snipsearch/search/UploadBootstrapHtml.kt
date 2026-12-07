@@ -46,11 +46,6 @@ internal object UploadBootstrapHtml {
             for ((name, value) in request.extraFormFields) {
                 appendHiddenInput(name, value)
             }
-            val queryField = request.multimodalQueryFieldName
-            val explicitQuery = request.explicitMultimodalQuery
-            if (queryField != null && explicitQuery != null) {
-                appendHiddenInput(queryField, explicitQuery)
-            }
             append("</form>")
             append("<script nonce=\"").append(nonce).append("\">")
             append("(function(){")

@@ -46,7 +46,7 @@ class BuiltInProvidersTest {
                 it.config.capabilities.contains(ProviderCapability.VISUAL)
         })
         assertEquals(
-            listOf(ProviderCapability.TEXT, ProviderCapability.VISUAL, ProviderCapability.MULTIMODAL_PROMPT),
+            listOf(ProviderCapability.TEXT, ProviderCapability.VISUAL),
             BuiltInProviders.GOOGLE_LENS.capabilities.toList(),
         )
         assertEquals(
@@ -59,7 +59,6 @@ class BuiltInProvidersTest {
         )
         assertEquals("https://lens.google.com", BuiltInProviders.GOOGLE_LENS.originUrl)
         assertEquals("encoded_image", BuiltInProviders.GOOGLE_LENS.fileFormFieldName)
-        assertEquals("q", BuiltInProviders.GOOGLE_LENS.multimodalQueryFieldName)
         assertEquals("upfile", BuiltInProviders.YANDEX_IMAGES.fileFormFieldName)
         assertEquals("imageBin", BuiltInProviders.BING_VISUAL.fileFormFieldName)
     }
@@ -71,7 +70,7 @@ class BuiltInProvidersTest {
         assertFalse(searx.capabilities.contains(ProviderCapability.VISUAL))
         assertEquals(ProviderAvailability.TEXT_SEARCH_READY, searx.availability)
         val vision = BuiltInProviders.configurableTemplates.single { it.defaultId == "openai-vision" }
-        assertEquals(setOf(ProviderCapability.VISUAL, ProviderCapability.MULTIMODAL_PROMPT), vision.capabilities)
+        assertEquals(setOf(ProviderCapability.VISUAL), vision.capabilities)
         assertEquals(ProviderAvailability.ROADMAP, vision.availability)
         assertFalse(BuiltInProviders.reservedIds.contains(BuiltInProviders.SEARXNG_DEFAULT_ID))
         assertFalse(BuiltInProviders.reservedIds.contains(BuiltInProviders.OPENAI_VISION_DEFAULT_ID))

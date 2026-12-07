@@ -100,8 +100,6 @@ class WebViewFormUploadBridgeTest {
                 uploadEndpointUrl = endpoint,
                 fileFormFieldName = "encoded_image",
                 extraFormFields = mapOf("hl" to "en"),
-                multimodalQueryFieldName = "q",
-                explicitMultimodalQuery = "red mug",
                 allowedNavigationOrigins = setOf("https://www.google.com"),
             )
             val result = bridge.submit(req, bitmap, PixelRegion(2, 2, 14, 14))
@@ -460,7 +458,7 @@ class WebViewFormUploadBridgeTest {
                         originUrl = origin,
                         uploadEndpointUrl = endpoint,
                         fileFormFieldName = "file",
-                        explicitMultimodalQuery = "search query",
+                        extraFormFields = mapOf("file" to "duplicate"),
                     ),
                     bitmap,
                 ),

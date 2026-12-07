@@ -108,7 +108,7 @@ internal class KeystoreVisionSecretResolver(
     }
 }
 
-/** Holds no Call, provider, prompt, or client reference when retained by a platform TLS pool. */
+/** Holds no Call, provider, or client reference when retained by a platform TLS pool. */
 private class VisionCallSockets : TlsSocketTracker {
     val lock = Any()
     @Volatile var cancelled = false
@@ -203,9 +203,8 @@ internal class RestVisionApiClient(
     fun newCall(
         provider: SearchProviderConfig.RestVisionProvider,
         image: UploadEncodedImage,
-        prompt: String? = null,
     ): Call {
-        val next = Call(provider, image, prompt)
+        val next = Call(provider, image)
         var rejected = false
         val previous = synchronized(lock) {
             if (closed) { rejected = true; null } else active.also { active = next }
@@ -226,7 +225,6 @@ internal class RestVisionApiClient(
     inner class Call internal constructor(
         private val provider: SearchProviderConfig.RestVisionProvider,
         private val image: UploadEncodedImage,
-        private val prompt: String?,
     ) : AutoCloseable {
         private val socketTracker = VisionCallSockets()
         private val resourceLock get() = socketTracker.lock
@@ -297,27 +295,9 @@ internal class RestVisionApiClient(
                 if (ProviderValidator.validate(provider, allowReservedIds = true).isNotEmpty() ||
                     image.width !in 1..8192 || image.height !in 1..8192 || image.size !in 1..MAX_IMAGE_BYTES
                 ) return failure(RestVisionError.INVALID_INPUT)
-                val normalizedPrompt = if (prompt == null) {
-                    null
-                } else {
-                    if (prompt.length > MAX_PROMPT_CHARS || !ProviderEndpointPolicy.isWellFormedUtf16(prompt)) {
-                        return failure(RestVisionError.INVALID_INPUT)
-                    }
-                    val lfPrompt = prompt.replace("\r\n", "\n").replace("\r", "\n")
-                    if (lfPrompt.isBlank()) {
-                        null
-                    } else {
-                        if (lfPrompt.any { Character.isISOControl(it) && it != '\n' && it != '\t' } ||
-                            provider.requestFormat != VisionRequestFormat.OPENAI_CHAT_COMPLETIONS
-                        ) {
-                            return failure(RestVisionError.INVALID_INPUT)
-                        }
-                        lfPrompt
-                    }
-                }
                 pixels = image.detachBytes() ?: return failure(RestVisionError.INVALID_INPUT)
                 val boundary = "snipsearch-${UUID.randomUUID()}"
-                request = requestBody(provider, pixels, image.format, normalizedPrompt, boundary)
+                request = requestBody(provider, pixels, image.format, boundary)
                 pixels.fill(0)
                 checkCancelled()
                 conn = connections(URL(provider.endpointUrl))
@@ -478,7 +458,6 @@ internal class RestVisionApiClient(
     companion object {
         const val MAX_IMAGE_BYTES = 8 * 1024 * 1024
         const val MAX_RESPONSE_BYTES = StrictJson.MAX_INPUT_CHARS
-        const val MAX_PROMPT_CHARS = 4000
         private const val MAX_REQUEST_BYTES = 12 * 1024 * 1024
         private val PATH_TOKEN_REGEX = Regex("[A-Za-z_][A-Za-z0-9_]*|\\[[0-9]+\\]")
 
@@ -486,7 +465,6 @@ internal class RestVisionApiClient(
             config: SearchProviderConfig.RestVisionProvider,
             image: ByteArray,
             format: UploadImageFormat,
-            prompt: String?,
             boundary: String,
         ): ByteArray = ScrubbableRamOutputStream(maxBytes = MAX_REQUEST_BYTES).use { out ->
             fun text(value: String) {
@@ -504,11 +482,6 @@ internal class RestVisionApiClient(
                     text("},")
                 }
                 text("{\"role\":\"user\",\"content\":[")
-                prompt?.let {
-                    text("{\"type\":\"text\",\"text\":")
-                    quoted(it)
-                    text("},")
-                }
                 text("{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:${format.mimeType};base64,")
                 // Encoding chunks to bytes avoids creating an immutable image data URI String.
                 var offset = 0
