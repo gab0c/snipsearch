@@ -36,7 +36,7 @@ scripts/check-reproducible-release.sh <revision>
 
 The script clones the revision into two new directories at different paths and runs `assembleRelease` in each, with strict dependency verification and without the Gradle build cache. It prints the SHA-256 of each unsigned APK and fails if any APK differs between the two builds. Only committed files are built, so commit a change before checking it. Expect two full release builds.
 
-The [reproducible build workflow](../.github/workflows/reproducible-build.yml) runs the same script after every merge to `main`, weekly, and in [release.yml](../.github/workflows/release.yml) before the APKs are signed. It does not run on pull requests.
+The [reproducible build workflow](../.github/workflows/reproducible-build.yml) runs the same script after every merge to `main`, weekly, and in [release.yml](../.github/workflows/release.yml) before the APKs are signed. In a release it also checks that the APKs about to be signed match both clean builds. It does not run on pull requests.
 
 If the APKs differ, rerun with `KEEP_BUILDS=1` to keep both clones, then compare a pair of APKs with `diffoscope`, or unzip both and diff the entries. Typical causes are timestamps, absolute paths, and unordered file lists in generated code, resources or assets.
 
