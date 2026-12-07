@@ -267,9 +267,11 @@ private fun classifyOpenTextStroke(
     if (startWord < 0 || endWord < 0) return GestureIntent.Ambiguous
     val samples = resamplePolyline(filtered, 4f * density)
     val wordBandCoverage = fractionInside(samples, paddedLineRects)
+    // The lines holding the anchored words always count, even when an end stops just short of them.
     val touched = lines.filter { line ->
         val padded = line.bounds.expanded(wordPadX, wordPadY)
-        samples.any { padded.contains(it) } || filteredSegmentsIntersect(filtered, padded)
+        startWord in line.indices || endWord in line.indices ||
+            samples.any { padded.contains(it) } || filteredSegmentsIntersect(filtered, padded)
     }.sortedBy { it.bounds.center.y }
     // A short line the stroke passes beside (a ragged paragraph end) still bridges the gap
     // between two touched lines when it sits under both of them, but text in another column does not.
@@ -286,7 +288,8 @@ private fun classifyOpenTextStroke(
     val accepted = if (!straight || (dx >= dy && !diagonal)) {
         wordBandCoverage >= 0.45f && linesAreAdjacent
     } else if (touched.size >= 2) {
-        val span = touched.map { it.bounds }.reduce { acc, rect -> acc.union(rect) }.expanded(wordPadX, wordPadY)
+        val spanPadX = if (diagonal) diagonalEndTolerance else wordPadX
+        val span = touched.map { it.bounds }.reduce { acc, rect -> acc.union(rect) }.expanded(spanPadX, wordPadY)
         val paragraphSpanCoverage = fractionInside(samples, listOf(span))
         linesAreAdjacent && paragraphSpanCoverage >= 0.55f && wordBandCoverage >= 0.25f
     } else {

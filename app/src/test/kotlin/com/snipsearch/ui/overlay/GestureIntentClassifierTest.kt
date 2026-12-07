@@ -207,6 +207,21 @@ class GestureIntentClassifierTest {
         assertEquals(GestureIntent.Ambiguous, classify(line(Offset(26f, 16f), Offset(286f, 192f)), paragraph))
         val singleLine = listOf(Rect(40f, 90f, 220f, 110f))
         assertEquals(GestureIntent.Ambiguous, classify(line(Offset(60f, 76f), Offset(108f, 124f)), singleLine))
+        val gapBelow = listOf(
+            Rect(50f, 40f, 262f, 60f), Rect(50f, 76f, 262f, 96f), Rect(50f, 112f, 262f, 132f),
+            Rect(50f, 148f, 262f, 168f), Rect(50f, 248f, 262f, 268f),
+        )
+        for (stroke in listOf(
+            line(Offset(160f, 50f), Offset(282f, 258f)),
+            line(Offset(282f, 258f), Offset(160f, 50f)),
+            line(Offset(100f, 50f), Offset(210f, 238f)),
+            line(Offset(150f, 50f), Offset(150f, 238f)),
+        )) {
+            assertEquals(stroke.toString(), GestureIntent.Ambiguous, classify(stroke, gapBelow))
+        }
+        val twoLines = paragraph(lines = 2, top = 40f)
+        val overshoot = classify(line(Offset(255f, 50f), Offset(285f, 86f)), twoLines)
+        assertEquals(GestureIntent.TextSelection(2..5, SelectionHandle.END), overshoot)
         // A steep stroke running 20 dp past the last word keeps that word's line.
         val steep = classify(line(Offset(220f, 50f), Offset(282f, 158f)), paragraph)
         assertEquals(GestureIntent.TextSelection(2..11, SelectionHandle.END), steep)
