@@ -183,20 +183,28 @@ internal fun OverlayScreen(
                         codeScans.startFullScan(screenshot)
                     }
                 }
-                val selecting = imageMode && imageSelection != null
-                // imageMode is a key so "Start over" then "Text" still resumes OCR.
-                LaunchedEffect(imageMode, selecting, ocrInterrupted, screenshot) {
-                    if (selecting && !fullOcrDone && !ocrInterrupted &&
-                        codeScans.fullScan == ScreenCodeScans.Status.IDLE
-                    ) {
-                        // Free the CPU for the selection's code scan.
-                        activeRunner.cancelActiveScan()
-                        ocrInterrupted = true
-                    } else if (!imageMode && ocrInterrupted && screenshot != null && !screenshot.isRecycled) {
-                        val id = activeRunner.nextScanId()
-                        resumedFullScanId = id
-                        ocrInterrupted = false
-                        activeRunner.startScan(id, screenshot, timing = null)
+                val interruptState = OcrInterruptState(
+                    imageMode = imageMode,
+                    hasSelection = imageSelection != null,
+                    fullOcrDone = fullOcrDone,
+                    fullCodeScanIdle = codeScans.fullScan == ScreenCodeScans.Status.IDLE,
+                    screenshotUsable = screenshot != null && !screenshot.isRecycled,
+                    interrupted = ocrInterrupted,
+                )
+                // Keyed on every input the decision reads, so no transition goes unevaluated.
+                LaunchedEffect(interruptState) {
+                    when (ocrInterruptAction(interruptState)) {
+                        OcrInterruptAction.INTERRUPT -> {
+                            activeRunner.cancelActiveScan()
+                            ocrInterrupted = true
+                        }
+                        OcrInterruptAction.RESUME -> if (screenshot != null) {
+                            val id = activeRunner.nextScanId()
+                            resumedFullScanId = id
+                            ocrInterrupted = false
+                            activeRunner.startScan(id, screenshot, timing = null)
+                        }
+                        OcrInterruptAction.NONE -> Unit
                     }
                 }
             }
@@ -243,10 +251,14 @@ internal fun OverlayScreen(
                     val region = imageSelection
                     val codes = region?.let(codeScans::codesIn)
                     if (region != null) {
-                        LaunchedEffect(region, codes == null, codeScans.fullScan, ocrInterrupted) {
-                            if (codes == null && codeScans.fullScan == ScreenCodeScans.Status.IDLE &&
-                                (ocrInterrupted || fullOcrDone)
-                            ) {
+                        val needsScan = selectionNeedsCodeScan(
+                            codesKnown = codes != null,
+                            fullCodeScanIdle = codeScans.fullScan == ScreenCodeScans.Status.IDLE,
+                            ocrInterrupted = ocrInterrupted,
+                            fullOcrDone = fullOcrDone,
+                        )
+                        LaunchedEffect(region, needsScan) {
+                            if (needsScan) {
                                 // Let a crop-box drag settle before scanning.
                                 delay(100)
                                 if (!source.isRecycled) codeScans.scanRegion(source, region, region)
