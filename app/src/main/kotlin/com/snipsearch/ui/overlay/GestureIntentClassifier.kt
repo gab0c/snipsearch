@@ -25,6 +25,7 @@ private const val LASSO_MIN_SWEEP_DEG = 225f
 private const val DIAGONAL_MIN_AXIS_DP = 28f
 private const val DIAGONAL_MIN_AXIS_RATIO = 0.50f
 private const val DIAGONAL_MIN_STRAIGHTNESS = 0.82f
+private const val DIAGONAL_END_TOLERANCE_DP = 24f
 private const val PREVIEW_MIN_RADIUS_DP = 12f
 
 internal sealed interface GestureIntent {
@@ -243,34 +244,52 @@ private fun classifyOpenTextStroke(
     val minAxis = minOf(dx, dy)
     val maxAxis = maxOf(dx, dy)
     val axisRatio = if (maxAxis > 0f) minAxis / maxAxis else 0f
-    if (minAxis >= DIAGONAL_MIN_AXIS_DP * density &&
-        axisRatio >= DIAGONAL_MIN_AXIS_RATIO &&
-        straightness >= DIAGONAL_MIN_STRAIGHTNESS
-    ) {
-        return GestureIntent.Ambiguous
-    }
+    val straight = straightness >= DIAGONAL_MIN_STRAIGHTNESS
+    val diagonal = straight && minAxis >= DIAGONAL_MIN_AXIS_DP * density && axisRatio >= DIAGONAL_MIN_AXIS_RATIO
     val wordPadX = 8f * density
     val wordPadY = maxOf(6f * density, typicalLineHeight * 0.35f)
     val paddedWords = wordRects.map { it.expanded(wordPadX, wordPadY) }
     val paddedLineRects = lines.map { it.bounds.expanded(wordPadX, wordPadY) }
     val anchorTolerance = maxOf(10f * density, typicalLineHeight * 0.6f)
-    val startWord = anchorWord(filtered, start, wordRects, paddedWords, anchorTolerance, fromEnd = false)
-    val endWord = anchorWord(filtered, end, wordRects, paddedWords, anchorTolerance, fromEnd = true)
+    // A straight diagonal could also describe a crop, so it selects text only when both ends
+    // sit on words. An end may run a little past a word along its line, but not above or below it.
+    val diagonalEndTolerance = maxOf(DIAGONAL_END_TOLERANCE_DP * density, typicalLineHeight * 1.2f)
+    val startWord = if (diagonal) {
+        nearestWord(wordRects, start, diagonalEndTolerance, anchorTolerance)
+    } else {
+        anchorWord(filtered, start, wordRects, paddedWords, anchorTolerance, fromEnd = false)
+    }
+    val endWord = if (diagonal) {
+        nearestWord(wordRects, end, diagonalEndTolerance, anchorTolerance)
+    } else {
+        anchorWord(filtered, end, wordRects, paddedWords, anchorTolerance, fromEnd = true)
+    }
     if (startWord < 0 || endWord < 0) return GestureIntent.Ambiguous
     val samples = resamplePolyline(filtered, 4f * density)
     val wordBandCoverage = fractionInside(samples, paddedLineRects)
+    // A diagonal's anchored lines always count, even when an end stops just short of them.
     val touched = lines.filter { line ->
         val padded = line.bounds.expanded(wordPadX, wordPadY)
-        samples.any { padded.contains(it) } || filteredSegmentsIntersect(filtered, padded)
+        (diagonal && (startWord in line.indices || endWord in line.indices)) ||
+            samples.any { padded.contains(it) } || filteredSegmentsIntersect(filtered, padded)
     }.sortedBy { it.bounds.center.y }
+    // On a diagonal, a short line the stroke passes beside (a ragged paragraph end) still bridges
+    // the gap between two touched lines when it sits under both of them; column text does not.
     val linesAreAdjacent = touched.size <= 1 || touched.zipWithNext().all { (above, below) ->
-        (below.bounds.top - above.bounds.bottom) <=
-            maxOf(2.5f * maxOf(above.bounds.height, below.bounds.height), 44f * density)
+        val bridges = if (!diagonal) emptyList() else lines.filter { line ->
+            line.bounds.center.y > above.bounds.center.y && line.bounds.center.y < below.bounds.center.y &&
+                overlapsHorizontally(line.bounds, above.bounds) && overlapsHorizontally(line.bounds, below.bounds)
+        }.sortedBy { it.bounds.center.y }
+        (listOf(above) + bridges + below).zipWithNext().all { (upper, lower) ->
+            (lower.bounds.top - upper.bounds.bottom) <=
+                maxOf(2.5f * maxOf(upper.bounds.height, lower.bounds.height), 44f * density)
+        }
     }
-    val accepted = if (dx >= dy || straightness < DIAGONAL_MIN_STRAIGHTNESS) {
+    val accepted = if (!straight || (dx >= dy && !diagonal)) {
         wordBandCoverage >= 0.45f && linesAreAdjacent
     } else if (touched.size >= 2) {
-        val span = touched.map { it.bounds }.reduce { acc, rect -> acc.union(rect) }.expanded(wordPadX, wordPadY)
+        val spanPadX = if (diagonal) diagonalEndTolerance else wordPadX
+        val span = touched.map { it.bounds }.reduce { acc, rect -> acc.union(rect) }.expanded(spanPadX, wordPadY)
         val paragraphSpanCoverage = fractionInside(samples, listOf(span))
         linesAreAdjacent && paragraphSpanCoverage >= 0.55f && wordBandCoverage >= 0.25f
     } else {
@@ -341,6 +360,8 @@ private fun anchorWord(
     }
     return -1
 }
+
+private fun overlapsHorizontally(a: Rect, b: Rect) = a.left <= b.right && b.left <= a.right
 
 private fun filteredSegmentsIntersect(points: List<Offset>, rect: Rect): Boolean {
     for (index in 0 until points.lastIndex) {
