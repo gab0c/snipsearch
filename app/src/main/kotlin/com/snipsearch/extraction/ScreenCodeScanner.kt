@@ -22,9 +22,17 @@ data class ScreenCode(val entity: DetectedEntity, val bounds: PixelRegion) {
     fun isInside(region: PixelRegion): Boolean =
         centerX in region.left until region.right && centerY in region.top until region.bottom
 
-    /** The link a QR code opens, or null for any other payload. */
+    /**
+     * The link a QR code opens, or null for any other payload. The scheme is lowercased, since
+     * QR alphanumeric mode often encodes `HTTPS://` and Android matches schemes case-sensitively.
+     */
     val webUrl: String?
-        get() = entity.value.takeIf { entity.kind == EntityKind.QR_CODE && EntityAndQrDetector.isWebUrl(it) }
+        get() {
+            val value = entity.value
+            if (entity.kind != EntityKind.QR_CODE || !EntityAndQrDetector.isWebUrl(value)) return null
+            val colon = value.indexOf(':')
+            return value.substring(0, colon).lowercase(java.util.Locale.ROOT) + value.substring(colon)
+        }
 }
 
 /**

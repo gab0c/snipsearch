@@ -60,8 +60,14 @@ class ScreenCodeScannerTest {
     fun stopsBetweenPassesOnceCancelledAndIgnoresBlankScreens() {
         val plane = blankScreen()
         draw(plane, "https://example.org/a", BarcodeFormat.QR_CODE, 40, 60, 200, 200)
+        assertEquals(emptyList<ScreenCode>(), ScreenCodeScanner.scan(plane, width, height, isCancelled = { true }))
+        draw(plane, "ORDER-4321", BarcodeFormat.CODE_128, 360, 1150, 320, 100)
+        val before = plane.copyOf()
         var checks = 0
-        assertEquals(emptyList<ScreenCode>(), ScreenCodeScanner.scan(plane, width, height, isCancelled = { checks++ >= 0 }))
+        // Cancelled once the dark QR pass returns: the light QR code is kept, barcode passes never run.
+        val partial = ScreenCodeScanner.scan(plane, width, height, isCancelled = { checks++ >= 3 })
+        assertEquals(listOf("https://example.org/a"), partial.map { it.entity.value })
+        assertTrue("the plane is restored after a cancelled dark pass", before.contentEquals(plane))
         assertEquals(emptyList<ScreenCode>(), ScreenCodeScanner.scan(blankScreen(), width, height))
     }
 
@@ -84,6 +90,11 @@ class ScreenCodeScannerTest {
         assertNull(ScreenCode(DetectedEntity(EntityKind.QR_CODE, "javascript:alert(1)"), bounds).webUrl)
         assertNull(ScreenCode(DetectedEntity(EntityKind.QR_CODE, "https://user@a.example/"), bounds).webUrl)
         assertNull(ScreenCode(DetectedEntity(EntityKind.BARCODE, "https://a.example/"), bounds).webUrl)
+        assertEquals(
+            "QR alphanumeric links get a scheme Android can resolve",
+            "https://QRTO.EXAMPLE/RPCEUM",
+            ScreenCode(DetectedEntity(EntityKind.QR_CODE, "HTTPS://QRTO.EXAMPLE/RPCEUM"), bounds).webUrl,
+        )
     }
 
     @Test

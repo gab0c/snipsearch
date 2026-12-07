@@ -124,10 +124,12 @@ internal fun OverlayScreen(
     val visual = remember(sessionContext) { VisualSearchSession(sessionContext, onDismiss = onDismiss) }
     // Outlives the screenshot: a locked crop keeps reading codes the full scan found.
     val codeScans = remember { ScreenCodeScans() }
+    DisposableEffect(codeScans) {
+        onDispose { codeScans.close() }
+    }
 
     DisposableEffect(visual) {
         onDispose {
-            codeScans.close()
             visual.close()
             locked?.bitmap?.scrubAndRecycle()
             locked = null
@@ -182,7 +184,8 @@ internal fun OverlayScreen(
                     }
                 }
                 val selecting = imageMode && imageSelection != null
-                LaunchedEffect(selecting, ocrInterrupted, screenshot) {
+                // imageMode is a key so "Start over" then "Text" still resumes OCR.
+                LaunchedEffect(imageMode, selecting, ocrInterrupted, screenshot) {
                     if (selecting && !fullOcrDone && !ocrInterrupted &&
                         codeScans.fullScan == ScreenCodeScans.Status.IDLE
                     ) {
@@ -298,7 +301,7 @@ internal fun OverlayScreen(
                                             cropFailed = true
                                         } else {
                                             locked = LockedCrop(bitmap, originalSize, region, reusedLines)
-                                            codeScans.cancelFullScan()
+                                            codeScans.lockTo(region)
                                             onScreenshotConsumed()
                                             visual.begin(bitmap)
                                         }
@@ -319,7 +322,8 @@ internal fun OverlayScreen(
                         ocrComplete = ocrComplete,
                         codes = emptyList(),
                         links = if (search.isOpen) emptyList() else codeScans.visibleCodes(null),
-                        timing = timing,
+                        // A resumed scan would log time spent in image mode as OCR latency.
+                        timing = timing.takeIf { resumedFullScanId == 0L },
                         search = search,
                         onDismiss = onDismiss,
                         onSuggestCrop = if (!search.isOpen) {

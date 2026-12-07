@@ -42,7 +42,8 @@ internal class ScreenCodeScans(
                 offsetX = region?.left ?: 0,
                 offsetY = region?.top ?: 0,
                 isCancelled = cancelled,
-                // Dark non-QR codes are rare; only a selection pays for that pass.
+                // Dark non-QR codes are rare. Only a selection scanned before the full scan pays
+                // for that pass; selections after it reuse its results without scanning again.
                 invertedOtherFormats = region != null,
                 onProgress = progress,
             )
@@ -122,15 +123,17 @@ internal class ScreenCodeScans(
     }
 
     /**
-     * Stops a running full-screen scan once the user locks a crop, so its uncropped pixels are
-     * zeroed when the current decoding pass returns. Codes found so far stay, and the crop can be
-     * scanned on its own.
+     * Narrows the session to a locked crop. A running full-screen scan stops, so its uncropped
+     * pixels are zeroed when the current decoding pass returns, and the crop can then be scanned
+     * on its own. Codes outside [crop] are dropped.
      */
-    fun cancelFullScan() {
-        if (fullScan != Status.RUNNING) return
-        fullJob?.cancel()
-        fullJob = null
-        fullScan = Status.IDLE
+    fun lockTo(crop: PixelRegion) {
+        if (fullScan == Status.RUNNING) {
+            fullJob?.cancel()
+            fullJob = null
+            fullScan = Status.IDLE
+        }
+        codes = codes.filter { it.isInside(crop) }
     }
 
     /** Codes inside [region], or null while they are still being looked for. */

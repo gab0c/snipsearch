@@ -105,7 +105,7 @@ class ScreenCodeScansTest {
         assertEquals(ScreenCodeScans.Status.RUNNING, scans.fullScan)
         assertNull(scans.codesIn(PixelRegion(0, 0, 400, 400)))
 
-        scans.cancelFullScan()
+        scans.lockTo(PixelRegion(80, 90, 280, 390))
         while (queued.isNotEmpty()) queued.removeFirst().run()
         assertEquals("the uncropped pixels were never read", 0, calls.size)
         assertEquals(ScreenCodeScans.Status.IDLE, scans.fullScan)
@@ -114,6 +114,17 @@ class ScreenCodeScansTest {
         scans.scanRegion(crop, PixelRegion(0, 0, 200, 300), PixelRegion(80, 90, 280, 390))
         while (queued.isNotEmpty()) queued.removeFirst().run()
         assertEquals(listOf(PixelRegion(80, 90, 280, 390)), calls.map { it.region })
+    }
+
+    @Test
+    fun lockingACropAfterTheFullScanKeepsOnlyCodesInsideIt() {
+        val scans = scans()
+        scans.startFullScan(screenshot)
+        scans.lockTo(PixelRegion(0, 0, 400, 1000))
+        assertEquals(listOf(top), scans.codes)
+        assertEquals(ScreenCodeScans.Status.COMPLETE, scans.fullScan)
+        assertEquals(listOf(top), scans.codesIn(PixelRegion(0, 0, 400, 1000)))
+        assertEquals(1, calls.size)
     }
 
     @Test

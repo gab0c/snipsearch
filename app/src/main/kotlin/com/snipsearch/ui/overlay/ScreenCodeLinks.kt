@@ -30,9 +30,15 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -64,14 +70,14 @@ internal fun codeChipLabel(value: String, isUrl: Boolean, maxChars: Int = CODE_L
 }
 
 /**
- * Places chips of [sizes] centered on [anchors] inside [canvas], keeping [margin] from its edges.
- * A chip that would cover an earlier one moves below it, or above it when there is no room below.
+ * Places chips of [sizes] centered on [anchors] within [area] (left, top, right, bottom in canvas
+ * pixels). A chip that would cover an earlier one moves below it. When there is no room below, it
+ * moves above its original position instead, and keeps its original position only if neither fits.
  */
 internal fun placeCodeChips(
     anchors: List<Offset>,
     sizes: List<IntSize>,
-    canvas: IntSize,
-    margin: Int,
+    area: IntRect,
     gap: Int,
 ): List<IntOffset> {
     require(anchors.size == sizes.size)
@@ -80,20 +86,25 @@ internal fun placeCodeChips(
     val order = anchors.indices.sortedWith(compareBy({ anchors[it].y }, { anchors[it].x }))
     for (index in order) {
         val size = sizes[index]
-        val maxX = (canvas.width - margin - size.width).coerceAtLeast(margin)
-        val maxY = (canvas.height - margin - size.height).coerceAtLeast(margin)
-        val x = (anchors[index].x - size.width / 2f).roundToInt().coerceIn(margin, maxX)
-        var y = (anchors[index].y - size.height / 2f).roundToInt().coerceIn(margin, maxY)
-        fun rectAt(top: Int) = Rect(
-            x.toFloat(), top.toFloat(), (x + size.width).toFloat(), (top + size.height).toFloat(),
-        )
-        var attempts = 0
-        while (attempts++ < rects.size + 1) {
-            val blocker = rects.firstOrNull { it.overlaps(rectAt(y)) } ?: break
-            val below = blocker.bottom.roundToInt() + gap
-            y = if (below <= maxY) below else (blocker.top.roundToInt() - gap - size.height).coerceAtLeast(margin)
+        val maxX = (area.right - size.width).coerceAtLeast(area.left)
+        val maxY = (area.bottom - size.height).coerceAtLeast(area.top)
+        val x = (anchors[index].x - size.width / 2f).roundToInt().coerceIn(area.left, maxX)
+        val start = (anchors[index].y - size.height / 2f).roundToInt().coerceIn(area.top, maxY)
+        fun blockerAt(top: Int): Rect? {
+            val rect = Rect(x.toFloat(), top.toFloat(), (x + size.width).toFloat(), (top + size.height).toFloat())
+            return rects.firstOrNull { it.overlaps(rect) }
         }
-        rects += rectAt(y)
+        // Each step clears one earlier chip, so the search ends after at most rects.size moves.
+        fun search(down: Boolean): Int? {
+            var y = start
+            while (true) {
+                val blocker = blockerAt(y) ?: return y
+                y = if (down) blocker.bottom.roundToInt() + gap else blocker.top.roundToInt() - gap - size.height
+                if (y > maxY || y < area.top) return null
+            }
+        }
+        val y = search(down = true) ?: search(down = false) ?: start
+        rects += Rect(x.toFloat(), y.toFloat(), (x + size.width).toFloat(), (y + size.height).toFloat())
         placed[index] = IntOffset(x, y)
     }
     return placed.map { requireNotNull(it) }
@@ -111,9 +122,13 @@ internal fun ScreenCodeLinkLayer(
     modifier: Modifier = Modifier,
 ) {
     if (codes.isEmpty()) return
-    val density = androidx.compose.ui.platform.LocalDensity.current
+    val density = LocalDensity.current
+    val insets = WindowInsets.safeDrawing
+    val layoutDirection = LocalLayoutDirection.current
     val margin = with(density) { 8.dp.roundToPx() }
     val gap = with(density) { 6.dp.roundToPx() }
+    // Keep chips clear of system bars and the session's top Close and Search controls.
+    val topClearance = with(density) { 60.dp.roundToPx() }
     Layout(
         content = { codes.forEach { CodeChip(it, onExternalAction) } },
         modifier = modifier,
@@ -124,8 +139,13 @@ internal fun ScreenCodeLinkLayer(
             val rect = viewport.toCanvas(code.bounds)
             Offset(rect.center.x, rect.center.y)
         }
-        val canvas = IntSize(constraints.maxWidth, constraints.maxHeight)
-        val offsets = placeCodeChips(anchors, chips.map { IntSize(it.width, it.height) }, canvas, margin, gap)
+        val area = IntRect(
+            left = insets.getLeft(density, layoutDirection) + margin,
+            top = insets.getTop(density) + topClearance,
+            right = constraints.maxWidth - insets.getRight(density, layoutDirection) - margin,
+            bottom = constraints.maxHeight - insets.getBottom(density) - margin,
+        )
+        val offsets = placeCodeChips(anchors, chips.map { IntSize(it.width, it.height) }, area, gap)
         layout(constraints.maxWidth, constraints.maxHeight) {
             chips.forEachIndexed { index, chip -> chip.place(offsets[index]) }
         }
@@ -142,7 +162,12 @@ private fun CodeChip(code: ScreenCode, onExternalAction: () -> Unit) {
         code.entity.kind == EntityKind.BARCODE -> stringResource(R.string.overlay_copy_barcode)
         else -> stringResource(R.string.overlay_copy_qr)
     }
-    val copyLabel = stringResource(if (url != null) R.string.overlay_copy_link else R.string.overlay_copy_qr)
+    val copyLabel = when {
+        url != null -> stringResource(R.string.overlay_copy_link)
+        code.entity.kind == EntityKind.BARCODE -> stringResource(R.string.overlay_copy_barcode)
+        else -> stringResource(R.string.overlay_copy_qr)
+    }
+    val copied = url ?: code.entity.value
     Surface(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -151,19 +176,20 @@ private fun CodeChip(code: ScreenCode, onExternalAction: () -> Unit) {
         modifier = Modifier
             .widthIn(max = 280.dp)
             .heightIn(min = 48.dp)
-            .semantics { contentDescription = description }
+            .clearAndSetSemantics { contentDescription = description }
             .combinedClickable(
+                role = Role.Button,
                 onClickLabel = description,
                 onLongClickLabel = copyLabel,
                 onLongClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    context.copyCode(code.entity.value)
+                    context.copyCode(copied)
                 },
                 onClick = {
                     if (url != null) {
                         if (BrowserLinkLauncher.open(context, Uri.parse(url))) onExternalAction()
                     } else {
-                        context.copyCode(code.entity.value)
+                        context.copyCode(copied)
                     }
                 },
             ),

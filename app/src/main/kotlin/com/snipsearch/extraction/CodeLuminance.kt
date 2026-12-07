@@ -66,12 +66,17 @@ class CodeLuminance private constructor(val bytes: ByteArray, val width: Int, va
             }
             try {
                 val plane = Bitmap.createBitmap(region.width, region.height, Bitmap.Config.ALPHA_8)
-                Canvas(plane).drawBitmap(
-                    software,
-                    Rect(region.left, region.top, region.right, region.bottom),
-                    Rect(0, 0, region.width, region.height),
-                    Paint().apply { colorFilter = toLuminance },
-                )
+                try {
+                    Canvas(plane).drawBitmap(
+                        software,
+                        Rect(region.left, region.top, region.right, region.bottom),
+                        Rect(0, 0, region.width, region.height),
+                        Paint().apply { colorFilter = toLuminance },
+                    )
+                } catch (failure: Throwable) {
+                    plane.scrub()
+                    throw failure
+                }
                 return Snapshot(plane)
             } finally {
                 if (software !== bitmap) software.scrub()
