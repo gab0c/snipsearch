@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -158,7 +159,7 @@ private fun CodeChip(code: ScreenCode, onExternalAction: () -> Unit) {
     val haptics = LocalHapticFeedback.current
     val url = code.webUrl
     val description = when {
-        url != null -> stringResource(R.string.overlay_open_url, url)
+        url != null -> stringResource(R.string.overlay_open_link)
         code.entity.kind == EntityKind.BARCODE -> stringResource(R.string.overlay_copy_barcode)
         else -> stringResource(R.string.overlay_copy_qr)
     }
@@ -178,6 +179,8 @@ private fun CodeChip(code: ScreenCode, onExternalAction: () -> Unit) {
         modifier = Modifier
             .widthIn(max = 280.dp)
             .heightIn(min = 48.dp)
+            // Clip first so the press ripple follows the pill.
+            .clip(CircleShape)
             .combinedClickable(
                 role = Role.Button,
                 onClickLabel = description,
