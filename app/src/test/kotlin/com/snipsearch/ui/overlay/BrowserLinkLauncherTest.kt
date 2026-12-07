@@ -442,6 +442,28 @@ class BrowserLinkLauncherTest {
         session.close()
     }
 
+    @Test fun refusedOpaqueRedirectLaunchStillReturnsToResults() = withTextProvider(com.snipsearch.search.BuiltInProviders.BRAVE) {
+        val go = Uri.parse("https://search.brave.com/go/v1/AfTsUFG1nU0taxCklAFWgPZwqDvPROnFROF9YeJwAGJ2Jm4dsDD1Du")
+        val context = object : ContextWrapper(app) {
+            override fun startActivity(intent: Intent) { throw ActivityNotFoundException() }
+        }
+        var wentBack = false
+        val session = TextSearchSession(context, cookies = immediateCookies(), online = { true }, clock = { 1_000L }, createWebView = {
+            object : android.webkit.WebView(context) {
+                override fun getUrl(): String = go.toString()
+                override fun canGoBack(): Boolean = true
+                override fun goBack() { wentBack = true }
+            }
+        })
+        session.submit("SnipSearch")
+        val web = requireNotNull(session.webView)
+        val client = shadowOf(web).webViewClient
+        assertFalse(client.shouldOverrideUrlLoading(web, request(gesture = true, uri = go)))
+        assertTrue(client.shouldOverrideUrlLoading(web, request(gesture = false, uri = clicked)))
+        assertTrue(wentBack)
+        session.close()
+    }
+
     @Test fun braveBangRedirectOpensExternallyOnceAndPreservesGoProtection() = withTextProvider(com.snipsearch.search.BuiltInProviders.BRAVE) {
         val google = Uri.parse("https://www.google.com/search?q=cats")
         val go = Uri.parse("https://search.brave.com/go/v1/AfTsUFG1nU0taxCklAFWgPZwqDvPROnFROF9YeJwAGJ2Jm4dsDD1Du")
@@ -520,11 +542,9 @@ class BrowserLinkLauncherTest {
                     val client = shadowOf(web).webViewClient
                     assertTrue(unsafe, client.shouldOverrideUrlLoading(web, request(gesture = false, uri = Uri.parse(unsafe))))
                     assertTrue(unsafe, launches.isEmpty())
-                    // A hop that cannot open leaves the arm for the bang's real destination, which opens once.
+                    // An unsafe first hop ends the arm, so a later navigation cannot use it.
                     assertTrue(unsafe, client.shouldOverrideUrlLoading(web, request(gesture = false, uri = google)))
-                    assertEquals(unsafe, 1, launches.size)
-                    assertTrue(unsafe, client.shouldOverrideUrlLoading(web, request(gesture = false, uri = google)))
-                    assertEquals(unsafe, 1, launches.size)
+                    assertTrue(unsafe, launches.isEmpty())
                     session.close()
                 }
                 // Non-GET, expired, superseded, clicked-away, and strict-cookie-cleared arms never open externally.

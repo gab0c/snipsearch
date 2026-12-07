@@ -141,7 +141,8 @@ internal class TextSearchSession(
                         }
                         return false
                     }
-                    val external = policy.externalTarget(request.url) ?: return true
+                    // An unsafe first hop also ends a bang arm, so no later navigation can use it.
+                    val external = policy.externalTarget(request.url) ?: run { clearBangRedirectArm(); return true }
                     // Only the navigation a clicked opaque redirect resolves to may open without a gesture.
                     val resolvedRedirect = request.method == "GET" && consumeRedirectArm()
                     // Or the first off-origin navigation after an explicitly searched !bang, once.
@@ -150,12 +151,12 @@ internal class TextSearchSession(
                     // Any other off-origin navigation means the bang did not redirect; never honor it later.
                     clearBangRedirectArm()
                     if (!userClick && !resolvedRedirect && !resolvedBang) return true
-                    if (!BrowserLinkLauncher.open(context, external)) return true
+                    val opened = BrowserLinkLauncher.open(context, external)
                     // A script redirect leaves the redirect page loaded; return to the results.
                     if (resolvedRedirect && view.canGoBack() &&
                         view.url?.let { policy.isOpaqueRedirect(Uri.parse(it)) } == true
                     ) view.goBack()
-                    if (resolvedBang) {
+                    if (resolvedBang && opened) {
                         // A searched bang has no results to keep: the handoff ends the overlay.
                         if (fromSubmit) closeAfterBangHandoff(web)
                         else if (view.url?.let { policy.isBangSearchUrl(Uri.parse(it)) } == true) {
