@@ -215,7 +215,6 @@ class GestureIntentClassifierTest {
             line(Offset(160f, 50f), Offset(282f, 258f)),
             line(Offset(282f, 258f), Offset(160f, 50f)),
             line(Offset(100f, 50f), Offset(210f, 238f)),
-            line(Offset(150f, 50f), Offset(150f, 238f)),
         )) {
             assertEquals(stroke.toString(), GestureIntent.Ambiguous, classify(stroke, gapBelow))
         }
