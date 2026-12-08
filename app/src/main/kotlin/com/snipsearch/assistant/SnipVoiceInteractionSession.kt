@@ -13,6 +13,7 @@ import android.service.voice.VoiceInteractionSession
 import android.util.Log
 import android.view.Display
 import android.view.View
+import android.view.Window
 import android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
 import android.widget.TextView
 import androidx.compose.runtime.CompositionLocalProvider
@@ -69,6 +70,8 @@ class SnipVoiceInteractionSession(
     private var visibleActivityCallback: VisibleActivityCallback? = null
 
     private var composeView: ComposeView? = null
+    private var sessionWindow: Window? = null
+    private var searchResultsVisible = false
     private val overlayScreenshot = mutableStateOf<Bitmap?>(null)
     private val assistByIndex = sortedMapOf<Int, AssistStructure>()
     private val overlayAssist = mutableStateOf<List<AssistStructure>>(emptyList())
@@ -131,9 +134,11 @@ class SnipVoiceInteractionSession(
         // onPrepareShow enabled the UI for an overlay, so the window exists. getWindow()
         // throws while the UI is disabled.
         if (open) window.window?.let {
+            sessionWindow = it
             orientationLock.lock(it)
             // Keep the previous app's dismissing keyboard behind the frozen selection screen.
-            it.addFlags(FLAG_ALT_FOCUSABLE_IM)
+            // A repeated show can retain an open results page and its keyboard access.
+            setSearchResultsVisible(searchResultsVisible)
         }
         if (open && currentTiming == null) {
             val timing = OcrTiming.start(invocationType)
@@ -190,6 +195,7 @@ class SnipVoiceInteractionSession(
     }
 
     override fun onHide() {
+        sessionWindow = null
         orientationLock.release()
         stopActivityWatch()
         showGeneration += 1
@@ -206,6 +212,7 @@ class SnipVoiceInteractionSession(
     }
 
     override fun onDestroy() {
+        sessionWindow = null
         orientationLock.release()
         stopActivityWatch()
         showGeneration += 1
@@ -300,13 +307,7 @@ class SnipVoiceInteractionSession(
                             fullScreenScanId = fullScreenScanId.longValue,
                             timing = currentTiming,
                             onUserInteraction = activityWatch::onUserInteraction,
-                            onSearchResultsVisibilityChanged = { visible ->
-                                // Result pages must still be able to open the keyboard for text input.
-                                window.window?.setFlags(
-                                    if (visible) 0 else FLAG_ALT_FOCUSABLE_IM,
-                                    FLAG_ALT_FOCUSABLE_IM,
-                                )
-                            },
+                            onSearchResultsVisibilityChanged = ::setSearchResultsVisible,
                         )
                     }
                 }
@@ -372,6 +373,17 @@ class SnipVoiceInteractionSession(
             it.disposeComposition()
         }
         overlayScreenshot.value = null
+        setSearchResultsVisible(false)
+    }
+
+    private fun setSearchResultsVisible(visible: Boolean) {
+        searchResultsVisible = visible
+        val activeWindow = sessionWindow ?: return
+        // Result pages need keyboard input; selection and notices stay above the IME.
+        val flags = if (visible) 0 else FLAG_ALT_FOCUSABLE_IM
+        if (activeWindow.attributes.flags and FLAG_ALT_FOCUSABLE_IM != flags) {
+            activeWindow.setFlags(flags, FLAG_ALT_FOCUSABLE_IM)
+        }
     }
 
     private fun clearAssist() {
