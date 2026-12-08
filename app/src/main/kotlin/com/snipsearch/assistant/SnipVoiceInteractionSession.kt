@@ -64,6 +64,7 @@ class SnipVoiceInteractionSession(
     private val hideRunnable = Runnable { hide() }
 
     private val activityWatch = VisibleActivityWatch<ActivityId>()
+    private val orientationLock = SessionOrientationLock()
     private var visibleActivityCallback: VisibleActivityCallback? = null
 
     private var composeView: ComposeView? = null
@@ -126,6 +127,9 @@ class SnipVoiceInteractionSession(
             policy.delegatedPackage(),
         )
         overlayApproved = open
+        // onPrepareShow enabled the UI for an overlay, so the window exists. getWindow()
+        // throws while the UI is disabled.
+        if (open) window.window?.let(orientationLock::lock)
         if (open && currentTiming == null) {
             val timing = OcrTiming.start(invocationType)
             currentTiming = timing
@@ -181,6 +185,7 @@ class SnipVoiceInteractionSession(
     }
 
     override fun onHide() {
+        orientationLock.release()
         stopActivityWatch()
         showGeneration += 1
         mainHandler.removeCallbacks(timeoutRunnable)
@@ -196,6 +201,7 @@ class SnipVoiceInteractionSession(
     }
 
     override fun onDestroy() {
+        orientationLock.release()
         stopActivityWatch()
         showGeneration += 1
         mainHandler.removeCallbacksAndMessages(null)
