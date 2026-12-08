@@ -4,6 +4,7 @@ import android.app.Activity
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
 import androidx.annotation.VisibleForTesting
 
 /**
@@ -61,7 +62,16 @@ class TileCaptureActivity : Activity() {
         when (step) {
             TileCaptureGate.Step.NONE -> Unit
             TileCaptureGate.Step.AWAIT_FOCUS -> schedule(TileCaptureGate.FOCUS_TIMEOUT_MS)
-            TileCaptureGate.Step.SETTLE -> schedule(TileCaptureGate.SETTLE_MS)
+            TileCaptureGate.Step.SETTLE -> {
+                // Keep the window eligible for focus until the shade closes. Then exclude it
+                // from system-bar policy and release focus while remaining visible to Android
+                // for showSession()'s foreground check.
+                window.attributes = window.attributes.apply {
+                    alpha = 0f
+                    flags = flags or FLAG_NOT_FOCUSABLE
+                }
+                schedule(TileCaptureGate.SETTLE_MS)
+            }
             TileCaptureGate.Step.SHOW -> {
                 handler.removeCallbacks(deadline)
                 showOverlay()
