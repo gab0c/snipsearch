@@ -37,10 +37,16 @@
     <string name="setup_next">Next</string>
     <string name="setup_done">Done</string>
     <string name="setup_role_photo">Android’s Default digital assistant app page with SnipSearch selected</string>
-    <string name="setup_screen_note">SnipSearch can’t check this setting. When it is off, SnipSearch can’t see your screen.</string>
+    <string name="setup_screen_note">SnipSearch can’t check this setting. When it is off, SnipSearch shows how to turn it on.</string>
     <string name="setup_screen_photo">The “Use screen and app data” switch turned on, below the assistant choice</string>
     <string name="setup_tile_steps">Tap Add tile, then Add tile again in the dialog that opens.</string>
     <string name="setup_tile_photo">Android’s “Add tile to Quick Settings” dialog for SnipSearch</string>
     <string name="setup_open_illustration">A phone screen swiped up from its bottom-left corner, which opens SnipSearch</string>
     <string name="settings_open_setup">Open SnipSearch Setup</string>
+    <string name="screen_help_title">SnipSearch can’t see your screen</string>
+    <string name="screen_help_body">“Use screen and app data” is probably off. To turn it on:</string>
+    <string name="screen_help_step_open">Open the SnipSearch app.</string>
+    <string name="screen_help_step_choose">Scroll to the bottom and tap Choose digital assistant.</string>
+    <string name="screen_help_step_switch">Turn on “Use screen and app data”.</string>
+    <string name="screen_help_settings_photo">The bottom of SnipSearch’s settings, with Choose digital assistant above Open SnipSearch Setup</string>
 </resources>

@@ -126,7 +126,8 @@ class SessionControllerTest {
             screenshotAlreadyRequested = false,
         )
         assertEquals(SessionController.Ui.NOTICE_SCREEN_ACCESS_OFF, shown.ui)
-        assertEquals(SessionController.NOTICE_VISIBLE_MS, shown.hideAfterMs)
+        // The help stays until the user closes it or opens settings.
+        assertNull(shown.hideAfterMs)
         assertFalse(shown.requestCapture)
         assertFalse(shown.armCaptureTimeout)
         assertTrue(shown.cancelCaptureTimeout)
@@ -165,7 +166,7 @@ class SessionControllerTest {
         controller.onShow(InvocationRouter.INVOCATION_TYPE_GESTURE, screenshotAlreadyRequested = true)
         val timedOut = controller.onCaptureTimeout()
         assertEquals(SessionController.Ui.NOTICE_SCREEN_ACCESS_OFF, timedOut.ui)
-        assertEquals(SessionController.NOTICE_VISIBLE_MS, timedOut.hideAfterMs)
+        assertNull(timedOut.hideAfterMs)
         val again = controller.onCaptureTimeout()
         assertEquals(SessionController.Ui.UNCHANGED, again.ui)
         assertNull(again.hideAfterMs)

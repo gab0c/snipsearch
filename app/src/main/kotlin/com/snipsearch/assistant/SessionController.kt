@@ -179,13 +179,14 @@ class SessionController(
         return true
     }
 
+    /** The secure-window notice hides by itself; screen access help stays until the user acts. */
     private fun notice(ui: Ui): Effect {
         terminal = true
         waitingForCapture = false
         scrub()
         return Effect(
             ui = ui,
-            hideAfterMs = noticeVisibleMs,
+            hideAfterMs = if (ui == Ui.NOTICE_SECURE_WINDOW) noticeVisibleMs else null,
             cancelCaptureTimeout = true,
         )
     }
