@@ -9,7 +9,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.annotation.VisibleForTesting
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -26,6 +27,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -60,22 +62,14 @@ class PrivacySettingsActivity : ComponentActivity() {
                             Modifier.semantics { heading() },
                             style = MaterialTheme.typography.headlineMedium,
                         )
-                        Text(stringResource(R.string.privacy_smart))
-                        val strictState = stringResource(
-                            if (model.strict) R.string.privacy_strict_on else R.string.privacy_strict_off,
+                        Text(stringResource(R.string.privacy_intro))
+                        RetentionChoice(model)
+                        Text(
+                            stringResource(R.string.privacy_clear_heading),
+                            Modifier.padding(top = 8.dp).semantics { heading() },
+                            style = MaterialTheme.typography.titleLarge,
                         )
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .toggleable(model.strict, role = Role.Switch, onValueChange = model::changeStrict)
-                                .semantics { stateDescription = strictState },
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(stringResource(R.string.privacy_strict), Modifier.weight(1f).padding(end = 12.dp))
-                            Switch(model.strict, onCheckedChange = null)
-                        }
-                        if (!model.strict) IdleTimeoutField(model)
+                        Text(stringResource(R.string.privacy_clear_body))
                         val clearingMessage = stringResource(R.string.privacy_clearing)
                         val clearedMessage = stringResource(R.string.privacy_cleared)
                         val clearFailedMessage = stringResource(R.string.privacy_clear_failed)
@@ -124,13 +118,62 @@ class PrivacySettingsActivity : ComponentActivity() {
     }
 }
 
-/** The Smart timeout with a trailing checkmark that applies a valid, changed value once. */
+/**
+ * Keep for a while (the default) or clear every time, each explained beside its radio button.
+ * The idle time belongs to the first option, so it appears under it while it is chosen.
+ */
 @Composable
-private fun IdleTimeoutField(model: PrivacySettingsModel) {
+private fun RetentionChoice(model: PrivacySettingsModel) {
+    val title = stringResource(R.string.privacy_between_searches)
+    val chosen = stringResource(if (model.strict) R.string.privacy_strict else R.string.privacy_keep)
+    val groupState = stringResource(R.string.settings_group_selected, chosen)
+    val selectedState = stringResource(R.string.settings_selected)
+    val notSelectedState = stringResource(R.string.settings_not_selected)
+    Text(title, Modifier.padding(top = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+    Column(
+        Modifier.selectableGroup().semantics {
+            contentDescription = title
+            stateDescription = groupState
+        },
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        for (strict in listOf(false, true)) {
+            val selected = model.strict == strict
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .selectable(selected, role = Role.RadioButton, onClick = { model.changeStrict(strict) })
+                    .semantics { stateDescription = if (selected) selectedState else notSelectedState }
+                    .padding(vertical = 8.dp),
+            ) {
+                RadioButton(selected = selected, onClick = null)
+                Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        stringResource(if (strict) R.string.privacy_strict else R.string.privacy_keep),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        stringResource(if (strict) R.string.privacy_strict_body else R.string.privacy_keep_body),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (!strict && !model.strict) {
+                IdleTimeoutField(model, Modifier.padding(start = 48.dp))
+            }
+        }
+    }
+}
+
+/** The idle time with a trailing checkmark that applies a valid, changed value once. */
+@Composable
+private fun IdleTimeoutField(model: PrivacySettingsModel, modifier: Modifier = Modifier) {
     val valid = model.draftMinutes != null
     val fullLabel = stringResource(R.string.privacy_ttl)
     val invalidMessage = stringResource(R.string.privacy_ttl_invalid)
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(fullLabel, style = MaterialTheme.typography.titleSmall)
         OutlinedTextField(
             value = model.draft,
