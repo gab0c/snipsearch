@@ -72,11 +72,14 @@ class SnipVoiceInteractionSession(
     )
     private val timeoutRunnable = Runnable { apply(controller.onCaptureTimeout(), showGeneration) }
     private val hideRunnable = Runnable { hide() }
+    // Hides a closing overlay whose fade never finishes; cleared with the overlay.
+    private val exitFallback = Runnable { hide() }
 
     private val activityWatch = VisibleActivityWatch<ActivityId>()
     private val orientationLock = SessionOrientationLock()
     private var visibleActivityCallback: VisibleActivityCallback? = null
 
+    private var rootLayout: SessionRootLayout? = null
     private var composeView: ComposeView? = null
     private var sessionWindow: Window? = null
     private var searchResultsVisible = false
@@ -109,6 +112,7 @@ class SnipVoiceInteractionSession(
     override fun onCreateContentView(): View {
         val root = layoutInflater.inflate(R.layout.session_overlay, null)
         (root as SessionRootLayout).onUserInteraction = activityWatch::onUserInteraction
+        rootLayout = root
         root.setViewTreeLifecycleOwner(this)
         root.setViewTreeSavedStateRegistryOwner(this)
         composeView = root.findViewById(R.id.session_compose)
@@ -372,14 +376,15 @@ class SnipVoiceInteractionSession(
             return
         }
         motion.exit()
-        mainHandler.removeCallbacks(hideRunnable)
-        mainHandler.postDelayed(hideRunnable, EXIT_FALLBACK_MS)
+        rootLayout?.acceptsTouches = false
+        mainHandler.postDelayed(exitFallback, EXIT_FALLBACK_MS)
     }
 
     /** Back fades the overlay; a back swipe ducks its dim and border while it is in progress. */
     private fun registerBack() {
-        if (backDispatcher != null) return
         val dispatcher = window?.onBackInvokedDispatcher ?: return
+        if (backDispatcher === dispatcher) return
+        unregisterBack()
         dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback)
         backDispatcher = dispatcher
     }
@@ -443,6 +448,8 @@ class SnipVoiceInteractionSession(
         ocrRunner.cancelActiveScan()
         fullScreenScanId.longValue = 0L
         unregisterBack()
+        mainHandler.removeCallbacks(exitFallback)
+        rootLayout?.acceptsTouches = true
         composeView?.let {
             it.visibility = View.GONE
             it.disposeComposition()

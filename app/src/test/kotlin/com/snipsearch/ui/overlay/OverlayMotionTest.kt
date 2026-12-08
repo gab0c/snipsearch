@@ -39,5 +39,10 @@ class OverlayMotionTest {
         motion.exit()
         assertTrue(motion.exiting)
         assertEquals(ducked, motion.emphasisTarget)
+        // A second swipe during the fade changes nothing.
+        motion.onBackCancelled()
+        motion.onBackStarted()
+        motion.onBackProgressed(0.1f)
+        assertEquals(ducked, motion.emphasisTarget)
     }
 }

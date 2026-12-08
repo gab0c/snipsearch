@@ -35,17 +35,20 @@ internal class OverlayMotion {
     var backProgress by mutableFloatStateOf(0f)
         private set
 
+    // Once the overlay is fading out, a further swipe changes nothing.
     fun onBackStarted() {
+        if (exiting) return
         backActive = true
         backProgress = 0f
     }
 
     fun onBackProgressed(progress: Float) {
-        if (backActive) backProgress = progress.coerceIn(0f, 1f)
+        if (backActive && !exiting) backProgress = progress.coerceIn(0f, 1f)
     }
 
     /** The swipe was abandoned: the dim and border come back. */
     fun onBackCancelled() {
+        if (exiting) return
         backActive = false
         backProgress = 0f
     }
