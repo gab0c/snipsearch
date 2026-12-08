@@ -1,6 +1,7 @@
 package com.snipsearch.assistant
 
 import android.os.Looper
+import android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -65,9 +66,14 @@ class TileCaptureActivityTest {
     @Test
     fun showsOnceAfterFocusAndTheSettleDelay() {
         val controller = resumed()
+        val window = controller.get().window
+        assertEquals(1f, window.attributes.alpha, 0f)
+        assertEquals(0, window.attributes.flags and FLAG_NOT_FOCUSABLE)
         idle(500)
         controller.focused()
 
+        assertEquals(0f, window.attributes.alpha, 0f)
+        assertEquals(FLAG_NOT_FOCUSABLE, window.attributes.flags and FLAG_NOT_FOCUSABLE)
         idle(TileCaptureGate.SETTLE_MS - 1)
         assertEquals(0, shows)
 
