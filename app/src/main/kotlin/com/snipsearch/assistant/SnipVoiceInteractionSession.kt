@@ -13,6 +13,7 @@ import android.service.voice.VoiceInteractionSession
 import android.util.Log
 import android.view.Display
 import android.view.View
+import android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
 import android.widget.TextView
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
@@ -129,7 +130,11 @@ class SnipVoiceInteractionSession(
         overlayApproved = open
         // onPrepareShow enabled the UI for an overlay, so the window exists. getWindow()
         // throws while the UI is disabled.
-        if (open) window.window?.let(orientationLock::lock)
+        if (open) window.window?.let {
+            orientationLock.lock(it)
+            // Keep the previous app's dismissing keyboard behind the frozen selection screen.
+            it.addFlags(FLAG_ALT_FOCUSABLE_IM)
+        }
         if (open && currentTiming == null) {
             val timing = OcrTiming.start(invocationType)
             currentTiming = timing
@@ -295,6 +300,13 @@ class SnipVoiceInteractionSession(
                             fullScreenScanId = fullScreenScanId.longValue,
                             timing = currentTiming,
                             onUserInteraction = activityWatch::onUserInteraction,
+                            onSearchResultsVisibilityChanged = { visible ->
+                                // Result pages must still be able to open the keyboard for text input.
+                                window.window?.setFlags(
+                                    if (visible) 0 else FLAG_ALT_FOCUSABLE_IM,
+                                    FLAG_ALT_FOCUSABLE_IM,
+                                )
+                            },
                         )
                     }
                 }
