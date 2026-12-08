@@ -1,0 +1,65 @@
+name: Reproducible build
+
+# Two full release builds take too long for every pull request, so this runs after each
+# merge to main, weekly to catch toolchain drift, on demand, and as a gate in release.yml.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      unsigned-artifact:
+        description: Artifact of unsigned APKs and SHA256SUMS that must match the clean builds
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    name: Build release twice and compare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      # Same conditions as the release build: freshly downloaded, verified dependencies.
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-disabled: true
+
+      - name: Build twice in different directories and compare APK hashes
+        shell: bash
+        run: scripts/check-reproducible-release.sh | tee "$RUNNER_TEMP/clean-build.log"
+
+      # release.yml signs the APKs from its own build, so they must match the clean builds too.
+      - name: Download the APKs to be signed
+        if: inputs.unsigned-artifact != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.unsigned-artifact }}
+          path: ${{ runner.temp }}/unsigned
+
+      - name: Compare the APKs to be signed with the clean builds
+        if: inputs.unsigned-artifact != ''
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          grep -E '  app-.+-release-unsigned\.apk$' clean-build.log | sort -k2 > clean.sha256
+          sed -E 's/snipsearch-.+-(arm64-v8a|x86_64|universal)-unsigned\.apk$/app-\1-release-unsigned.apk/' \
+            unsigned/SHA256SUMS | sort -k2 > to-sign.sha256
+          test -s clean.sha256
+          diff clean.sha256 to-sign.sha256

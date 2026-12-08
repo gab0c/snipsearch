@@ -61,6 +61,9 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            // AGP would embed the git revision, or an error marker when built from a git worktree
+            // or source archive, so the APK bytes would depend on how the source was checked out.
+            vcsInfo.include = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",

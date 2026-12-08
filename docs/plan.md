@@ -407,6 +407,8 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            // Keep the APK independent of the checkout type (clone, worktree, source archive)
+            vcsInfo.include = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -448,7 +450,8 @@ All GitHub Actions MUST be pinned to full 40-character commit SHAs with top-leve
    - Runs GitHub CodeQL (`java-kotlin` security-extended suite).
 3. **`release.yml` (Tag Push `v*` — Protected `release` Environment):**
    - **Job 1 (`build-unsigned`):** Runs in a clean runner with zero secrets. Builds deterministic unsigned release APKs (`arm64-v8a`, `x86_64`, `universal`) and uploads them with their SHA-256 hashes.
-   - **Job 2 (`sign-and-attest`):** Runs inside the protected GitHub Environment `release` (restricted to `refs/tags/v*` tags).
+   - **Reproducibility gate (`reproducibility`):** Calls `reproducible-build.yml` with zero secrets after Job 1. It builds the tag in two clean clones at different paths, on a separate runner, and fails unless every unsigned APK hash matches across both clean builds and Job 1's `unsigned-apks` artifact. The same workflow also runs after each merge to `main` and weekly.
+   - **Job 2 (`sign-and-attest`):** Runs inside the protected GitHub Environment `release` (restricted to `refs/tags/v*` tags) after both jobs above pass.
      - Decodes the release keystore from environment secrets into `/dev/shm` (`tmpfs`), signs APKs with `apksigner sign --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false --alignment-preserved true`, and immediately shreds the keystore file. `--alignment-preserved true` is required: without it `apksigner` re-aligns zip entries and the `apksigcopier compare` step below fails.
      - Verifies reproducibility using `apksigcopier compare` against the unsigned APK from Job 1.
      - Generates SLSA v1.0 build provenance attestations via `actions/attest-build-provenance`.
