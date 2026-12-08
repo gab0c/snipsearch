@@ -2,6 +2,7 @@ package com.snipsearch.ui.settings
 
 import android.app.role.RoleManager
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
@@ -9,6 +10,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
@@ -16,7 +18,12 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -29,21 +36,22 @@ import com.snipsearch.R
 import com.snipsearch.search.BuiltInProviders
 import com.snipsearch.search.SearchProviderConfig
 import com.snipsearch.storage.ProviderSelectionStore
+import com.snipsearch.storage.SetupStore
 import com.snipsearch.ui.theme.SnipTheme
 
 class SettingsActivity : ComponentActivity() {
-    internal var assistantEnabled by mutableStateOf(false)
-        private set
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val store = ProviderSelectionStore(this)
-        // Read the role before the first frame so it never shows a stale status.
-        refreshAssistantStatus()
+        val setup = SetupStore(this)
+        // A fresh launch shows setup the first time, and whenever SnipSearch is not the assistant.
+        if (savedInstanceState == null && (!setup.setupShown || !isAssistantRoleHeld())) openSetup()
         setContent {
             var textId by remember { mutableStateOf(store.textProvider.id) }
             var visualId by remember { mutableStateOf(store.visualProvider.id) }
+            // Read once per launch, so the row stays in place after the user adds the tile here.
+            val offerTile = rememberSaveable { !setup.tileAdded }
             SnipTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     Column(
@@ -52,7 +60,6 @@ class SettingsActivity : ComponentActivity() {
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Text(stringResource(R.string.app_name), modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
-                        AssistantSetupCard(assistantEnabled, onOpenAssistantSettings = ::openAssistantSettings)
                         OutlinedButton(
                             onClick = { startActivity(Intent(this@SettingsActivity, PrivacySettingsActivity::class.java)) },
                             modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
@@ -82,35 +89,71 @@ class SettingsActivity : ComponentActivity() {
                             Text(store.visualProvider.displayName)
                             Text(stringResource(R.string.settings_visual_scope), style = MaterialTheme.typography.bodySmall)
                         }
-
+                        if (offerTile) AddTileRow()
+                        Spacer(Modifier.height(12.dp))
+                        OpensElsewhereButton(R.string.settings_assistant_button, onClick = ::openAssistantSettings)
+                        OpensElsewhereButton(R.string.settings_open_setup, onClick = ::openSetup)
                     }
                 }
             }
         }
     }
 
-    override fun onResume() {
-        super.onResume()
-        refreshAssistantStatus()
-    }
+    internal fun openAssistantSettings() = openAssistantSettingsOrExplain()
 
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) refreshAssistantStatus()
-    }
+    private fun openSetup() = startActivity(Intent(this, SetupActivity::class.java))
+}
 
-    private fun refreshAssistantStatus() {
-        assistantEnabled = try {
-            getSystemService(RoleManager::class.java)?.let {
-                it.isRoleAvailable(RoleManager.ROLE_ASSISTANT) && it.isRoleHeld(RoleManager.ROLE_ASSISTANT)
-            } == true
-        } catch (_: RuntimeException) { false }
-    }
-
-    internal fun openAssistantSettings() {
-        if (!launchSettings(::startActivity)) {
-            Toast.makeText(this, R.string.settings_assistant_unavailable, Toast.LENGTH_SHORT).show()
+/** Offers the Quick Settings tile: the explanation on the left, the request on the right. */
+@Composable
+private fun AddTileRow() {
+    val context = LocalContext.current
+    var tile by rememberSaveable { mutableStateOf(TileStatus.Idle) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            stringResource(R.string.setup_tile_title),
+            Modifier.semantics { heading() },
+            style = MaterialTheme.typography.titleLarge,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.setup_tile_body), Modifier.weight(1f).padding(end = 16.dp))
+            if (tile.canRequest) {
+                OutlinedButton(
+                    onClick = { requestQuickSettingsTile(context) { tile = it } },
+                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                ) { Text(stringResource(R.string.setup_tile_button)) }
+            } else if (tile.inQuickSettings) {
+                Icon(
+                    painterResource(R.drawable.ic_check),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
         }
+        tile.message?.let {
+            Text(
+                stringResource(it),
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
+}
+
+/** A full-width button whose northeast arrow says it leaves this screen. */
+@Composable
+internal fun OpensElsewhereButton(@StringRes label: Int, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    OutlinedButton(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
+    ) {
+        Text(stringResource(label))
+        Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+        Icon(
+            painterResource(R.drawable.ic_north_east),
+            contentDescription = null,
+            modifier = Modifier.size(ButtonDefaults.IconSize),
+        )
     }
 }
 
@@ -168,4 +211,18 @@ internal fun launchSettings(launch: (Intent) -> Unit): Boolean {
         }
     }
     return false
+}
+
+/** Whether SnipSearch holds the assistant role. */
+internal fun Context.isAssistantRoleHeld(): Boolean = try {
+    getSystemService(RoleManager::class.java)?.let {
+        it.isRoleAvailable(RoleManager.ROLE_ASSISTANT) && it.isRoleHeld(RoleManager.ROLE_ASSISTANT)
+    } == true
+} catch (_: RuntimeException) { false }
+
+/** Opens the system assistant settings, or says where to find them. */
+internal fun Context.openAssistantSettingsOrExplain() {
+    if (!launchSettings(::startActivity)) {
+        Toast.makeText(this, R.string.settings_assistant_unavailable, Toast.LENGTH_SHORT).show()
+    }
 }

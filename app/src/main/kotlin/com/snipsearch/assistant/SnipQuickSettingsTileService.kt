@@ -8,6 +8,7 @@ import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.service.voice.VoiceInteractionService
 import com.snipsearch.R
+import com.snipsearch.storage.SetupStore
 
 /**
  * Opens the overlay when SnipSearch is the assistant.
@@ -17,8 +18,21 @@ import com.snipsearch.R
  * starts a session from the background.
  */
 class SnipQuickSettingsTileService : TileService() {
+    // Settings offers the tile until System UI reports it in Quick Settings.
+    override fun onTileAdded() {
+        super.onTileAdded()
+        SetupStore(this).tileAdded = true
+    }
+
+    override fun onTileRemoved() {
+        super.onTileRemoved()
+        SetupStore(this).tileAdded = false
+    }
+
     override fun onStartListening() {
         super.onStartListening()
+        // Also covers a tile added before SnipSearch recorded it.
+        SetupStore(this).tileAdded = true
         val tile = qsTile ?: return
         val active = isAssistantActive()
         tile.state = if (active) Tile.STATE_INACTIVE else Tile.STATE_UNAVAILABLE

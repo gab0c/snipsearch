@@ -7,6 +7,7 @@ import android.content.ContextWrapper
 import android.graphics.drawable.Icon
 import android.os.Looper
 import com.snipsearch.assistant.SnipQuickSettingsTileService
+import com.snipsearch.storage.SetupStore
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -26,8 +27,8 @@ import java.util.function.Consumer
 @RunWith(RobolectricTestRunner::class)
 @ConscryptMode(ConscryptMode.Mode.OFF)
 @LooperMode(LooperMode.Mode.PAUSED)
-@Config(shadows = [AssistantSetupCardTest.TileRequestShadow::class])
-class AssistantSetupCardTest {
+@Config(shadows = [QuickSettingsTileTest.TileRequestShadow::class])
+class QuickSettingsTileTest {
     private val context: Context = RuntimeEnvironment.getApplication()
 
     @After fun reset() {
@@ -57,11 +58,14 @@ class AssistantSetupCardTest {
             StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_NOT_ADDED to TileStatus.Idle,
         )) {
             TileRequestShadow.answer = result
+            SetupStore(context).tileAdded = false
             val reported = mutableListOf<TileStatus>()
             requestQuickSettingsTile(context) { reported += it }
             assertTrue("reported before the main thread ran", reported.isEmpty())
             shadowOf(Looper.getMainLooper()).idle()
             assertEquals(listOf(status), reported)
+            // Settings stops offering a tile System UI reports in Quick Settings.
+            assertEquals("result $result", status.inQuickSettings, SetupStore(context).tileAdded)
         }
         val tile = ComponentName(context, SnipQuickSettingsTileService::class.java)
         assertEquals(List(3) { tile to "SnipSearch" }, TileRequestShadow.requests)
