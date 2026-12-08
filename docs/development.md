@@ -122,13 +122,16 @@ On Fedora, run `emulator -accel-check` before troubleshooting a failed boot. If 
 
 For a smoke test, choose SnipSearch as the default digital assistant, open a screen with selectable text, and invoke the overlay with a bottom-corner swipe in gesture navigation or a Home long-press in three-button navigation. Try selecting text and adjusting a crop. Add the SnipSearch Quick Settings tile and open the overlay from the tile as well.
 
-## Send a debug APK for GrapheneOS testing
+## Send a test APK to a GrapheneOS phone
 
-Build from the revision under test and verify the universal APK before sharing it.
+Send the `dogfood` build, not the debug build. GrapheneOS disables the JIT, and ART only verifies a debuggable app, so a debug build runs interpreted and the whole app stutters. The `dogfood` build runs the minified release code, is not debuggable, and is signed with the workstation debug keystore, so it installs over a debug build and keeps its settings. Keep debug builds for the debugger, instrumentation, and the text suite.
+
+Build from the revision under test and verify the APK before sharing it.
 
 ```bash
-./gradlew --dependency-verification strict assembleDebug
-apk=app/build/outputs/apk/debug/app-universal-debug.apk
+source scripts/with-android-env.sh   # SDK path and the workstation debug keystore
+./gradlew --dependency-verification strict assembleDogfood
+apk=app/build/outputs/apk/dogfood/app-arm64-v8a-dogfood.apk
 "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify "$apk"
 git rev-parse HEAD
 sha256sum "$apk"
@@ -136,4 +139,4 @@ sha256sum "$apk"
 
 Send the APK as a file attachment with the commit ID, SHA-256, and the behavior to check on the phone. In T3 Code, a chat attachment transfers the file to the mobile client. A desktop workspace path can be inaccessible from the phone.
 
-For subsequent test builds, keep using the same debug keystore so Android can install updates over the previous build. Debug and release builds both use `com.snipsearch` and have different signing keys. Local release builds produce unsigned APKs. The protected release workflow handles release signing.
+For subsequent test builds, keep using the same debug keystore so Android can install updates over the previous build. Debug, dogfood, and release builds all use `com.snipsearch`; debug and dogfood share the debug key, and release builds use a different one. Local release builds produce unsigned APKs. The protected release workflow handles release signing.

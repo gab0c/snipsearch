@@ -69,6 +69,13 @@ android {
                 "proguard-rules.pro",
             )
         }
+        // Release code for phone testing. GrapheneOS disables the JIT and ART only verifies a
+        // debuggable app, so a debug build runs interpreted and stutters. The debug key lets this
+        // build install over a debug build; it is never a release.
+        create("dogfood") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+        }
     }
 
     lint {
