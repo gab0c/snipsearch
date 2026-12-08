@@ -91,15 +91,13 @@ class SettingsActivity : ComponentActivity() {
                         }
                         if (offerTile) AddTileRow()
                         Spacer(Modifier.height(12.dp))
-                        OpensElsewhereButton(R.string.settings_assistant_button, onClick = ::openAssistantSettings)
+                        OpensElsewhereButton(R.string.settings_assistant_button, onClick = ::openAssistantSettingsOrExplain)
                         OpensElsewhereButton(R.string.settings_open_setup, onClick = ::openSetup)
                     }
                 }
             }
         }
     }
-
-    internal fun openAssistantSettings() = openAssistantSettingsOrExplain()
 
     private fun openSetup() = startActivity(Intent(this, SetupActivity::class.java))
 }

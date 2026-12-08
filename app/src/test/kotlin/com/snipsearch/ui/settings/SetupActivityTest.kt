@@ -82,7 +82,9 @@ class SetupActivityTest {
                 app.getString(R.string.setup_tile_already_added),
             )
             assertTrue(nodes.any { it.description == app.getString(R.string.setup_tile_photo) })
-            assertFalse(app.getString(R.string.setup_tile_button) in nodes.mapNotNull { it.label })
+            for (hidden in listOf(R.string.setup_tile_button, R.string.setup_tile_steps)) {
+                assertFalse(app.getString(hidden) in nodes.mapNotNull { it.label })
+            }
 
             nodes.click(app.getString(R.string.setup_next))
             controller.recreate()

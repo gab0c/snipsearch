@@ -141,11 +141,12 @@ private fun ColumnScope.ScreenDataSlide(onOpenAssistantSettings: () -> Unit) {
 private fun ColumnScope.TileSlide() {
     val context = LocalContext.current
     // Already seen in Quick Settings: nothing to add.
-    val known = remember { SetupStore(context).tileAdded }
-    var tile by rememberSaveable { mutableStateOf(if (known) TileStatus.AlreadyAdded else TileStatus.Idle) }
+    var tile by rememberSaveable {
+        mutableStateOf(if (SetupStore(context).tileAdded) TileStatus.AlreadyAdded else TileStatus.Idle)
+    }
     ReferencePhoto(R.drawable.setup_tile_dialog, AddTileButton, R.string.setup_tile_photo, framed = false)
     Text(stringResource(R.string.setup_tile_body))
-    Text(stringResource(R.string.setup_tile_steps))
+    if (tile.canRequest) Text(stringResource(R.string.setup_tile_steps))
     tile.message?.let {
         Text(
             stringResource(it),

@@ -32,11 +32,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import com.snipsearch.R
 import com.snipsearch.storage.SetupStore
@@ -84,12 +84,17 @@ class SetupActivity : ComponentActivity() {
 @Composable
 private fun SetupSlideshow(roleHeld: Boolean, onOpenAssistantSettings: () -> Unit, onFinish: () -> Unit) {
     val slides = SetupSlide.entries
-    // The requested slide is the saved state; the pager follows it and reports swipes back.
+    // The requested slide is the saved state. The pager scrolls to each request, even back to a
+    // slide it has partly left, and once it comes to rest, its slide becomes the request.
     var page by rememberSaveable { mutableIntStateOf(0) }
     val pager = remember { PagerState(currentPage = page) { slides.size } }
-    LaunchedEffect(page) { if (pager.currentPage != page) pager.animateScrollToPage(page) }
-    LaunchedEffect(pager.settledPage) { page = pager.settledPage }
-    BackHandler(enabled = page > 0) { page -= 1 }
+    LaunchedEffect(page) { pager.animateScrollToPage(page) }
+    LaunchedEffect(pager) {
+        snapshotFlow { pager.isScrollInProgress to pager.settledPage }
+            .collect { (scrolling, settled) -> if (!scrolling) page = settled }
+    }
+    val go = { to: Int -> page = to.coerceIn(0, slides.lastIndex) }
+    BackHandler(enabled = page > 0) { go(page - 1) }
     val last = page == slides.lastIndex
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth()) { index ->
@@ -100,23 +105,23 @@ private fun SetupSlideshow(roleHeld: Boolean, onOpenAssistantSettings: () -> Uni
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TextButton(
-                onClick = { if (page == 0) onFinish() else page -= 1 },
+                onClick = { if (page == 0) onFinish() else go(page - 1) },
                 modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
             ) { Text(stringResource(if (page == 0) R.string.setup_skip else R.string.setup_back)) }
             PageDots(page, slides.size, Modifier.weight(1f))
             Button(
-                onClick = { if (last) onFinish() else page += 1 },
+                onClick = { if (page == slides.lastIndex) onFinish() else go(page + 1) },
                 modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
             ) { Text(stringResource(if (last) R.string.setup_done else R.string.setup_next)) }
         }
     }
 }
 
+/** Decorative: each slide already states its step. */
 @Composable
 private fun PageDots(current: Int, count: Int, modifier: Modifier = Modifier) {
-    val description = stringResource(R.string.setup_step_counter, current + 1, count)
     Row(
-        modifier.clearAndSetSemantics { contentDescription = description },
+        modifier.clearAndSetSemantics {},
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
     ) {
         repeat(count) { index ->
