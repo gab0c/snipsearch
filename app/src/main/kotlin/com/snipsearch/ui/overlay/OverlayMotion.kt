@@ -1,0 +1,102 @@
+package com.snipsearch.ui.overlay
+
+import android.provider.Settings
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+
+/**
+ * Entrance, exit and back-swipe state for one overlay. The session drives it from window
+ * callbacks; [OverlayMotionHost] turns it into the overlay's opacity and the strength of its dim
+ * and border glow.
+ */
+internal class OverlayMotion {
+    /** Set once the overlay should fade out; the host then calls its `onExited`. */
+    var exiting by mutableStateOf(false)
+        private set
+    /** A back swipe is in progress. */
+    var backActive by mutableStateOf(false)
+        private set
+    /** How far the back swipe has gone, from 0 to 1. */
+    var backProgress by mutableFloatStateOf(0f)
+        private set
+
+    fun onBackStarted() {
+        backActive = true
+        backProgress = 0f
+    }
+
+    fun onBackProgressed(progress: Float) {
+        if (backActive) backProgress = progress.coerceIn(0f, 1f)
+    }
+
+    /** The swipe was abandoned: the dim and border come back. */
+    fun onBackCancelled() {
+        backActive = false
+        backProgress = 0f
+    }
+
+    /** Fades out from the current state, keeping a back swipe's duck while it fades. */
+    fun exit() {
+        exiting = true
+    }
+
+    /** How strongly the dim and border show, from [MIN_EMPHASIS] at a full back swipe to 1. */
+    val emphasisTarget: Float
+        get() = if (backActive) 1f - (1f - MIN_EMPHASIS) * backProgress else 1f
+
+    companion object {
+        const val FADE_IN_MILLIS = 220
+        const val FADE_OUT_MILLIS = 180
+        const val DUCK_RETURN_MILLIS = 200
+        const val MIN_EMPHASIS = 0.3f
+    }
+}
+
+/**
+ * Fades [content] in when it first composes and out once [motion] exits, then calls [onExited].
+ * The content receives its fading modifier and the current dim and border emphasis, read at draw
+ * time so a back swipe redraws without recomposing. With animations off, nothing fades.
+ */
+@Composable
+internal fun OverlayMotionHost(
+    motion: OverlayMotion,
+    onExited: () -> Unit,
+    content: @Composable (modifier: Modifier, emphasis: () -> Float) -> Unit,
+) {
+    val context = LocalContext.current
+    val animate = remember(context) {
+        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
+    }
+    val exited by rememberUpdatedState(onExited)
+    val presence = remember { Animatable(if (animate) 0f else 1f) }
+    LaunchedEffect(motion.exiting) {
+        if (motion.exiting) {
+            if (animate) presence.animateTo(0f, tween(OverlayMotion.FADE_OUT_MILLIS, easing = FastOutLinearInEasing))
+            exited()
+        } else if (animate) {
+            presence.animateTo(1f, tween(OverlayMotion.FADE_IN_MILLIS, easing = LinearOutSlowInEasing))
+        }
+    }
+    // The swipe drives the duck directly; letting go without going back eases it back.
+    val emphasis by animateFloatAsState(
+        motion.emphasisTarget,
+        if (motion.backActive || !animate) snap() else tween(OverlayMotion.DUCK_RETURN_MILLIS),
+        label = "overlayEmphasis",
+    )
+    content(Modifier.graphicsLayer { alpha = presence.value }) { emphasis }
+}

@@ -17,6 +17,9 @@ import android.view.Window
 import android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
 import android.widget.TextView
 import android.widget.Toast
+import android.window.BackEvent
+import android.window.OnBackAnimationCallback
+import android.window.OnBackInvokedDispatcher
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
@@ -34,6 +37,8 @@ import com.snipsearch.extraction.OcrTiming
 import com.snipsearch.extraction.ocr.OcrCoordinator
 import com.snipsearch.extraction.ocr.SessionOcrRunner
 import com.snipsearch.security.SessionMemory
+import com.snipsearch.ui.overlay.OverlayMotion
+import com.snipsearch.ui.overlay.OverlayMotionHost
 import com.snipsearch.ui.overlay.OverlayScreen
 import com.snipsearch.ui.settings.ScreenAccessHelp
 import com.snipsearch.ui.settings.launchSettings
@@ -84,6 +89,15 @@ class SnipVoiceInteractionSession(
     private var showGeneration = 0
     private var overlayApproved = false
     private var currentTiming: OcrTiming? = null
+    // One per overlay composition; replaced when the overlay is cleared.
+    private var motion = OverlayMotion()
+    private var backDispatcher: OnBackInvokedDispatcher? = null
+    private val backCallback = object : OnBackAnimationCallback {
+        override fun onBackStarted(backEvent: BackEvent) = motion.onBackStarted()
+        override fun onBackProgressed(backEvent: BackEvent) = motion.onBackProgressed(backEvent.progress)
+        override fun onBackCancelled() = motion.onBackCancelled()
+        override fun onBackInvoked() = closeOverlay()
+    }
 
     init {
         stateRegistry.performAttach()
@@ -289,27 +303,34 @@ class SnipVoiceInteractionSession(
             }
             overlayScreenshot.value = screenshot
             view.visibility = View.VISIBLE
+            registerBack()
+            val overlayMotion = motion
             view.setContent {
                 val launchContext = remember(view.context) { SessionActivityContext(view.context, ::hide) }
                 CompositionLocalProvider(LocalContext provides launchContext) {
                     SnipTheme {
-                        OverlayScreen(
-                            screenshot = overlayScreenshot.value,
-                            assistStructures = overlayAssist.value,
-                            onScreenshotConsumed = {
-                                ocrRunner.cancelActiveScan()
-                                fullScreenScanId.longValue = 0L
-                                overlayScreenshot.value = null
-                                memory.scrub()
-                            },
-                            onDismiss = ::hide,
-                            displayId = view.display?.displayId ?: Display.DEFAULT_DISPLAY,
-                            ocrRunner = ocrRunner,
-                            fullScreenScanId = fullScreenScanId.longValue,
-                            timing = currentTiming,
-                            onUserInteraction = activityWatch::onUserInteraction,
-                            onSearchResultsVisibilityChanged = ::setSearchResultsVisible,
-                        )
+                        OverlayMotionHost(overlayMotion, onExited = ::hide) { fade, emphasis ->
+                            OverlayScreen(
+                                screenshot = overlayScreenshot.value,
+                                assistStructures = overlayAssist.value,
+                                onScreenshotConsumed = {
+                                    ocrRunner.cancelActiveScan()
+                                    fullScreenScanId.longValue = 0L
+                                    overlayScreenshot.value = null
+                                    memory.scrub()
+                                },
+                                onDismiss = ::hide,
+                                modifier = fade,
+                                displayId = view.display?.displayId ?: Display.DEFAULT_DISPLAY,
+                                ocrRunner = ocrRunner,
+                                fullScreenScanId = fullScreenScanId.longValue,
+                                timing = currentTiming,
+                                onUserInteraction = activityWatch::onUserInteraction,
+                                onSearchResultsVisibilityChanged = ::setSearchResultsVisible,
+                                onClose = ::closeOverlay,
+                                emphasis = emphasis,
+                            )
+                        }
                     }
                 }
             }
@@ -338,6 +359,34 @@ class SnipVoiceInteractionSession(
                 )
             }
         }
+    }
+
+    /**
+     * Close and Back fade the overlay out before hiding. Launching another app still hides at
+     * once, so the overlay never sits over it. The fallback hides even if no frame runs.
+     */
+    private fun closeOverlay() {
+        if (motion.exiting) return
+        if (composeView?.visibility != View.VISIBLE) {
+            hide()
+            return
+        }
+        motion.exit()
+        mainHandler.removeCallbacks(hideRunnable)
+        mainHandler.postDelayed(hideRunnable, EXIT_FALLBACK_MS)
+    }
+
+    /** Back fades the overlay; a back swipe ducks its dim and border while it is in progress. */
+    private fun registerBack() {
+        if (backDispatcher != null) return
+        val dispatcher = window?.onBackInvokedDispatcher ?: return
+        dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback)
+        backDispatcher = dispatcher
+    }
+
+    private fun unregisterBack() {
+        backDispatcher?.unregisterOnBackInvokedCallback(backCallback)
+        backDispatcher = null
     }
 
     private fun showNotice(message: Int) {
@@ -393,10 +442,12 @@ class SnipVoiceInteractionSession(
     private fun clearOverlay() {
         ocrRunner.cancelActiveScan()
         fullScreenScanId.longValue = 0L
+        unregisterBack()
         composeView?.let {
             it.visibility = View.GONE
             it.disposeComposition()
         }
+        motion = OverlayMotion()
         overlayScreenshot.value = null
         setSearchResultsVisible(false)
     }
@@ -420,5 +471,8 @@ class SnipVoiceInteractionSession(
         private const val TAG = "SnipSession"
 
         private const val CAPTURE_FLAGS = SnipVoiceInteractionService.CAPTURE_FLAGS
+
+        // Longer than the fade, for a window that stops drawing before it ends.
+        private const val EXIT_FALLBACK_MS = OverlayMotion.FADE_OUT_MILLIS + 300L
     }
 }
