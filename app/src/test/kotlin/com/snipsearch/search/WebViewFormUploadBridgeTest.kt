@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import android.webkit.WebResourceError
-import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -31,21 +30,31 @@ class WebViewFormUploadBridgeTest {
     private val origin = "https://lens.google.com"
     private val endpoint = "https://lens.google.com/v3/upload"
 
-    private fun immediateCookieManager(strict: () -> Boolean = { false }): CookieSessionManager {
-        var lastUse = 1_000L
+    /** Defaults complete both backend callbacks inline on a jar used 500 ms ago. */
+    private fun cookieManager(
+        onRemove: (done: () -> Unit) -> Unit = { it() },
+        onSeed: (done: (Boolean) -> Unit) -> Unit = { it(true) },
+        strict: () -> Boolean = { false },
+        ttlMillis: Long = 30 * 60_000L,
+        initialLastUse: Long = 1_000L,
+        now: () -> Long = { 1_500L },
+    ): CookieSessionManager {
+        var lastUse = initialLastUse
         return CookieSessionManager(
             backend = object : CookieSessionManager.Backend {
-                override fun remove(done: () -> Unit) = done()
-                override fun seed(origin: String, done: (Boolean) -> Unit) = done(true)
+                override fun remove(done: () -> Unit) = onRemove(done)
+                override fun seed(origin: String, done: (Boolean) -> Unit) = onSeed(done)
                 override fun clearStorage() {}
             },
             strict = strict,
-            ttlMillis = { 30 * 60_000L },
+            ttlMillis = { ttlMillis },
             readLastUse = { lastUse },
             writeLastUse = { lastUse = it },
-            now = { 1_500L },
+            now = now,
         )
     }
+
+    private fun immediateCookieManager(strict: () -> Boolean = { false }) = cookieManager(strict = strict)
 
     @Test
     fun warmHardensWebViewLoadsNothingAndBlocksRequestsUntilExplicitSubmit() {
@@ -521,12 +530,7 @@ class WebViewFormUploadBridgeTest {
 
     @Test fun refusedSeedScrubsPayloadAndCannotReplayOnStrictHide() {
         val callbacks = ArrayDeque<(Boolean) -> Unit>()
-        var last = 1000L
-        val manager = CookieSessionManager(object : CookieSessionManager.Backend {
-            override fun remove(done: () -> Unit) = done()
-            override fun clearStorage() {}
-            override fun seed(origin: String, done: (Boolean) -> Unit) { callbacks.add(done) }
-        }, { true }, { 60000L }, { last }, { last = it }, { 1500L })
+        val manager = cookieManager(onSeed = callbacks::addLast, strict = { true }, ttlMillis = 60_000L)
         val bytes = byteArrayOf(1, 2, 3)
         val bridge = WebViewFormUploadBridge(context, isNetworkAvailable = { true }, cookieSessionManager = { manager },
             imageEncoder = UploadImageEncoder { _, _, format, _ -> UploadEncodedImage(bytes, format, 8, 8) })
@@ -606,39 +610,11 @@ class WebViewFormUploadBridgeTest {
         return match!!.groupValues[1].replace("\\/", "/")
     }
 
-    private fun request(
-        url: String,
-        method: String,
-        mainFrame: Boolean,
-        gesture: Boolean = false,
-        headers: Map<String, String> = emptyMap(),
-        redirect: Boolean = false,
-    ): WebResourceRequest = object : WebResourceRequest {
-        override fun getUrl(): Uri = Uri.parse(url)
-        override fun isForMainFrame(): Boolean = mainFrame
-        override fun isRedirect(): Boolean = redirect
-        override fun hasGesture(): Boolean = gesture
-        override fun getMethod(): String = method
-        override fun getRequestHeaders(): Map<String, String> = headers
-    }
-
     @Test
     fun submitDefersDispatchAndBlocksInterceptUntilCookieAuthorizationCompletes() {
         val pendingRemove = ArrayDeque<() -> Unit>()
         val pendingSeed = ArrayDeque<(Boolean) -> Unit>()
-        var lastUse = 1_000L
-        val manager = CookieSessionManager(
-            backend = object : CookieSessionManager.Backend {
-                override fun remove(done: () -> Unit) { pendingRemove.addLast(done) }
-                override fun seed(origin: String, done: (Boolean) -> Unit) { pendingSeed.addLast(done) }
-                override fun clearStorage() {}
-            },
-            strict = { false },
-            ttlMillis = { 30 * 60_000L },
-            readLastUse = { lastUse },
-            writeLastUse = { lastUse = it },
-            now = { 1_500L },
-        )
+        val manager = cookieManager(onRemove = pendingRemove::addLast, onSeed = pendingSeed::addLast)
         val bridge = WebViewFormUploadBridge(
             context,
             isNetworkAvailable = { true },
@@ -672,19 +648,7 @@ class WebViewFormUploadBridgeTest {
     fun twoViewStrictHidePausesVisualAndClearSessionRevokesAndScrubs() {
         val pendingRemove = ArrayDeque<() -> Unit>()
         val pendingSeed = ArrayDeque<(Boolean) -> Unit>()
-        var lastUse = 1_000L
-        val manager = CookieSessionManager(
-            backend = object : CookieSessionManager.Backend {
-                override fun remove(done: () -> Unit) { pendingRemove.addLast(done) }
-                override fun seed(origin: String, done: (Boolean) -> Unit) { pendingSeed.addLast(done) }
-                override fun clearStorage() {}
-            },
-            strict = { true },
-            ttlMillis = { 30 * 60_000L },
-            readLastUse = { lastUse },
-            writeLastUse = { lastUse = it },
-            now = { 1_500L },
-        )
+        val manager = cookieManager(onRemove = pendingRemove::addLast, onSeed = pendingSeed::addLast, strict = { true })
         val textSession = manager.register(block = {}, clearCache = {}, unblock = {})
         val bridge = WebViewFormUploadBridge(
             context,
@@ -729,19 +693,7 @@ class WebViewFormUploadBridgeTest {
     @Test
     fun staleCookieCallbackAfterCancelCannotUpload() {
         val pendingSeed = ArrayDeque<(Boolean) -> Unit>()
-        var lastUse = 1_000L
-        val manager = CookieSessionManager(
-            backend = object : CookieSessionManager.Backend {
-                override fun remove(done: () -> Unit) = done()
-                override fun seed(origin: String, done: (Boolean) -> Unit) { pendingSeed.addLast(done) }
-                override fun clearStorage() {}
-            },
-            strict = { false },
-            ttlMillis = { 30 * 60_000L },
-            readLastUse = { lastUse },
-            writeLastUse = { lastUse = it },
-            now = { 1_500L },
-        )
+        val manager = cookieManager(onSeed = pendingSeed::addLast)
         val bridge = WebViewFormUploadBridge(
             context,
             isNetworkAvailable = { true },
@@ -769,19 +721,7 @@ class WebViewFormUploadBridgeTest {
     fun offlineDuringDelayedSeedFailsAndScrubs() {
         val pendingSeed = ArrayDeque<(Boolean) -> Unit>()
         var online = true
-        var lastUse = 1_000L
-        val manager = CookieSessionManager(
-            backend = object : CookieSessionManager.Backend {
-                override fun remove(done: () -> Unit) = done()
-                override fun seed(origin: String, done: (Boolean) -> Unit) { pendingSeed.addLast(done) }
-                override fun clearStorage() {}
-            },
-            strict = { false },
-            ttlMillis = { 30 * 60_000L },
-            readLastUse = { lastUse },
-            writeLastUse = { lastUse = it },
-            now = { 1_500L },
-        )
+        val manager = cookieManager(onSeed = pendingSeed::addLast)
         val bridge = WebViewFormUploadBridge(
             context,
             isNetworkAvailable = { online },
@@ -806,19 +746,7 @@ class WebViewFormUploadBridgeTest {
     @Test
     fun closeWithoutWarmCallsManagerOnHide() {
         var removeCalls = 0
-        var lastUse = 1_000L
-        val manager = CookieSessionManager(
-            backend = object : CookieSessionManager.Backend {
-                override fun remove(done: () -> Unit) { removeCalls++; done() }
-                override fun seed(origin: String, done: (Boolean) -> Unit) = done(true)
-                override fun clearStorage() {}
-            },
-            strict = { true },
-            ttlMillis = { 30 * 60_000L },
-            readLastUse = { lastUse },
-            writeLastUse = { lastUse = it },
-            now = { 1_500L },
-        )
+        val manager = cookieManager(onRemove = { removeCalls++; it() }, strict = { true })
         val bridge = WebViewFormUploadBridge(
             context,
             isNetworkAvailable = { true },
@@ -832,19 +760,7 @@ class WebViewFormUploadBridgeTest {
     fun freshManagerFirstSubmitDispatchesBootstrap() {
         val pendingRemove = ArrayDeque<() -> Unit>()
         val pendingSeed = ArrayDeque<(Boolean) -> Unit>()
-        var lastUse = 0L
-        val manager = CookieSessionManager(
-            backend = object : CookieSessionManager.Backend {
-                override fun remove(done: () -> Unit) { pendingRemove.addLast(done) }
-                override fun seed(origin: String, done: (Boolean) -> Unit) { pendingSeed.addLast(done) }
-                override fun clearStorage() {}
-            },
-            strict = { false },
-            ttlMillis = { 30 * 60_000L },
-            readLastUse = { lastUse },
-            writeLastUse = { lastUse = it },
-            now = { 5_000L },
-        )
+        val manager = cookieManager(onRemove = pendingRemove::addLast, onSeed = pendingSeed::addLast, initialLastUse = 0L, now = { 5_000L })
         val bridge = WebViewFormUploadBridge(
             context,
             isNetworkAvailable = { true },
@@ -876,20 +792,8 @@ class WebViewFormUploadBridgeTest {
     fun expiredIdleSubmitDispatchesBootstrap() {
         val pendingRemove = ArrayDeque<() -> Unit>()
         val pendingSeed = ArrayDeque<(Boolean) -> Unit>()
-        var lastUse = 1_000L
         var currentTime = 1_500L
-        val manager = CookieSessionManager(
-            backend = object : CookieSessionManager.Backend {
-                override fun remove(done: () -> Unit) { pendingRemove.addLast(done) }
-                override fun seed(origin: String, done: (Boolean) -> Unit) { pendingSeed.addLast(done) }
-                override fun clearStorage() {}
-            },
-            strict = { false },
-            ttlMillis = { 30 * 60_000L },
-            readLastUse = { lastUse },
-            writeLastUse = { lastUse = it },
-            now = { currentTime },
-        )
+        val manager = cookieManager(onRemove = pendingRemove::addLast, onSeed = pendingSeed::addLast, now = { currentTime })
         val bridge = WebViewFormUploadBridge(
             context,
             isNetworkAvailable = { true },
