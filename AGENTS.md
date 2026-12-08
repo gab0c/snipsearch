@@ -106,6 +106,7 @@ All AI coding agents (**Cursor**, **Codex**, and **Hermes**) and human contribut
 
 1. **Before Writing Code:**
    - Read `docs/plan.md` to confirm module boundaries, package structure, and current milestone requirements.
+   - For overlay accessibility work, follow `docs/plan.md` §4.2 item 4: use semantics and custom accessibility actions, never visible controls gated on `AccessibilityManager.isEnabled`.
    - Keep changes scoped to a single milestone or package boundary (`assistant`, `extraction`, `extraction.ocr`, `search`, `security`, `storage`, `ui`) to enable conflict-free parallel execution across Cursor subagents, Codex tasks, and Hermes runs.
    - In fresh agent shells and worktrees, run Android commands through `scripts/with-android-env.sh` (for example, `scripts/with-android-env.sh ./gradlew assembleDebug`). It loads the workstation's SnipSearch environment, including its shared Gradle cache and debug identity. For initial provisioning see `docs/development.md`.
    - Do not set or override `GRADLE_USER_HOME` yourself (no per-task, per-worktree, or `mktemp` homes), except for the dependency-verification steps in §3.2. Gradle and Kotlin daemons are shared only within one Gradle home, so every extra home starts its own pair of JVMs. On a workstation with limited RAM, several sets of idle daemons are enough to push it into heavy swapping.
