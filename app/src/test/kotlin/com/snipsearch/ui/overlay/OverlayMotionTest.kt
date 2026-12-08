@@ -4,7 +4,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.ConscryptMode
 
+/** Compose snapshot state needs Android's main thread, so this runs under Robolectric. */
+@RunWith(RobolectricTestRunner::class)
+@ConscryptMode(ConscryptMode.Mode.OFF)
 class OverlayMotionTest {
     @Test fun aBackSwipeDucksTheDimAndBorderAndAbandoningItRestoresThem() {
         val motion = OverlayMotion()
