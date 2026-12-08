@@ -16,6 +16,7 @@ import android.view.View
 import android.view.Window
 import android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
 import android.widget.TextView
+import android.widget.Toast
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
@@ -327,8 +328,11 @@ class SnipVoiceInteractionSession(
             val launchContext = remember(view.context) { SessionActivityContext(view.context, ::hide) }
             SnipTheme {
                 ScreenAccessHelp(
+                    // A launch hides the session; a refused one keeps the steps up and says where to go.
                     onOpenAssistantSettings = {
-                        if (!launchSettings { launchContext.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }) hide()
+                        if (!launchSettings { launchContext.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }) {
+                            Toast.makeText(context, R.string.settings_assistant_unavailable, Toast.LENGTH_SHORT).show()
+                        }
                     },
                     onClose = ::hide,
                 )
