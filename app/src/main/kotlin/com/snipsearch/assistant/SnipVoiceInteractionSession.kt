@@ -257,11 +257,13 @@ class SnipVoiceInteractionSession(
 
     private fun showWaiting() {
         clearOverlay()
+        noticeView?.text = ""
         noticeView?.visibility = View.GONE
         titleView?.visibility = View.GONE
     }
 
     private fun showOverlay() {
+        noticeView?.text = ""
         noticeView?.visibility = View.GONE
         titleView?.visibility = View.GONE
         val screenshot = memory.screenshot
@@ -344,6 +346,7 @@ class SnipVoiceInteractionSession(
 
     private fun clearViews() {
         clearAssist()
+        noticeView?.text = ""
         noticeView?.visibility = View.GONE
         titleView?.visibility = View.GONE
     }

@@ -9,6 +9,7 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -98,6 +99,7 @@ class SettingsActivityTest {
             }
             for (id in setupSteps) assertFalse(activity.getString(id), activity.getString(id) in labels)
             val show = activity.semantics().single { it.label == activity.getString(R.string.setup_show) }
+            assertEquals(activity.getString(R.string.setup_collapsed), show.config.getOrNull(SemanticsProperties.StateDescription))
             assertTrue(requireNotNull(show.config[SemanticsActions.OnClick].action).invoke())
 
             // Read the reopened card from a recreated activity; the choice is saved instance state.
@@ -106,8 +108,10 @@ class SettingsActivityTest {
             val shown = reopened.semantics().mapNotNull { it.label }
             for (id in setupSteps + R.string.setup_hide) assertTrue(reopened.getString(id), reopened.getString(id) in shown)
             assertFalse(reopened.getString(R.string.setup_open_summary) in shown)
+            val hide = reopened.semantics().single { it.label == reopened.getString(R.string.setup_hide) }
+            assertEquals(reopened.getString(R.string.setup_expanded), hide.config.getOrNull(SemanticsProperties.StateDescription))
             // Only the role step can be marked done; the tile step waits for System UI's answer.
-            assertEquals(listOf(reopened.getString(R.string.setup_step_done)), reopened.descriptions())
+            assertEquals(1, reopened.descriptions().count { it == reopened.getString(R.string.setup_step_done) })
         } finally { controller.pause().stop().destroy() }
     }
 
@@ -153,17 +157,40 @@ class SettingsActivityTest {
         try {
             val google = BuiltInProviders.GOOGLE.displayName
             val duckDuckGo = BuiltInProviders.DUCKDUCKGO.displayName
+            val nodes = activity.semantics()
+            val textGroup = nodes.single {
+                it.config.getOrNull(SemanticsProperties.ContentDescription)?.singleOrNull() ==
+                    activity.getString(R.string.settings_text_provider)
+            }
+            assertEquals(
+                activity.getString(R.string.settings_group_selected, google),
+                textGroup.config.getOrNull(SemanticsProperties.StateDescription),
+            )
             val rows = activity.radioRows()
             assertEquals(true, rows.getValue(google).config[SemanticsProperties.Selected])
+            assertEquals(activity.getString(R.string.settings_selected), rows.getValue(google).config.getOrNull(SemanticsProperties.StateDescription))
             val row = rows.getValue(duckDuckGo)
             assertEquals(false, row.config[SemanticsProperties.Selected])
+            assertEquals(activity.getString(R.string.settings_not_selected), row.config.getOrNull(SemanticsProperties.StateDescription))
             assertTrue(requireNotNull(row.config[SemanticsActions.OnClick].action).invoke())
             assertEquals(BuiltInProviders.DUCKDUCKGO, ProviderSelectionStore(activity).textProvider)
 
             controller.recreate()
-            val updated = controller.get().radioRows()
+            val updatedActivity = controller.get()
+            val updatedNodes = updatedActivity.semantics()
+            val updatedGroup = updatedNodes.single {
+                it.config.getOrNull(SemanticsProperties.ContentDescription)?.singleOrNull() ==
+                    updatedActivity.getString(R.string.settings_text_provider)
+            }
+            assertEquals(
+                updatedActivity.getString(R.string.settings_group_selected, duckDuckGo),
+                updatedGroup.config.getOrNull(SemanticsProperties.StateDescription),
+            )
+            val updated = updatedActivity.radioRows()
             assertEquals(false, updated.getValue(google).config[SemanticsProperties.Selected])
+            assertEquals(updatedActivity.getString(R.string.settings_not_selected), updated.getValue(google).config.getOrNull(SemanticsProperties.StateDescription))
             assertEquals(true, updated.getValue(duckDuckGo).config[SemanticsProperties.Selected])
+            assertEquals(updatedActivity.getString(R.string.settings_selected), updated.getValue(duckDuckGo).config.getOrNull(SemanticsProperties.StateDescription))
         } finally { controller.pause().stop().destroy() }
     }
 
@@ -187,8 +214,18 @@ class SettingsActivityTest {
         val lens = rows.getValue(BuiltInProviders.GOOGLE_LENS.displayName)
         val bingName = BuiltInProviders.BING_VISUAL.displayName
         val bing = rows.getValue(bingName)
+        val visualGroup = activity.semantics().single {
+            it.config.getOrNull(SemanticsProperties.ContentDescription)?.singleOrNull() ==
+                activity.getString(R.string.settings_visual_provider)
+        }
+        assertEquals(
+            activity.getString(R.string.settings_group_selected, BuiltInProviders.GOOGLE_LENS.displayName),
+            visualGroup.config.getOrNull(SemanticsProperties.StateDescription),
+        )
         assertEquals(true, lens.config[SemanticsProperties.Selected])
+        assertEquals(activity.getString(R.string.settings_selected), lens.config.getOrNull(SemanticsProperties.StateDescription))
         assertEquals(false, bing.config[SemanticsProperties.Selected])
+        assertEquals(activity.getString(R.string.settings_not_selected), bing.config.getOrNull(SemanticsProperties.StateDescription))
         assertTrue(requireNotNull(bing.config[SemanticsActions.OnClick].action).invoke())
         assertEquals(BuiltInProviders.BING_VISUAL, ProviderSelectionStore(activity).visualProvider)
         controller.recreate()

@@ -57,6 +57,7 @@ internal class TextSearchSession(
     var target by mutableStateOf<String?>(null); private set
     var isOpen by mutableStateOf(false); private set
     var failed by mutableStateOf(false); private set
+    var loading by mutableStateOf(false); private set
     @Volatile private var authorized = false
     /** When the user last clicked an opaque result redirect; its resolved target may open once. */
     @Volatile private var redirectArmedAt: Long? = null
@@ -165,6 +166,9 @@ internal class TextSearchSession(
                     }
                     return true
                 }
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    if (view === web && webView === web && authorized) loading = false
+                }
                 override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
                     if (view === web && webView === web && request?.isForMainFrame == true && authorized) fail()
                 }
@@ -172,6 +176,7 @@ internal class TextSearchSession(
         } catch (_: RuntimeException) {
             releaseWebView()
             failed = true
+        loading = false
         }
     }
 
@@ -190,7 +195,7 @@ internal class TextSearchSession(
         val policyReady = try { cookies.refreshPolicy(); true } catch (_: RuntimeException) { false }
         if (submission != ticket) return
         disposed = false
-        target = url; isOpen = true; failed = false; redirectArmedAt = null; clearBangRedirectArm()
+        target = url; isOpen = true; failed = false; loading = true; redirectArmedAt = null; clearBangRedirectArm()
         if (!online()) { handOffOffline(url); return }
         if (!policyReady || !policy.isEmbedded(Uri.parse(url))) { fail(); return }
         warm(policy)
@@ -269,6 +274,7 @@ internal class TextSearchSession(
         target = null
         isOpen = false
         failed = false
+        loading = false
         cookieSession?.revokeRequest()
         runCatching {
             web.settings.blockNetworkLoads = true
@@ -292,6 +298,7 @@ internal class TextSearchSession(
         redirectArmedAt = null
         clearBangRedirectArm()
         failed = true
+        loading = false
         cookieSession?.revokeRequest()
         val web = webView ?: return
         runCatching { web.settings.blockNetworkLoads = true; web.stopLoading() }
@@ -321,7 +328,7 @@ internal class TextSearchSession(
     private fun close(hideCookies: Boolean) {
         if (disposed) return
         disposed = true
-        authorized = false; redirectArmedAt = null; clearBangRedirectArm(); target = null; isOpen = false; failed = false
+        authorized = false; redirectArmedAt = null; clearBangRedirectArm(); target = null; isOpen = false; failed = false; loading = false
         try { if (hideCookies && cookieSession == null) cookies.onHide() }
         catch (_: RuntimeException) { }
         finally { releaseWebView() }

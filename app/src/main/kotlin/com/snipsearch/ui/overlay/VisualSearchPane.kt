@@ -1,11 +1,14 @@
 package com.snipsearch.ui.overlay
 
 import android.content.Context
+import android.text.TextUtils
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.FrameLayout
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -14,6 +17,11 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.snipsearch.R
@@ -54,7 +62,10 @@ private fun backToCrop(context: Context, session: VisualSearchSession) =
     Button(context, null, android.R.attr.borderlessButtonStyle).apply {
         isAllCaps = false
         setText(R.string.visual_cancel)
+        minWidth = (48 * resources.displayMetrics.density).toInt()
         minHeight = (48 * resources.displayMetrics.density).toInt()
+        maxLines = 2
+        ellipsize = TextUtils.TruncateAt.END
         setOnClickListener { session.cancel() }
     }
 
@@ -67,6 +78,7 @@ private class VisualSheetSession(
     /** A status page with Retry, not results; a tap there must not expand the sheet. */
     override val failed get() = visual.phase != VisualSearchSession.Phase.PREPARING &&
         visual.phase != VisualSearchSession.Phase.RESULTS
+    override val loading get() = visual.phase == VisualSearchSession.Phase.PREPARING || visual.isBridgeSubmitting
     override val target: String? get() = null
     override val canClearSession get() = visual.canClearSession
     override fun clearSession(onComplete: (Boolean) -> Unit) = visual.clearSession(onComplete)
@@ -87,21 +99,29 @@ private class VisualSheetSession(
 private fun VisualSearchBody(session: VisualSearchSession) {
     Column(Modifier.fillMaxSize()) {
         if (session.phase == VisualSearchSession.Phase.PREPARING || session.isBridgeSubmitting) {
-            LinearProgressIndicator(Modifier.fillMaxWidth())
+            val loadingLabel = stringResource(R.string.visual_loading)
+            LinearProgressIndicator(
+                Modifier
+                    .fillMaxWidth()
+                    .semantics {
+                        contentDescription = loadingLabel
+                        liveRegion = LiveRegionMode.Polite
+                    },
+            )
         }
 
         when (session.phase) {
             VisualSearchSession.Phase.PREPARING -> {
                 Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
+                    CircularProgressIndicator(Modifier.clearAndSetSemantics {})
                 }
             }
-            VisualSearchSession.Phase.OFFLINE -> Status(stringResource(R.string.visual_offline), session::retry)
-            VisualSearchSession.Phase.CLEARED -> Status(
+            VisualSearchSession.Phase.OFFLINE -> VisualSearchStatus(stringResource(R.string.visual_offline), session::retry)
+            VisualSearchSession.Phase.CLEARED -> VisualSearchStatus(
                 stringResource(if (session.clearingSession) R.string.privacy_clearing else if (session.clearFailed) R.string.privacy_clear_failed else R.string.visual_session_ended),
                 session::retry, enabled = !session.clearingSession,
             )
-            VisualSearchSession.Phase.ERROR -> Status(stringResource(R.string.visual_error), session::retry)
+            VisualSearchSession.Phase.ERROR -> VisualSearchStatus(stringResource(R.string.visual_error), session::retry)
             else -> Unit
         }
 
@@ -116,9 +136,14 @@ private fun VisualSearchBody(session: VisualSearchSession) {
 }
 
 @Composable
-private fun Status(message: String, onRetry: () -> Unit, enabled: Boolean = true) {
-    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(message)
+internal fun VisualSearchStatus(message: String, onRetry: () -> Unit, enabled: Boolean = true) {
+    Column(
+        Modifier
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         Button(
             onClick = onRetry,
             enabled = enabled,

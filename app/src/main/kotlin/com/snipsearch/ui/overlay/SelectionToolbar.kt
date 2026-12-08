@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -26,7 +27,10 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -76,7 +80,16 @@ internal fun DescribedIconButton(label: String, onClick: () -> Unit, content: @C
         tooltip = { PlainTooltip { Text(label) } },
         state = rememberTooltipState(),
     ) {
-        IconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = label }, content = content)
+        IconButton(
+            onClick = onClick,
+            modifier = Modifier
+                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                .semantics {
+                    contentDescription = label
+                    role = Role.Button
+                },
+            content = content,
+        )
     }
 }
 
@@ -91,9 +104,10 @@ internal fun SelectionActionsBubble(
     onCopy: () -> Unit,
     onExternalAction: () -> Unit,
     modifier: Modifier = Modifier,
+    onCopied: () -> Unit = {},
 ) {
     Surface(
-        modifier,
+        modifier.semantics { isTraversalGroup = true },
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         contentColor = MaterialTheme.colorScheme.onSurface,
@@ -108,7 +122,7 @@ internal fun SelectionActionsBubble(
                 )
                 SelectionIconButton(false, stringResource(R.string.overlay_copy_text), onCopy)
             }
-            entities.forEach { entity -> EntityActionIcon(entity, onExternalAction) }
+            entities.forEach { entity -> EntityActionIcon(entity, onExternalAction, onCopied) }
         }
     }
 }

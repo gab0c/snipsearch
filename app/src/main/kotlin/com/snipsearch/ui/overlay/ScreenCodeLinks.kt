@@ -37,9 +37,13 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -123,6 +127,7 @@ internal fun ScreenCodeLinkLayer(
     modifier: Modifier = Modifier,
     /** Height of a panel covering the bottom of the layer, such as the image-mode card. */
     bottomReserved: Int = 0,
+    onCopied: () -> Unit = {},
 ) {
     if (codes.isEmpty()) return
     val density = LocalDensity.current
@@ -133,8 +138,8 @@ internal fun ScreenCodeLinkLayer(
     // Keep chips clear of system bars and the session's top Close and Search controls.
     val topClearance = with(density) { 60.dp.roundToPx() }
     Layout(
-        content = { codes.forEach { CodeChip(it, onExternalAction) } },
-        modifier = modifier,
+        content = { codes.forEach { CodeChip(it, onExternalAction, onCopied) } },
+        modifier = modifier.semantics { isTraversalGroup = true },
     ) { measurables, constraints ->
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
         val chips = measurables.map { it.measure(loose) }
@@ -156,7 +161,11 @@ internal fun ScreenCodeLinkLayer(
 }
 
 @Composable
-private fun CodeChip(code: ScreenCode, onExternalAction: () -> Unit) {
+internal fun CodeChip(
+    code: ScreenCode,
+    onExternalAction: () -> Unit,
+    onCopied: () -> Unit = {},
+) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val url = code.webUrl
@@ -171,15 +180,23 @@ private fun CodeChip(code: ScreenCode, onExternalAction: () -> Unit) {
         else -> stringResource(R.string.overlay_copy_qr)
     }
     val copied = url ?: code.entity.value
-    // Screen readers get the whole payload, not the shortened chip label.
-    val spoken = copied
+    // Screen readers get the kind and whole payload, not the shortened chip label.
+    val spoken = when {
+        url != null -> stringResource(R.string.overlay_code_link_description, url)
+        code.entity.kind == EntityKind.BARCODE -> stringResource(R.string.overlay_code_barcode_description, code.entity.value)
+        else -> stringResource(R.string.overlay_code_qr_description, code.entity.value)
+    }
+    val copyAction = {
+        context.copyCode(copied)
+        onCopied()
+    }
     Surface(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         contentColor = MaterialTheme.colorScheme.primary,
         shadowElevation = 6.dp,
         modifier = Modifier
-            .widthIn(max = 280.dp)
+            .widthIn(min = 48.dp, max = 280.dp)
             .heightIn(min = 48.dp)
             // Clip first so the press ripple follows the pill.
             .clip(CircleShape)
@@ -189,21 +206,32 @@ private fun CodeChip(code: ScreenCode, onExternalAction: () -> Unit) {
                 onLongClickLabel = copyLabel,
                 onLongClick = {
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    context.copyCode(copied)
+                    copyAction()
                 },
                 onClick = {
                     if (url != null) {
                         if (BrowserLinkLauncher.open(context, Uri.parse(url))) onExternalAction()
                     } else {
-                        context.copyCode(copied)
+                        copyAction()
                     }
                 },
             )
-            // After the clickable, so its role and actions stay; the chip reads as one label.
-            .clearAndSetSemantics { contentDescription = spoken },
+            .semantics(mergeDescendants = true) {
+                contentDescription = spoken
+                if (url != null) {
+                    customActions = listOf(
+                        CustomAccessibilityAction(copyLabel) {
+                            copyAction()
+                            true
+                        },
+                    )
+                }
+            },
     ) {
         Row(
-            Modifier.padding(start = 14.dp, end = 18.dp, top = 10.dp, bottom = 10.dp),
+            Modifier
+                .clearAndSetSemantics {}
+                .padding(start = 14.dp, end = 18.dp, top = 10.dp, bottom = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

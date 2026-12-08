@@ -10,10 +10,12 @@ import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewConfiguration
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.ImageButton
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import com.snipsearch.R
@@ -26,6 +28,7 @@ internal enum class ResultsPaneMode { FULL, REDUCED }
 internal interface ResultsSheetSession {
     val isOpen: Boolean
     val failed: Boolean
+    val loading: Boolean get() = false
     /** The search a browser handoff opens, if any. */
     val target: String?
     val canClearSession: Boolean
@@ -61,6 +64,7 @@ internal class ResultsSheet(
         setImageResource(R.drawable.ic_clear_session)
         scaleType = android.widget.ImageView.ScaleType.CENTER
         contentDescription = context.getString(R.string.privacy_clear_session)
+        tooltipText = contentDescription
         minimumWidth = dp(48)
         minimumHeight = dp(48)
         setPadding(dp(12), 0, dp(12), 0)
@@ -72,10 +76,19 @@ internal class ResultsSheet(
     }
     private val body = FrameLayout(context)
     private val failure = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-    private val message = TextView(context).apply { setText(R.string.overlay_search_unavailable); setPadding(dp(16), dp(16), dp(16), dp(8)) }
+    private val failureScroll = ScrollView(context).apply {
+        isFillViewport = true
+        addView(failure, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+    }
+    private val message = TextView(context).apply {
+        setText(R.string.overlay_search_unavailable)
+        setPadding(dp(16), dp(16), dp(16), dp(8))
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+    }
     private val browser = Button(context, null, android.R.attr.borderlessButtonStyle).apply {
         isAllCaps = false
         setText(R.string.overlay_open_browser)
+        minWidth = dp(48)
         minHeight = dp(48)
         isFocusable = true
         setPadding(dp(16), dp(16), dp(16), dp(16))
@@ -84,10 +97,19 @@ internal class ResultsSheet(
     private val backToSelection = Button(context, null, android.R.attr.borderlessButtonStyle).apply {
         isAllCaps = false
         setText(R.string.overlay_back_to_selection)
+        minWidth = dp(48)
         minHeight = dp(48)
         setPadding(dp(16), dp(8), dp(16), dp(8))
         setOnClickListener { session.close() }
     }
+    /** Visually silent polite live region for discrete loading/loaded transitions. */
+    private val statusAnnouncement = TextView(context).apply {
+        alpha = 0f
+        isFocusable = false
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+    }
+    private var wasLoading = false
     private var animation: ValueAnimator? = null
     internal var mode = initialMode
         private set
@@ -109,22 +131,73 @@ internal class ResultsSheet(
     init {
         clipChildren = true
         clipToPadding = true
+        sheet.accessibilityPaneTitle = context.getString(R.string.overlay_results_pane_title)
         addView(sheet, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        addView(statusAnnouncement, LayoutParams(1, 1))
         header.contentDescription = context.getString(R.string.overlay_results_drag_tab)
         header.isFocusable = true
+        header.minimumHeight = dp(48)
         header.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        header.accessibilityDelegate = object : AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.className = Button::class.java.name
+                info.stateDescription = modeStateDescription()
+                val toggleLabel = context.getString(
+                    if (mode == ResultsPaneMode.FULL) R.string.overlay_results_action_reduce
+                    else R.string.overlay_results_action_expand,
+                )
+                info.addAction(AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, toggleLabel))
+                info.addAction(
+                    AccessibilityNodeInfo.AccessibilityAction(
+                        AccessibilityNodeInfo.ACTION_DISMISS,
+                        context.getString(R.string.overlay_results_action_close),
+                    ),
+                )
+            }
+
+            override fun performAccessibilityAction(host: View, action: Int, args: android.os.Bundle?): Boolean {
+                if (action == AccessibilityNodeInfo.ACTION_DISMISS) {
+                    dismissed = true
+                    session.close()
+                    onDismiss()
+                    return true
+                }
+                return super.performAccessibilityAction(host, action, args)
+            }
+        }
         // Keyboard/accessibility activation expands the pane without introducing visible controls.
         header.setOnClickListener { settle(if (mode == ResultsPaneMode.REDUCED) ResultsPaneMode.FULL else ResultsPaneMode.REDUCED) }
-        header.addView(grip, LayoutParams(dp(40), dp(4), Gravity.CENTER))
-        header.addView(clear, LayoutParams(LayoutParams.WRAP_CONTENT, dp(48), Gravity.END))
-        headerStart?.let { header.addView(it, LayoutParams(LayoutParams.WRAP_CONTENT, dp(48), Gravity.START)) }
-        sheet.addView(header, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(48)))
+        header.stateDescription = modeStateDescription()
+        grip.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        val gripParams = if (headerStart != null) {
+            LayoutParams(dp(40), dp(4), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(6) }
+        } else {
+            LayoutParams(dp(40), dp(4), Gravity.CENTER)
+        }
+        header.addView(grip, gripParams)
+        header.addView(clear, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL))
+        headerStart?.let {
+            header.addView(
+                it,
+                LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.START or Gravity.TOP).apply {
+                    topMargin = dp(10)
+                    marginEnd = dp(56)
+                },
+            )
+        }
+        sheet.addView(header, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         sheet.addView(body, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         failure.addView(message)
         failure.addView(browser)
         failure.addView(backToSelection)
         updateContent(0xff202124.toInt(), 0xffffffff.toInt(), 0xff9ccbff.toInt())
     }
+
+    private fun modeStateDescription(): String = context.getString(
+        if (mode == ResultsPaneMode.FULL) R.string.overlay_results_state_full
+        else R.string.overlay_results_state_reduced,
+    )
 
     private fun dp(value: Int) = (value * density).toInt()
 
@@ -138,7 +211,18 @@ internal class ResultsSheet(
         clear.imageTintList = android.content.res.ColorStateList.valueOf(link)
         clear.isEnabled = session.canClearSession
         clear.alpha = if (clear.isEnabled) 1f else .4f
-        session.renderInto(body, failure)
+        session.renderInto(body, failureScroll)
+        val loading = session.loading
+        val nextStatus = when {
+            !session.isOpen || session.failed -> ""
+            loading -> context.getString(R.string.overlay_results_loading)
+            wasLoading -> context.getString(R.string.overlay_results_loaded)
+            else -> statusAnnouncement.text.toString()
+        }
+        wasLoading = loading && session.isOpen && !session.failed
+        if (statusAnnouncement.text.toString() != nextStatus) {
+            statusAnnouncement.text = nextStatus
+        }
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -153,6 +237,7 @@ internal class ResultsSheet(
     internal fun settle(target: ResultsPaneMode, animate: Boolean = true) {
         animation?.cancel()
         mode = target
+        header.stateDescription = modeStateDescription()
         val destination = offsetFor(target)
         if (!animate || sheet.translationY == destination) { sheet.translationY = destination; return }
         animation = ValueAnimator.ofFloat(sheet.translationY, destination).apply {
@@ -277,6 +362,7 @@ private fun TextSearchSession.asSheetSession(): ResultsSheetSession {
     return object : ResultsSheetSession {
         override val isOpen get() = text.isOpen
         override val failed get() = text.failed
+        override val loading get() = text.loading
         override val target get() = text.target
         override val canClearSession get() = text.canClearSession
         override fun clearSession(onComplete: (Boolean) -> Unit) = text.clearSession(onComplete)

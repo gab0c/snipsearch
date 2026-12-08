@@ -10,7 +10,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.snipsearch.R
 import com.snipsearch.extraction.PixelRegion
 
 @Composable
@@ -21,8 +27,20 @@ internal fun GestureLassoCanvas(
 ) {
     val trail = rememberSelectionGlowTrail(viewport)
     val select by rememberUpdatedState(onSelect)
+    val canvasDescription = stringResource(R.string.overlay_lasso_description)
+    val selectRegionLabel = stringResource(R.string.overlay_select_image_action)
     Canvas(
-        modifier.pointerInput(viewport) {
+        modifier
+            .semantics {
+                contentDescription = canvasDescription
+                customActions = listOf(
+                    CustomAccessibilityAction(selectRegionLabel) {
+                        select(defaultCropRegion(viewport.image))
+                        true
+                    },
+                )
+            }
+            .pointerInput(viewport) {
             awaitEachGesture {
                 val down = awaitFirstDown()
                 if (!viewport.frame.contains(down.position)) return@awaitEachGesture
