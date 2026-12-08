@@ -32,13 +32,8 @@
     <string name="overlay_screenshot_no_text">Captured screen, no text found</string>
     <string name="overlay_screenshot_crop_mode">Captured screen, image selection</string>
     <string name="overlay_screenshot_locked_crop">Selected image area</string>
-    <string name="overlay_select_text">Select text</string>
     <string name="overlay_clear_selection">Clear text selection</string>
     <string name="overlay_select_image_action">Select image region</string>
-    <plurals name="overlay_selected_words">
-        <item quantity="one">Selected %d word</item>
-        <item quantity="other">Selected %d words</item>
-    </plurals>
     <string name="overlay_selection_cleared">Text selection cleared</string>
     <string name="overlay_lasso_description">Image selection canvas. Circle or tap an area to select it</string>
     <string name="overlay_crop_box_description">Selected image area</string>
