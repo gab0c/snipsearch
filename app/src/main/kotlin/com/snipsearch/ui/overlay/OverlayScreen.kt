@@ -6,7 +6,6 @@ import android.icu.text.Bidi
 import android.graphics.Paint
 import android.graphics.Rect
 import android.view.Display
-import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -116,7 +115,6 @@ internal fun OverlayScreen(
     onUserInteraction: () -> Unit = {},
 ) {
     val sessionContext = LocalContext.current
-    val accessibilityEnabled = rememberAccessibilityEnabled()
     val appContext = sessionContext.applicationContext
     val ownedRunner = remember(appContext, ocrRunner) {
         if (ocrRunner == null) SessionOcrRunner(OcrCoordinator(appContext)) else null
@@ -306,8 +304,6 @@ internal fun OverlayScreen(
                         onAnnounce = announce,
                         onCopied = announceCopied,
                         isLockedCrop = true,
-                        accessibilityEnabled = accessibilityEnabled,
-                        onUserInteraction = onUserInteraction,
                     )
                 } else if (crop == null && imageMode) {
                     val region = imageSelection
@@ -446,8 +442,6 @@ internal fun OverlayScreen(
                         onDismiss = onDismiss,
                         onAnnounce = announce,
                         onCopied = announceCopied,
-                        accessibilityEnabled = accessibilityEnabled,
-                        onUserInteraction = onUserInteraction,
                         onSuggestCrop = if (!search.isOpen) {
                             { region ->
                                 imageSelection = region
@@ -527,8 +521,6 @@ internal fun BoxScope.TextSelection(
     onCopied: () -> Unit,
     isLockedCrop: Boolean = false,
     onSuggestCrop: ((PixelRegion) -> Unit)? = null,
-    accessibilityEnabled: Boolean = false,
-    onUserInteraction: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val clipLabel = stringResource(R.string.overlay_clip_label)
@@ -572,12 +564,9 @@ internal fun BoxScope.TextSelection(
         words.isNotEmpty() -> pluralStringResource(R.plurals.overlay_screenshot_ready, words.size, words.size)
         else -> stringResource(R.string.overlay_screenshot_no_text)
     }
-    val selectTextLabel = stringResource(R.string.overlay_select_text)
     val clearSelectionLabel = stringResource(R.string.overlay_clear_selection)
     val selectImageLabel = stringResource(R.string.overlay_select_image_action)
     val selectionClearedMessage = stringResource(R.string.overlay_selection_cleared)
-    val canSelectText = !search.isOpen && ocrComplete && words.isNotEmpty()
-    var selectButtonHeight by remember(canSelectText, accessibilityEnabled) { mutableIntStateOf(0) }
 
     val layerSemantics = if (search.isOpen) {
         Modifier
@@ -627,7 +616,6 @@ internal fun BoxScope.TextSelection(
         viewport,
         onDismiss,
         Modifier.fillMaxSize().semantics { traversalIndex = 3f },
-        bottomReserved = selectButtonHeight,
         onCopied = onCopied,
     )
     if (selected.isNotEmpty() && resolvedOptions != null && !search.isOpen) {
@@ -640,7 +628,7 @@ internal fun BoxScope.TextSelection(
         val insets = WindowInsets.safeDrawing
         // Keep the bubble clear of the session Close control.
         val topInset = insets.getTop(density) + with(density) { 60.dp.toPx() }
-        val bottomInset = maxOf(insets.getBottom(density), selectButtonHeight).toFloat()
+        val bottomInset = insets.getBottom(density).toFloat()
         // Anchor to the permanent Search/Copy pair, so extra actions never shift them.
         val primaryWidth = with(density) { primaryActionsWidth.roundToPx() }
         val anchor = selectionToolbarPosition(endpoint, viewport.canvas,
@@ -663,44 +651,9 @@ internal fun BoxScope.TextSelection(
                 .semantics { traversalIndex = 2f },
         )
     }
-    if (accessibilityEnabled && canSelectText && resolvedOptions != null) {
-        Surface(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .onSizeChanged { selectButtonHeight = it.height }
-                .safeDrawingPadding()
-                .padding(12.dp),
-            shape = MaterialTheme.shapes.extraLarge,
-        ) {
-            TextButton(
-                onClick = {
-                    onUserInteraction()
-                    val range = resolvedOptions.searchableSelection(search::canSearch)
-                    activeHandle = SelectionHandle.END
-                    selection = range
-                    val count = range.last - range.first + 1
-                    onAnnounce(context.resources.getQuantityString(R.plurals.overlay_selected_words, count, count))
-                },
-                modifier = Modifier
-                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                    .semantics { traversalIndex = 1.5f },
-            ) { Text(selectTextLabel) }
-        }
-    }
 }
 
 internal data class ResolvedTextOptions(val blocks: List<AssistTextBlock>, val words: List<SelectableWord>)
-
-/** Select the whole capture when searchable, or fall back to a searchable line or word. */
-internal fun ResolvedTextOptions.searchableSelection(canSearch: (String) -> Boolean): IntRange {
-    fun isSearchable(range: IntRange) = canSearch(selectedText(blocks, words, range))
-    if (isSearchable(words.indices)) return words.indices
-
-    val firstBlock = words.first().block
-    val firstLine = 0 until words.takeWhile { it.block == firstBlock }.size
-    if (isSearchable(firstLine)) return firstLine
-    return words.indices.firstOrNull { isSearchable(it..it) }?.let { it..it } ?: 0..0
-}
 
 /**
  * Translates [ocrLines] from crop-local coordinates into [screen] coordinates, applies
@@ -803,19 +756,6 @@ private fun LiveAnnouncement(message: String, modifier: Modifier = Modifier) {
                 if (message.isNotEmpty()) contentDescription = message
             },
     )
-}
-
-@Composable
-private fun rememberAccessibilityEnabled(): Boolean {
-    val manager = LocalContext.current.getSystemService(AccessibilityManager::class.java)
-    var enabled by remember(manager) { mutableStateOf(manager?.isEnabled == true) }
-    DisposableEffect(manager) {
-        val listener = AccessibilityManager.AccessibilityStateChangeListener { enabled = it }
-        manager?.addAccessibilityStateChangeListener(listener)
-        enabled = manager?.isEnabled == true
-        onDispose { manager?.removeAccessibilityStateChangeListener(listener) }
-    }
-    return enabled
 }
 
 @Composable

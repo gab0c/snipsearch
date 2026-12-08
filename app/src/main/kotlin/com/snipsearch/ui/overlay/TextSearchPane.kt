@@ -181,8 +181,6 @@ internal class TextSearchSession(
         }
     }
 
-    fun canSearch(query: String): Boolean = searchUrl(query) != null
-
     private fun searchUrl(query: String, provider: SearchProviderConfig = providers.textProvider) =
         (SearchQueryBuilder.textSearchUrl(provider, query) as? ProviderResult.Valid)?.value
 

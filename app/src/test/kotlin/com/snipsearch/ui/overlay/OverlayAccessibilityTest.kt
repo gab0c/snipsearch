@@ -3,7 +3,6 @@ package com.snipsearch.ui.overlay
 import android.app.Activity
 import android.content.ClipboardManager
 import android.content.res.Configuration
-import android.graphics.Bitmap
 import android.os.Looper
 import android.view.LayoutInflater
 import android.view.View
@@ -31,18 +30,11 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.IntSize
 import com.snipsearch.R
 import com.snipsearch.extraction.DetectedEntity
-import com.snipsearch.extraction.AssistTextBlock
 import com.snipsearch.extraction.EntityKind
-import com.snipsearch.extraction.OcrLine
-import com.snipsearch.extraction.OcrWord
 import com.snipsearch.extraction.PixelRegion
 import com.snipsearch.extraction.ScreenCode
-import com.snipsearch.search.ProviderResult
-import com.snipsearch.search.SearchQueryBuilder
 import com.snipsearch.ui.theme.SnipTheme
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -72,7 +64,6 @@ class OverlayAccessibilityTest {
         qrLinkChipExposesCopyCustomActionAndBarcodeCopiesOnTap()
         cropBoxAndCornerHandlesExposeLabelsRolesTargetsAndNudgeActions()
         lassoCanvasExposesDescriptionAndSelectRegionAction()
-        selectTextButtonWaitsForOcrAndNeverAutoSearches()
         visualSearchStatusUsesPoliteLiveRegionAndMinimumRetryTarget()
         resultsSheetHeaderFailureAndLoadingSemanticsAndLargeFontLayout()
         sessionNoticeUsesPoliteLiveRegion()
@@ -220,109 +211,6 @@ class OverlayAccessibilityTest {
             assertNotNull(region)
             assertTrue(region!!.width > 0 && region.height > 0)
         }
-    }
-
-    private fun selectTextButtonWaitsForOcrAndNeverAutoSearches() {
-        val bitmap = Bitmap.createBitmap(1000, 2000, Bitmap.Config.ARGB_8888)
-        val screen = PixelRegion(0, 0, 1000, 2000)
-        val viewport = CropViewport(IntSize(1000, 2000), IntSize(1000, 2000))
-        val ocrLines = listOf(
-            OcrLine(
-                text = "Hello world",
-                words = listOf(
-                    OcrWord(0 until 5, PixelRegion(100, 200, 250, 260)),
-                    OcrWord(6 until 11, PixelRegion(270, 200, 420, 260)),
-                ),
-            ),
-        )
-        try {
-            withMountedCompose({
-                val search = rememberTextSearchSession()
-                Box(Modifier.fillMaxSize()) {
-                    TextSelection(
-                        bitmap = bitmap,
-                        region = screen,
-                        structures = emptyList(),
-                        displayId = 0,
-                        screen = screen,
-                        viewport = viewport,
-                        ocrLines = ocrLines,
-                        ocrComplete = false,
-                        codes = emptyList(),
-                        links = emptyList(),
-                        timing = null,
-                        search = search,
-                        onDismiss = {},
-                        onAnnounce = {},
-                        onCopied = {},
-                        accessibilityEnabled = true,
-                    )
-                }
-            }) { activity, nodes ->
-                val screenshot = nodes.single { it.description == activity.getString(R.string.overlay_screenshot_scanning) }
-                assertEquals(LiveRegionMode.Polite, screenshot.config.getOrNull(SemanticsProperties.LiveRegion))
-                assertFalse(SemanticsActions.OnClick in screenshot.config)
-                assertFalse(nodes.any { activity.getString(R.string.overlay_select_text) in it.texts })
-            }
-
-            val announcements = mutableListOf<String>()
-            var interactions = 0
-            lateinit var searchSession: TextSearchSession
-            withMountedCompose({
-                searchSession = rememberTextSearchSession()
-                Box(Modifier.fillMaxSize()) {
-                    TextSelection(
-                        bitmap = bitmap,
-                        region = screen,
-                        structures = emptyList(),
-                        displayId = 0,
-                        screen = screen,
-                        viewport = viewport,
-                        ocrLines = ocrLines,
-                        ocrComplete = true,
-                        codes = emptyList(),
-                        links = emptyList(),
-                        timing = null,
-                        search = searchSession,
-                        onDismiss = {},
-                        onAnnounce = { announcements += it },
-                        onCopied = {},
-                        onSuggestCrop = {},
-                        accessibilityEnabled = true,
-                        onUserInteraction = { interactions++ },
-                    )
-                }
-            }) { activity, nodes ->
-                val expectedDesc = activity.resources.getQuantityString(R.plurals.overlay_screenshot_ready, 2, 2)
-                val screenshot = nodes.single { it.description == expectedDesc }
-                assertEquals(LiveRegionMode.Polite, screenshot.config.getOrNull(SemanticsProperties.LiveRegion))
-                assertFalse(SemanticsActions.OnClick in screenshot.config)
-                val button = nodes.single { activity.getString(R.string.overlay_select_text) in it.texts }
-                val minPx = (48f * activity.resources.displayMetrics.density).toInt()
-                assertEquals(Role.Button, button.config.getOrNull(SemanticsProperties.Role))
-                assertTrue(button.boundsInRoot.width >= minPx - 1 && button.boundsInRoot.height >= minPx - 1)
-                assertTrue(button.config[SemanticsActions.OnClick].action!!.invoke())
-                assertEquals(1, interactions)
-                assertEquals(listOf(activity.resources.getQuantityString(R.plurals.overlay_selected_words, 2, 2)), announcements)
-                assertFalse("Selecting text must never auto-search", searchSession.isOpen)
-            }
-        } finally {
-            bitmap.recycle()
-        }
-    }
-
-    @Test fun oversizedSelectionFallsBackToSearchableText() {
-        val bounds = PixelRegion(0, 0, 1, 1)
-        val oversizedWord = "x".repeat(SearchQueryBuilder.MAX_QUERY_LENGTH + 1)
-        val options = ResolvedTextOptions(
-            blocks = listOf(AssistTextBlock("First line", bounds), AssistTextBlock(oversizedWord, bounds)),
-            words = listOf(
-                SelectableWord(0, 0..4, bounds, false),
-                SelectableWord(0, 6..9, bounds, false),
-                SelectableWord(1, oversizedWord.indices, bounds, false),
-            ),
-        )
-        assertEquals(0..1, options.searchableSelection { SearchQueryBuilder.normalizeQuery(it) is ProviderResult.Valid })
     }
 
     private fun visualSearchStatusUsesPoliteLiveRegionAndMinimumRetryTarget() = withMountedCompose({
