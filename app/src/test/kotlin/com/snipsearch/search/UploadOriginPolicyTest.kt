@@ -1,7 +1,6 @@
 package com.snipsearch.search
 
 import android.net.Uri
-import android.webkit.WebResourceRequest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -163,18 +162,5 @@ class UploadOriginPolicyTest {
             assertFalse(UploadOriginPolicy.isExactEndpointPost(request("$endpoint&other=1", "POST", mainFrame), upload))
             assertFalse(UploadOriginPolicy.isExactEndpointPost(request(endpoint, "GET", mainFrame), upload))
         }
-    }
-
-    private fun request(
-        url: String,
-        method: String,
-        mainFrame: Boolean,
-    ): WebResourceRequest = object : WebResourceRequest {
-        override fun getUrl(): Uri = Uri.parse(url)
-        override fun isForMainFrame(): Boolean = mainFrame
-        override fun isRedirect(): Boolean = false
-        override fun hasGesture(): Boolean = false
-        override fun getMethod(): String = method
-        override fun getRequestHeaders(): Map<String, String> = emptyMap()
     }
 }
