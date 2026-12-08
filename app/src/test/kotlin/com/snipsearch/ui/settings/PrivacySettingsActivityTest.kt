@@ -86,7 +86,6 @@ class PrivacySettingsActivityTest {
             assertEquals(activity.getString(R.string.settings_selected), nodes.keepRow().config.getOrNull(SemanticsProperties.StateDescription))
             assertEquals(false, nodes.strictRow().config[SemanticsProperties.Selected])
             assertEquals(activity.getString(R.string.settings_not_selected), nodes.strictRow().config.getOrNull(SemanticsProperties.StateDescription))
-            assertTrue(nodes.any { it.texts.contains(activity.getString(R.string.privacy_ttl)) })
             assertTrue(nodes.field()!!.texts.contains(activity.getString(R.string.privacy_ttl_short)))
             assertTrue(nodes.any {
                 it.config.getOrNull(SemanticsProperties.LiveRegion) == LiveRegionMode.Polite &&

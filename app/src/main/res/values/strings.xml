@@ -11,7 +11,7 @@
     <string name="privacy_intro">Search results open in SnipSearch’s built-in browser. Search sites store cookies and site data there, for example to remember that you already passed a CAPTCHA.</string>
     <string name="privacy_between_searches">Between searches</string>
     <string name="privacy_keep">Keep for a while</string>
-    <string name="privacy_keep_body">Cookies and site data stay until SnipSearch goes unused for the time you set below. Search sites ask for CAPTCHAs less often.</string>
+    <string name="privacy_keep_body">Cookies and site data stay until SnipSearch goes unused for the time you set. Search sites ask for CAPTCHAs less often.</string>
     <string name="privacy_strict">Clear every time</string>
     <string name="privacy_strict_body">Cookies, site data and the cache are deleted whenever SnipSearch closes. Search sites may ask for CAPTCHAs more often.</string>
     <string name="privacy_ttl">Clear after SnipSearch goes unused for</string>
