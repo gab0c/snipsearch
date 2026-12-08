@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
@@ -34,6 +35,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import com.snipsearch.R
 import com.snipsearch.assistant.SnipQuickSettingsTileService
@@ -73,11 +75,17 @@ internal fun AssistantSetupCard(
             } else {
                 SetupStep(R.string.setup_role_title, done = roleHeld) {
                     Text(stringResource(R.string.setup_role_body))
-                    Button(onClick = onOpenAssistantSettings) { Text(stringResource(R.string.settings_assistant_button)) }
+                    Button(
+                        onClick = onOpenAssistantSettings,
+                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                    ) { Text(stringResource(R.string.settings_assistant_button)) }
                 }
                 SetupStep(R.string.setup_screen_title) {
                     Text(stringResource(R.string.setup_screen_body))
-                    OutlinedButton(onClick = onOpenAssistantSettings) { Text(stringResource(R.string.setup_screen_button)) }
+                    OutlinedButton(
+                        onClick = onOpenAssistantSettings,
+                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                    ) { Text(stringResource(R.string.setup_screen_button)) }
                 }
                 SetupStep(R.string.setup_tile_title, done = tile.inQuickSettings) {
                     Text(stringResource(R.string.setup_tile_body))
@@ -85,7 +93,10 @@ internal fun AssistantSetupCard(
                         Text(stringResource(it), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     }
                     if (tile.canRequest) {
-                        OutlinedButton(onClick = { requestQuickSettingsTile(context) { tile = it } }) {
+                        OutlinedButton(
+                            onClick = { requestQuickSettingsTile(context) { tile = it } },
+                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                        ) {
                             Text(stringResource(R.string.setup_tile_button))
                         }
                     }
@@ -98,7 +109,13 @@ internal fun AssistantSetupCard(
                 }
             }
             if (roleHeld) {
-                TextButton(onClick = { openWhileHeld = !openWhileHeld }) {
+                val toggleState = stringResource(if (openWhileHeld) R.string.setup_expanded else R.string.setup_collapsed)
+                TextButton(
+                    onClick = { openWhileHeld = !openWhileHeld },
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .semantics { stateDescription = toggleState },
+                ) {
                     Text(stringResource(if (openWhileHeld) R.string.setup_hide else R.string.setup_show))
                 }
             }

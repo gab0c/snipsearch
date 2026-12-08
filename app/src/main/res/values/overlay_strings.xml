@@ -1,12 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="overlay_close">Close</string>
+    <string name="overlay_close_description">Close SnipSearch</string>
     <string name="overlay_select_region">Circle or tap an area to select it</string>
     <string name="overlay_reselect">Start over</string>
     <string name="overlay_crop_failed">Couldn’t crop this screenshot</string>
     <string name="overlay_scanning_codes">Looking for QR codes and barcodes…</string>
     <string name="overlay_no_codes">No codes in this area</string>
     <string name="overlay_text_mode">Text</string>
+    <string name="overlay_text_mode_description">Text selection mode</string>
     <string name="overlay_open_url">Open %1$s</string>
     <string name="overlay_email">Email %1$s</string>
     <string name="overlay_dial">Dial %1$s</string>
@@ -16,8 +18,38 @@
     <string name="overlay_copy_link">Copy link</string>
     <string name="overlay_open_link">Open link</string>
     <string name="overlay_copy_barcode">Copy barcode</string>
+    <string name="overlay_code_link_description">Link: %1$s</string>
+    <string name="overlay_code_qr_description">QR code: %1$s</string>
+    <string name="overlay_code_barcode_description">Barcode: %1$s</string>
     <string name="overlay_copy_text">Copy text</string>
+    <string name="overlay_copied">Copied to clipboard</string>
     <string name="overlay_search_text">Search</string>
+    <string name="overlay_screenshot_scanning">Captured screen, reading text</string>
+    <plurals name="overlay_screenshot_ready">
+        <item quantity="one">Captured screen, %d word recognized</item>
+        <item quantity="other">Captured screen, %d words recognized</item>
+    </plurals>
+    <string name="overlay_screenshot_no_text">Captured screen, no text found</string>
+    <string name="overlay_screenshot_crop_mode">Captured screen, image selection</string>
+    <string name="overlay_screenshot_locked_crop">Selected image area</string>
+    <string name="overlay_select_text">Select text</string>
+    <string name="overlay_clear_selection">Clear text selection</string>
+    <string name="overlay_select_image_action">Select image region</string>
+    <plurals name="overlay_selected_words">
+        <item quantity="one">Selected %d word</item>
+        <item quantity="other">Selected %d words</item>
+    </plurals>
+    <string name="overlay_selection_cleared">Text selection cleared</string>
+    <string name="overlay_lasso_description">Image selection canvas. Circle or tap an area to select it</string>
+    <string name="overlay_crop_box_description">Selected image area</string>
+    <string name="overlay_crop_handle_top_left">Top-left crop handle</string>
+    <string name="overlay_crop_handle_top_right">Top-right crop handle</string>
+    <string name="overlay_crop_handle_bottom_left">Bottom-left crop handle</string>
+    <string name="overlay_crop_handle_bottom_right">Bottom-right crop handle</string>
+    <string name="overlay_crop_move_left">Move left</string>
+    <string name="overlay_crop_move_right">Move right</string>
+    <string name="overlay_crop_move_up">Move up</string>
+    <string name="overlay_crop_move_down">Move down</string>
     <string name="overlay_google_results">Google results</string>
     <string name="overlay_hide_results">Hide</string>
     <string name="overlay_show_results">Show results</string>
@@ -26,9 +58,19 @@
     <string name="overlay_no_action_app">No app could open this selection</string>
     <string name="overlay_search_unavailable">Results couldn’t load in the app. You can open this search in your browser.</string>
     <string name="overlay_results_drag_tab">Drag search results between full screen and three-fifths height</string>
+    <string name="overlay_results_pane_title">Search results</string>
+    <string name="overlay_results_loading">Loading search results</string>
+    <string name="overlay_results_loaded">Search results loaded</string>
+    <string name="overlay_results_state_full">Expanded</string>
+    <string name="overlay_results_state_reduced">Partially expanded</string>
+    <string name="overlay_results_action_expand">Expand search results</string>
+    <string name="overlay_results_action_reduce">Reduce search results</string>
+    <string name="overlay_results_action_close">Close search results</string>
     <string name="visual_search">Search</string>
+    <string name="visual_search_description">Search selected image</string>
     <string name="visual_cancel">Back to crop</string>
     <string name="visual_retry">Retry</string>
+    <string name="visual_loading">Searching selected image</string>
     <string name="visual_session_ended">Search session ended. Search again to continue.</string>
     <string name="visual_offline">Image search needs network access. You can still use offline text and QR extraction.</string>
     <string name="visual_error">Visual search couldn\'t complete. Try again or choose another provider in settings.</string>

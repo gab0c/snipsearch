@@ -6,15 +6,18 @@ import android.icu.text.Bidi
 import android.graphics.Paint
 import android.graphics.Rect
 import android.view.Display
+import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.widthIn
@@ -24,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -51,8 +55,17 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -87,6 +100,7 @@ import kotlin.math.roundToInt
  * [screenshotScreenBounds] can describe a scaled or offset capture in AssistStructure coordinates.
  * By default the bitmap covers a display starting at (0, 0) with the same pixel dimensions.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun OverlayScreen(
     screenshot: Bitmap?,
@@ -99,8 +113,10 @@ internal fun OverlayScreen(
     ocrRunner: SessionOcrRunner? = null,
     fullScreenScanId: Long = 0L,
     timing: OcrTiming? = null,
+    onUserInteraction: () -> Unit = {},
 ) {
     val sessionContext = LocalContext.current
+    val accessibilityEnabled = rememberAccessibilityEnabled()
     val appContext = sessionContext.applicationContext
     val ownedRunner = remember(appContext, ocrRunner) {
         if (ocrRunner == null) SessionOcrRunner(OcrCoordinator(appContext)) else null
@@ -121,6 +137,26 @@ internal fun OverlayScreen(
     var cropScanId by remember { mutableLongStateOf(0L) }
     // Scan each locked crop once; reopening it after the visual pane keeps that scan's result.
     var scannedCrop by remember { mutableStateOf<LockedCrop?>(null) }
+    var pendingAnnouncement by remember(screenshot) { mutableStateOf("") }
+    var announcementCount by remember(screenshot) { mutableIntStateOf(0) }
+    var actionAnnouncement by remember(screenshot) { mutableStateOf("") }
+    val announce: (String) -> Unit = {
+        pendingAnnouncement = it
+        announcementCount++
+    }
+    LaunchedEffect(screenshot, announcementCount) {
+        if (announcementCount == 0) return@LaunchedEffect
+        if (actionAnnouncement == pendingAnnouncement) {
+            actionAnnouncement = ""
+            delay(150)
+        }
+        actionAnnouncement = pendingAnnouncement
+    }
+    val copiedMessage = stringResource(R.string.overlay_copied)
+    val announceCopied = {
+        onUserInteraction()
+        announce(copiedMessage)
+    }
     val search = rememberTextSearchSession(onHandoff = onDismiss)
     val visual = remember(sessionContext) { VisualSearchSession(sessionContext, onDismiss = onDismiss) }
     // Outlives the screenshot: a locked crop keeps reading codes the full scan found.
@@ -141,7 +177,12 @@ internal fun OverlayScreen(
     val source = crop?.bitmap ?: screenshot
     val originalSize = crop?.originalSize ?: screenshot?.let { IntSize(it.width, it.height) }
 
-    Box(modifier.fillMaxSize().background(if (source != null) Color.Black else Color.Transparent)) {
+    Box(
+        modifier
+            .fillMaxSize()
+            .background(if (source != null) Color.Black else Color.Transparent)
+            .semantics { isTraversalGroup = true },
+    ) {
         if (source != null && originalSize != null) {
             val fullImage = PixelRegion(0, 0, originalSize.width, originalSize.height)
             val activeRegion = crop?.region ?: fullImage
@@ -225,7 +266,18 @@ internal fun OverlayScreen(
             val textMode = crop != null || !imageMode
             val ocrLoading = textMode && !ocrComplete && !visual.isOpen
 
-            ImageViewport(source, originalSize, activeRegion, Modifier.fillMaxSize()) { viewport ->
+            val cropViewportDescription = if (crop == null && imageMode && imageSelection != null && !search.isOpen && !visual.isOpen) {
+                stringResource(R.string.overlay_screenshot_crop_mode)
+            } else {
+                null
+            }
+            ImageViewport(
+                source,
+                originalSize,
+                activeRegion,
+                Modifier.fillMaxSize(),
+                screenshotDescription = cropViewportDescription,
+            ) { viewport ->
                 if (crop != null && !visual.isOpen) {
                     val codes = codeScans.codesIn(crop.region)
                     LaunchedEffect(crop, codes == null, codeScans.fullScan) {
@@ -251,6 +303,11 @@ internal fun OverlayScreen(
                         timing = null,
                         search = search,
                         onDismiss = onDismiss,
+                        onAnnounce = announce,
+                        onCopied = announceCopied,
+                        isLockedCrop = true,
+                        accessibilityEnabled = accessibilityEnabled,
+                        onUserInteraction = onUserInteraction,
                     )
                 } else if (crop == null && imageMode) {
                     val region = imageSelection
@@ -273,64 +330,101 @@ internal fun OverlayScreen(
                         }
                     }
                     if (region == null) {
-                        GestureLassoCanvas(viewport, { imageSelection = it }, Modifier.fillMaxSize())
+                        GestureLassoCanvas(
+                            viewport,
+                            { imageSelection = it },
+                            Modifier.fillMaxSize().semantics { traversalIndex = 1f },
+                        )
                     } else {
-                        AdjustableCropBox(region, viewport, { imageSelection = it }, Modifier.fillMaxSize())
+                        AdjustableCropBox(
+                            region,
+                            viewport,
+                            { imageSelection = it },
+                            Modifier.fillMaxSize().semantics { traversalIndex = 4f },
+                        )
                     }
                     // Chips under the card could not be tapped, so keep them above it.
                     var cardHeight by remember { mutableIntStateOf(0) }
                     ScreenCodeLinkLayer(
-                        codeScans.visibleCodes(region), viewport, onDismiss, Modifier.fillMaxSize(),
+                        codeScans.visibleCodes(region),
+                        viewport,
+                        onDismiss,
+                        Modifier.fillMaxSize().semantics { traversalIndex = 3f },
                         bottomReserved = cardHeight,
+                        onCopied = announceCopied,
                     )
-                    OverlayCard(Modifier.align(Alignment.BottomCenter).onSizeChanged { cardHeight = it.height }) {
+                    val textModeDesc = stringResource(R.string.overlay_text_mode_description)
+                    val visualSearchDesc = stringResource(R.string.visual_search_description)
+                    OverlayCard(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .onSizeChanged { cardHeight = it.height }
+                            .semantics {
+                                isTraversalGroup = true
+                                traversalIndex = 5f
+                            },
+                    ) {
                         if (region != null) {
                             SelectionActions(
                                 selectedText = "",
                                 entities = codes.orEmpty().toEntities(),
                                 message = if (codes == null) R.string.overlay_scanning_codes else R.string.overlay_no_codes,
                                 onDismiss = onDismiss,
+                                onCopied = announceCopied,
                             )
                         } else {
                             OverlayMessage(R.string.overlay_select_region)
                         }
-                        if (cropFailed) OverlayMessage(R.string.overlay_crop_failed)
-                        Row(
+                        if (cropFailed) OverlayMessage(R.string.overlay_crop_failed, live = true)
+                        FlowRow(
                             Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            TextButton(onClick = {
-                                imageMode = false
-                                imageSelection = null
-                                cropFailed = false
-                            }) { Text(stringResource(R.string.overlay_text_mode)) }
-                            if (region != null) {
-                                TextButton(onClick = {
+                            TextButton(
+                                onClick = {
+                                    imageMode = false
                                     imageSelection = null
                                     cropFailed = false
-                                }) { Text(stringResource(R.string.overlay_reselect)) }
-                                Button(onClick = {
-                                    if (locked == null && !source.isRecycled) {
-                                        val fullReady = effectiveFullScanId != 0L &&
-                                            scanState.scanId == effectiveFullScanId &&
-                                            scanState.status == OcrScanSnapshot.Status.COMPLETE
-                                        val reusedLines = if (fullReady) {
-                                            cropOcrLines(scanState.lines, region).takeIf { it.isNotEmpty() }
-                                        } else {
-                                            null
+                                },
+                                modifier = Modifier
+                                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                    .semantics { contentDescription = textModeDesc },
+                            ) { Text(stringResource(R.string.overlay_text_mode)) }
+                            if (region != null) {
+                                TextButton(
+                                    onClick = {
+                                        imageSelection = null
+                                        cropFailed = false
+                                    },
+                                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                                ) { Text(stringResource(R.string.overlay_reselect)) }
+                                Button(
+                                    onClick = {
+                                        if (locked == null && !source.isRecycled) {
+                                            val fullReady = effectiveFullScanId != 0L &&
+                                                scanState.scanId == effectiveFullScanId &&
+                                                scanState.status == OcrScanSnapshot.Status.COMPLETE
+                                            val reusedLines = if (fullReady) {
+                                                cropOcrLines(scanState.lines, region).takeIf { it.isNotEmpty() }
+                                            } else {
+                                                null
+                                            }
+                                            val bitmap = copyCrop(source, region)
+                                            if (bitmap == null) {
+                                                cropFailed = true
+                                            } else {
+                                                locked = LockedCrop(bitmap, originalSize, region, reusedLines)
+                                                codeScans.lockTo(region)
+                                                onScreenshotConsumed()
+                                                visual.begin(bitmap)
+                                            }
                                         }
-                                        val bitmap = copyCrop(source, region)
-                                        if (bitmap == null) {
-                                            cropFailed = true
-                                        } else {
-                                            locked = LockedCrop(bitmap, originalSize, region, reusedLines)
-                                            codeScans.lockTo(region)
-                                            onScreenshotConsumed()
-                                            visual.begin(bitmap)
-                                        }
-                                    }
-                                }) { Text(stringResource(R.string.visual_search)) }
+                                    },
+                                    modifier = Modifier
+                                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                        .semantics { contentDescription = visualSearchDesc },
+                                ) { Text(stringResource(R.string.visual_search)) }
                             }
                         }
                     }
@@ -350,6 +444,10 @@ internal fun OverlayScreen(
                         timing = timing.takeIf { resumedFullScanId == 0L },
                         search = search,
                         onDismiss = onDismiss,
+                        onAnnounce = announce,
+                        onCopied = announceCopied,
+                        accessibilityEnabled = accessibilityEnabled,
+                        onUserInteraction = onUserInteraction,
                         onSuggestCrop = if (!search.isOpen) {
                             { region ->
                                 imageSelection = region
@@ -366,23 +464,52 @@ internal fun OverlayScreen(
         }
         if (visual.isOpen) VisualSearchPane(visual, Modifier.align(Alignment.BottomCenter))
         if (search.isOpen) TextSearchPane(search, onDismiss, Modifier.align(Alignment.BottomCenter))
-        if (!search.isOpen && !visual.isOpen && crop != null && !crop.bitmap.isRecycled) Surface(
-            modifier = Modifier.align(Alignment.TopStart).safeDrawingPadding().padding(12.dp),
-            shape = MaterialTheme.shapes.extraLarge,
-        ) {
-            TextButton(onClick = { visual.begin(crop.bitmap) }) { Text(stringResource(R.string.visual_search)) }
+        if (!search.isOpen && !visual.isOpen && crop != null && !crop.bitmap.isRecycled) {
+            val visualSearchDesc = stringResource(R.string.visual_search_description)
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .safeDrawingPadding()
+                    .padding(12.dp)
+                    .semantics { traversalIndex = 0f },
+                shape = MaterialTheme.shapes.extraLarge,
+            ) {
+                TextButton(
+                    onClick = { visual.begin(crop.bitmap) },
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .semantics { contentDescription = visualSearchDesc },
+                ) { Text(stringResource(R.string.visual_search)) }
+            }
         }
-        if (!search.isOpen && !visual.isOpen) Surface(
-            modifier = Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(12.dp),
-            shape = MaterialTheme.shapes.extraLarge,
-        ) {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.overlay_close)) }
+        if (!search.isOpen && !visual.isOpen) {
+            val closeDesc = stringResource(R.string.overlay_close_description)
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .safeDrawingPadding()
+                    .padding(12.dp),
+                shape = MaterialTheme.shapes.extraLarge,
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .semantics {
+                            traversalIndex = 0.5f
+                            contentDescription = closeDesc
+                        },
+                ) { Text(stringResource(R.string.overlay_close)) }
+            }
+        }
+        if (!search.isOpen && !visual.isOpen) {
+            LiveAnnouncement(actionAnnouncement, Modifier.align(Alignment.TopCenter).safeDrawingPadding())
         }
     }
 }
 
 @Composable
-private fun BoxScope.TextSelection(
+internal fun BoxScope.TextSelection(
     bitmap: Bitmap,
     region: PixelRegion,
     structures: List<AssistStructure>,
@@ -396,7 +523,12 @@ private fun BoxScope.TextSelection(
     timing: OcrTiming?,
     search: TextSearchSession,
     onDismiss: () -> Unit,
+    onAnnounce: (String) -> Unit,
+    onCopied: () -> Unit,
+    isLockedCrop: Boolean = false,
     onSuggestCrop: ((PixelRegion) -> Unit)? = null,
+    accessibilityEnabled: Boolean = false,
+    onUserInteraction: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val clipLabel = stringResource(R.string.overlay_clip_label)
@@ -433,20 +565,71 @@ private fun BoxScope.TextSelection(
     val entities = remember(codes, selected) { (codes + EntityAndQrDetector.extract(selected)).distinct() }
     val pending = resolvedOptions == null
     val words = resolvedOptions?.words.orEmpty()
-    if (pending || words.isNotEmpty() || onSuggestCrop != null) {
+
+    val screenshotDescription = when {
+        isLockedCrop && pending -> stringResource(R.string.overlay_screenshot_locked_crop)
+        pending -> stringResource(R.string.overlay_screenshot_scanning)
+        words.isNotEmpty() -> pluralStringResource(R.plurals.overlay_screenshot_ready, words.size, words.size)
+        else -> stringResource(R.string.overlay_screenshot_no_text)
+    }
+    val selectTextLabel = stringResource(R.string.overlay_select_text)
+    val clearSelectionLabel = stringResource(R.string.overlay_clear_selection)
+    val selectImageLabel = stringResource(R.string.overlay_select_image_action)
+    val selectionClearedMessage = stringResource(R.string.overlay_selection_cleared)
+    val canSelectText = !search.isOpen && ocrComplete && words.isNotEmpty()
+    var selectButtonHeight by remember(canSelectText, accessibilityEnabled) { mutableIntStateOf(0) }
+
+    val layerSemantics = if (search.isOpen) {
+        Modifier
+    } else {
+        val actions = buildList {
+            if (selection != null) {
+                add(
+                    CustomAccessibilityAction(clearSelectionLabel) {
+                        selection = null
+                        onAnnounce(selectionClearedMessage)
+                        true
+                    },
+                )
+            }
+            if (onSuggestCrop != null) {
+                add(
+                    CustomAccessibilityAction(selectImageLabel) {
+                        onSuggestCrop(defaultCropRegion(viewport.image))
+                        true
+                    },
+                )
+            }
+        }
+        Modifier.semantics {
+            traversalIndex = 1f
+            contentDescription = screenshotDescription
+            liveRegion = LiveRegionMode.Polite
+            if (actions.isNotEmpty()) customActions = actions
+        }
+    }
+
+    if (pending || words.isNotEmpty() || onSuggestCrop != null || !search.isOpen) {
         SelectableTextLayer(
             words = words,
             viewport = viewport,
             screen = screen,
             selection = selection,
             onSelect = { selection = it },
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().then(layerSemantics),
             pending = pending,
             onActiveHandle = { activeHandle = it },
             onSuggestCrop = onSuggestCrop,
         )
     }
-    ScreenCodeLinkLayer(links, viewport, onDismiss, Modifier.fillMaxSize())
+    ScreenCodeLinkLayer(
+        links,
+        viewport,
+        onDismiss,
+        Modifier.fillMaxSize().semantics { traversalIndex = 3f },
+        bottomReserved = selectButtonHeight,
+        onCopied = onCopied,
+    )
     if (selected.isNotEmpty() && resolvedOptions != null && !search.isOpen) {
         val rects = selectableWordCanvasRects(resolvedOptions.words, screen, viewport)
         val endpoint = activeSelectionHandle(resolvedOptions.words, rects, selection, activeHandle)
@@ -457,7 +640,7 @@ private fun BoxScope.TextSelection(
         val insets = WindowInsets.safeDrawing
         // Keep the bubble clear of the session Close control.
         val topInset = insets.getTop(density) + with(density) { 60.dp.toPx() }
-        val bottomInset = insets.getBottom(density).toFloat()
+        val bottomInset = maxOf(insets.getBottom(density), selectButtonHeight).toFloat()
         // Anchor to the permanent Search/Copy pair, so extra actions never shift them.
         val primaryWidth = with(density) { primaryActionsWidth.roundToPx() }
         val anchor = selectionToolbarPosition(endpoint, viewport.canvas,
@@ -469,14 +652,55 @@ private fun BoxScope.TextSelection(
             onCopy = {
                 val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
                 clipboard?.setPrimaryClip(android.content.ClipData.newPlainText(clipLabel, selected))
+                onCopied()
             },
             onExternalAction = onDismiss,
-            modifier = Modifier.offset { anchor }.widthIn(max = availableWidth).onSizeChanged { toolbarSize = it },
+            onCopied = onCopied,
+            modifier = Modifier
+                .offset { anchor }
+                .widthIn(max = availableWidth)
+                .onSizeChanged { toolbarSize = it }
+                .semantics { traversalIndex = 2f },
         )
+    }
+    if (accessibilityEnabled && canSelectText && resolvedOptions != null) {
+        Surface(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .onSizeChanged { selectButtonHeight = it.height }
+                .safeDrawingPadding()
+                .padding(12.dp),
+            shape = MaterialTheme.shapes.extraLarge,
+        ) {
+            TextButton(
+                onClick = {
+                    onUserInteraction()
+                    val range = resolvedOptions.searchableSelection(search::canSearch)
+                    activeHandle = SelectionHandle.END
+                    selection = range
+                    val count = range.last - range.first + 1
+                    onAnnounce(context.resources.getQuantityString(R.plurals.overlay_selected_words, count, count))
+                },
+                modifier = Modifier
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .semantics { traversalIndex = 1.5f },
+            ) { Text(selectTextLabel) }
+        }
     }
 }
 
 internal data class ResolvedTextOptions(val blocks: List<AssistTextBlock>, val words: List<SelectableWord>)
+
+/** Select the whole capture when searchable, or fall back to a searchable line or word. */
+internal fun ResolvedTextOptions.searchableSelection(canSearch: (String) -> Boolean): IntRange {
+    fun isSearchable(range: IntRange) = canSearch(selectedText(blocks, words, range))
+    if (isSearchable(words.indices)) return words.indices
+
+    val firstBlock = words.first().block
+    val firstLine = 0 until words.takeWhile { it.block == firstBlock }.size
+    if (isSearchable(firstLine)) return firstLine
+    return words.indices.firstOrNull { isSearchable(it..it) }?.let { it..it } ?: 0..0
+}
 
 /**
  * Translates [ocrLines] from crop-local coordinates into [screen] coordinates, applies
@@ -547,19 +771,51 @@ private fun SelectionActions(
     entities: List<DetectedEntity>,
     message: Int,
     onDismiss: () -> Unit,
+    onCopied: () -> Unit = {},
 ) {
     Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
         if (selectedText.isEmpty() && entities.isEmpty()) {
-            OverlayMessage(message)
+            OverlayMessage(message, live = true)
         } else {
-            EntityActionChipsRow(selectedText, entities, onDismiss)
+            EntityActionChipsRow(selectedText, entities, onDismiss, onCopied = onCopied)
         }
     }
 }
 
 @Composable
-private fun OverlayMessage(message: Int) {
-    Text(stringResource(message), Modifier.padding(horizontal = 14.dp, vertical = 8.dp))
+private fun OverlayMessage(message: Int, live: Boolean = false) {
+    Text(
+        stringResource(message),
+        Modifier
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+            .then(if (live) Modifier.semantics { liveRegion = LiveRegionMode.Polite } else Modifier),
+    )
+}
+
+/** Visually silent polite live region for discrete overlay state changes (OCR ready, copy, selection). */
+@Composable
+private fun LiveAnnouncement(message: String, modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .size(1.dp)
+            .semantics {
+                liveRegion = LiveRegionMode.Polite
+                if (message.isNotEmpty()) contentDescription = message
+            },
+    )
+}
+
+@Composable
+private fun rememberAccessibilityEnabled(): Boolean {
+    val manager = LocalContext.current.getSystemService(AccessibilityManager::class.java)
+    var enabled by remember(manager) { mutableStateOf(manager?.isEnabled == true) }
+    DisposableEffect(manager) {
+        val listener = AccessibilityManager.AccessibilityStateChangeListener { enabled = it }
+        manager?.addAccessibilityStateChangeListener(listener)
+        enabled = manager?.isEnabled == true
+        onDispose { manager?.removeAccessibilityStateChangeListener(listener) }
+    }
+    return enabled
 }
 
 @Composable
@@ -568,6 +824,7 @@ private fun ImageViewport(
     imageSize: IntSize,
     imageRegion: PixelRegion,
     modifier: Modifier = Modifier,
+    screenshotDescription: String? = null,
     content: @Composable BoxScope.(CropViewport) -> Unit,
 ) {
     val image = remember(bitmap) { bitmap.asImageBitmap() }
@@ -575,7 +832,20 @@ private fun ImageViewport(
     Box(modifier.clipToBounds().onSizeChanged { size = it }) {
         // Draw from the Canvas dimensions on the first frame. onSizeChanged state
         // reaches composition later and must not gate the captured background.
-        Canvas(Modifier.fillMaxSize()) {
+        Canvas(
+            Modifier
+                .fillMaxSize()
+                .then(
+                    if (screenshotDescription != null) {
+                        Modifier.semantics {
+                            traversalIndex = 1f
+                            contentDescription = screenshotDescription
+                        }
+                    } else {
+                        Modifier
+                    },
+                ),
+        ) {
             if (bitmap.isRecycled || this.size.width <= 0f || this.size.height <= 0f) return@Canvas
             val viewport = CropViewport(imageSize, IntSize(this.size.width.roundToInt(), this.size.height.roundToInt()))
             val destination = viewport.toCanvas(imageRegion)

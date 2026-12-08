@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import com.snipsearch.search.ProviderResult
+import com.snipsearch.search.SearchProviderConfig
 import com.snipsearch.search.SearchQueryBuilder
 import com.snipsearch.storage.ProviderSelectionStore
 
@@ -57,6 +58,7 @@ internal class TextSearchSession(
     var target by mutableStateOf<String?>(null); private set
     var isOpen by mutableStateOf(false); private set
     var failed by mutableStateOf(false); private set
+    var loading by mutableStateOf(false); private set
     @Volatile private var authorized = false
     /** When the user last clicked an opaque result redirect; its resolved target may open once. */
     @Volatile private var redirectArmedAt: Long? = null
@@ -165,6 +167,9 @@ internal class TextSearchSession(
                     }
                     return true
                 }
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    if (view === web && webView === web && authorized) loading = false
+                }
                 override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
                     if (view === web && webView === web && request?.isForMainFrame == true && authorized) fail()
                 }
@@ -172,12 +177,18 @@ internal class TextSearchSession(
         } catch (_: RuntimeException) {
             releaseWebView()
             failed = true
+            loading = false
         }
     }
 
+    fun canSearch(query: String): Boolean = searchUrl(query) != null
+
+    private fun searchUrl(query: String, provider: SearchProviderConfig = providers.textProvider) =
+        (SearchQueryBuilder.textSearchUrl(provider, query) as? ProviderResult.Valid)?.value
+
     fun submit(query: String) {
         val provider = providers.textProvider
-        val url = (SearchQueryBuilder.textSearchUrl(provider, query) as? ProviderResult.Valid)?.value
+        val url = searchUrl(query, provider)
         if (url == null) {
             close()
             Toast.makeText(context, R.string.settings_query_rejected, Toast.LENGTH_SHORT).show()
@@ -190,7 +201,7 @@ internal class TextSearchSession(
         val policyReady = try { cookies.refreshPolicy(); true } catch (_: RuntimeException) { false }
         if (submission != ticket) return
         disposed = false
-        target = url; isOpen = true; failed = false; redirectArmedAt = null; clearBangRedirectArm()
+        target = url; isOpen = true; failed = false; loading = true; redirectArmedAt = null; clearBangRedirectArm()
         if (!online()) { handOffOffline(url); return }
         if (!policyReady || !policy.isEmbedded(Uri.parse(url))) { fail(); return }
         warm(policy)
@@ -269,6 +280,7 @@ internal class TextSearchSession(
         target = null
         isOpen = false
         failed = false
+        loading = false
         cookieSession?.revokeRequest()
         runCatching {
             web.settings.blockNetworkLoads = true
@@ -292,6 +304,7 @@ internal class TextSearchSession(
         redirectArmedAt = null
         clearBangRedirectArm()
         failed = true
+        loading = false
         cookieSession?.revokeRequest()
         val web = webView ?: return
         runCatching { web.settings.blockNetworkLoads = true; web.stopLoading() }
@@ -321,7 +334,7 @@ internal class TextSearchSession(
     private fun close(hideCookies: Boolean) {
         if (disposed) return
         disposed = true
-        authorized = false; redirectArmedAt = null; clearBangRedirectArm(); target = null; isOpen = false; failed = false
+        authorized = false; redirectArmedAt = null; clearBangRedirectArm(); target = null; isOpen = false; failed = false; loading = false
         try { if (hideCookies && cookieSession == null) cookies.onHide() }
         catch (_: RuntimeException) { }
         finally { releaseWebView() }

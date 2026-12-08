@@ -10,6 +10,7 @@ import android.widget.Toast
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
@@ -27,6 +28,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
@@ -41,6 +44,7 @@ internal fun EntityActionChipsRow(
     entities: List<DetectedEntity>,
     onExternalAction: () -> Unit,
     modifier: Modifier = Modifier,
+    onCopied: () -> Unit = {},
 ) {
     val context = LocalContext.current
     LazyRow(
@@ -49,14 +53,17 @@ internal fun EntityActionChipsRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         items(entities) { entity ->
-            val label = entity.actionLabel()
+            val fullLabel = stringResource(entity.actionLabel(), entity.value)
             AssistChip(
-                onClick = { if (context.actOn(entity)) onExternalAction() },
+                onClick = { if (context.actOn(entity, onCopied)) onExternalAction() },
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .semantics { contentDescription = fullLabel },
                 label = {
                     Text(
-                        stringResource(label, entity.value),
-                        modifier = Modifier.widthIn(max = 240.dp),
-                        maxLines = 1,
+                        fullLabel,
+                        modifier = Modifier.widthIn(max = 280.dp),
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 },
@@ -65,7 +72,11 @@ internal fun EntityActionChipsRow(
         if (selectedText.isNotEmpty()) {
             item {
                 AssistChip(
-                    onClick = { context.copyExtraction(selectedText) },
+                    onClick = {
+                        context.copyExtraction(selectedText)
+                        onCopied()
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
                     label = { Text(stringResource(R.string.overlay_copy_text)) },
                 )
             }
@@ -74,7 +85,7 @@ internal fun EntityActionChipsRow(
 }
 
 /** Returns true if another app was opened. Clipboard actions stay in the overlay. */
-private fun Context.actOn(entity: DetectedEntity): Boolean {
+private fun Context.actOn(entity: DetectedEntity, onCopied: () -> Unit): Boolean {
     val intent = when (entity.kind) {
         EntityKind.URL -> {
             if (!EntityAndQrDetector.isWebUrl(entity.value)) return false
@@ -84,6 +95,7 @@ private fun Context.actOn(entity: DetectedEntity): Boolean {
         EntityKind.PHONE -> Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", entity.value, null))
         EntityKind.COUPON, EntityKind.TRACKING, EntityKind.QR_CODE, EntityKind.BARCODE -> {
             copyExtraction(entity.value)
+            onCopied()
             return false
         }
     }
@@ -116,13 +128,17 @@ private fun DetectedEntity.actionLabel(): Int = when (kind) {
 }
 
 @Composable
-internal fun EntityActionIcon(entity: DetectedEntity, onExternalAction: () -> Unit) {
+internal fun EntityActionIcon(
+    entity: DetectedEntity,
+    onExternalAction: () -> Unit,
+    onCopied: () -> Unit = {},
+) {
     val context = LocalContext.current
     val label = stringResource(entity.actionLabel(), entity.value)
     val color = MaterialTheme.colorScheme.onSurface
     DescribedIconButton(
         label = label,
-        onClick = { if (context.actOn(entity)) onExternalAction() },
+        onClick = { if (context.actOn(entity, onCopied)) onExternalAction() },
     ) {
         Canvas(Modifier.size(24.dp)) {
             scale(size.width / 24f, size.height / 24f, pivot = Offset.Zero) {

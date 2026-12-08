@@ -6,6 +6,7 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -69,6 +70,18 @@ class PrivacySettingsActivityTest {
             val apply = activity.getString(R.string.privacy_ttl_apply)
             val prefs = { PrivacyPreferences(controller.get()) }
             var nodes = activity.semantics()
+            val title = nodes.single { it.texts.contains(activity.getString(R.string.privacy_title)) }
+            assertTrue(SemanticsProperties.Heading in title.config)
+            assertEquals(
+                activity.getString(R.string.privacy_strict_off),
+                nodes.strictSwitch().config.getOrNull(SemanticsProperties.StateDescription),
+            )
+            assertTrue(nodes.any { it.texts.contains(activity.getString(R.string.privacy_ttl)) })
+            assertTrue(nodes.field()!!.texts.contains(activity.getString(R.string.privacy_ttl_short)))
+            assertTrue(nodes.any {
+                it.config.getOrNull(SemanticsProperties.LiveRegion) == LiveRegionMode.Polite &&
+                    it.texts.contains(activity.resources.getQuantityString(R.plurals.privacy_ttl_saved_minutes, 30, 30))
+            })
             assertFalse(nodes.any { node -> node.texts.any { "Save" in it && "Saved" !in it } })
             assertEquals("30", nodes.field()!!.editable)
             assertTrue(nodes.any { it.description == saved })
@@ -98,6 +111,7 @@ class PrivacySettingsActivityTest {
             activity.type("0")
             fresh().let { activity = it.first; nodes = it.second }
             assertEquals(activity.getString(R.string.privacy_ttl_invalid), nodes.field()!!.texts.last())
+            assertTrue(SemanticsProperties.Error in nodes.field()!!.config)
             assertTrue(SemanticsProperties.Disabled in nodes.single { it.description == apply }.config)
             assertTrue(nodes.strictSwitch().act(SemanticsActions.OnClick))
             assertTrue(prefs().strict)
@@ -106,6 +120,10 @@ class PrivacySettingsActivityTest {
             fresh().let { activity = it.first; nodes = it.second }
             assertNull("Strict hides the timeout", nodes.field())
             assertEquals(ToggleableState.On, nodes.strictSwitch().config[SemanticsProperties.ToggleableState])
+            assertEquals(
+                activity.getString(R.string.privacy_strict_on),
+                nodes.strictSwitch().config.getOrNull(SemanticsProperties.StateDescription),
+            )
             assertTrue(nodes.strictSwitch().act(SemanticsActions.OnClick))
             assertFalse(prefs().strict)
             assertEquals(2, removals)
