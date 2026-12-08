@@ -103,10 +103,7 @@ private fun VisualSearchBody(session: VisualSearchSession) {
             LinearProgressIndicator(
                 Modifier
                     .fillMaxWidth()
-                    .semantics {
-                        contentDescription = loadingLabel
-                        liveRegion = LiveRegionMode.Polite
-                    },
+                    .semantics { contentDescription = loadingLabel },
             )
         }
 

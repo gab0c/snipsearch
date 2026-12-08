@@ -31,11 +31,14 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.IntSize
 import com.snipsearch.R
 import com.snipsearch.extraction.DetectedEntity
+import com.snipsearch.extraction.AssistTextBlock
 import com.snipsearch.extraction.EntityKind
 import com.snipsearch.extraction.OcrLine
 import com.snipsearch.extraction.OcrWord
 import com.snipsearch.extraction.PixelRegion
 import com.snipsearch.extraction.ScreenCode
+import com.snipsearch.search.ProviderResult
+import com.snipsearch.search.SearchQueryBuilder
 import com.snipsearch.ui.theme.SnipTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -69,7 +72,7 @@ class OverlayAccessibilityTest {
         qrLinkChipExposesCopyCustomActionAndBarcodeCopiesOnTap()
         cropBoxAndCornerHandlesExposeLabelsRolesTargetsAndNudgeActions()
         lassoCanvasExposesDescriptionAndSelectRegionAction()
-        frozenScreenshotGatesSelectAllOnOcrAndNeverAutoSearches()
+        selectTextButtonWaitsForOcrAndNeverAutoSearches()
         visualSearchStatusUsesPoliteLiveRegionAndMinimumRetryTarget()
         resultsSheetHeaderFailureAndLoadingSemanticsAndLargeFontLayout()
         sessionNoticeUsesPoliteLiveRegion()
@@ -219,7 +222,7 @@ class OverlayAccessibilityTest {
         }
     }
 
-    private fun frozenScreenshotGatesSelectAllOnOcrAndNeverAutoSearches() {
+    private fun selectTextButtonWaitsForOcrAndNeverAutoSearches() {
         val bitmap = Bitmap.createBitmap(1000, 2000, Bitmap.Config.ARGB_8888)
         val screen = PixelRegion(0, 0, 1000, 2000)
         val viewport = CropViewport(IntSize(1000, 2000), IntSize(1000, 2000))
@@ -233,7 +236,6 @@ class OverlayAccessibilityTest {
             ),
         )
         try {
-            // 1. While OCR is pending, no "Select all text" or "Text ready" live announcement is exposed.
             withMountedCompose({
                 val search = rememberTextSearchSession()
                 Box(Modifier.fillMaxSize()) {
@@ -253,22 +255,18 @@ class OverlayAccessibilityTest {
                         onDismiss = {},
                         onAnnounce = {},
                         onCopied = {},
+                        accessibilityEnabled = true,
                     )
                 }
             }) { activity, nodes ->
                 val screenshot = nodes.single { it.description == activity.getString(R.string.overlay_screenshot_scanning) }
-                val actions = screenshot.config.getOrNull(SemanticsActions.CustomActions).orEmpty()
-                assertFalse(actions.any { it.label == activity.getString(R.string.overlay_select_all_text) })
+                assertEquals(LiveRegionMode.Polite, screenshot.config.getOrNull(SemanticsProperties.LiveRegion))
                 assertFalse(SemanticsActions.OnClick in screenshot.config)
-                assertFalse(nodes.any {
-                    it.config.getOrNull(SemanticsProperties.LiveRegion) == LiveRegionMode.Polite &&
-                        it.description?.contains("Text ready") == true
-                })
+                assertFalse(nodes.any { activity.getString(R.string.overlay_select_text) in it.texts })
             }
 
-            // 2. Once OCR completes, polite live region announces completion and "Select all text" is available
-            //    without starting any automatic search.
             val announcements = mutableListOf<String>()
+            var interactions = 0
             lateinit var searchSession: TextSearchSession
             withMountedCompose({
                 searchSession = rememberTextSearchSession()
@@ -290,29 +288,41 @@ class OverlayAccessibilityTest {
                         onAnnounce = { announcements += it },
                         onCopied = {},
                         onSuggestCrop = {},
+                        accessibilityEnabled = true,
+                        onUserInteraction = { interactions++ },
                     )
                 }
             }) { activity, nodes ->
                 val expectedDesc = activity.resources.getQuantityString(R.plurals.overlay_screenshot_ready, 2, 2)
-                val expectedReady = activity.resources.getQuantityString(R.plurals.overlay_ocr_ready, 2, 2)
-                assertTrue(nodes.any {
-                    it.config.getOrNull(SemanticsProperties.LiveRegion) == LiveRegionMode.Polite &&
-                        it.description == expectedReady
-                })
                 val screenshot = nodes.single { it.description == expectedDesc }
-                val selectAll = screenshot.config[SemanticsActions.CustomActions]
-                    .single { it.label == activity.getString(R.string.overlay_select_all_text) }
-                assertEquals(
-                    activity.getString(R.string.overlay_select_all_text),
-                    screenshot.config.getOrNull(SemanticsActions.OnClick)?.label,
-                )
-                assertTrue(selectAll.action())
-                assertEquals(listOf(activity.resources.getQuantityString(R.plurals.overlay_selected_all, 2, 2)), announcements)
-                assertFalse("Select all must never auto-search", searchSession.isOpen)
+                assertEquals(LiveRegionMode.Polite, screenshot.config.getOrNull(SemanticsProperties.LiveRegion))
+                assertFalse(SemanticsActions.OnClick in screenshot.config)
+                val button = nodes.single { activity.getString(R.string.overlay_select_text) in it.texts }
+                val minPx = (48f * activity.resources.displayMetrics.density).toInt()
+                assertEquals(Role.Button, button.config.getOrNull(SemanticsProperties.Role))
+                assertTrue(button.boundsInRoot.width >= minPx - 1 && button.boundsInRoot.height >= minPx - 1)
+                assertTrue(button.config[SemanticsActions.OnClick].action!!.invoke())
+                assertEquals(1, interactions)
+                assertEquals(listOf(activity.resources.getQuantityString(R.plurals.overlay_selected_words, 2, 2)), announcements)
+                assertFalse("Selecting text must never auto-search", searchSession.isOpen)
             }
         } finally {
             bitmap.recycle()
         }
+    }
+
+    @Test fun oversizedSelectionFallsBackToSearchableText() {
+        val bounds = PixelRegion(0, 0, 1, 1)
+        val oversizedWord = "x".repeat(SearchQueryBuilder.MAX_QUERY_LENGTH + 1)
+        val options = ResolvedTextOptions(
+            blocks = listOf(AssistTextBlock("First line", bounds), AssistTextBlock(oversizedWord, bounds)),
+            words = listOf(
+                SelectableWord(0, 0..4, bounds, false),
+                SelectableWord(0, 6..9, bounds, false),
+                SelectableWord(1, oversizedWord.indices, bounds, false),
+            ),
+        )
+        assertEquals(0..1, options.searchableSelection { SearchQueryBuilder.normalizeQuery(it) is ProviderResult.Valid })
     }
 
     private fun visualSearchStatusUsesPoliteLiveRegionAndMinimumRetryTarget() = withMountedCompose({
@@ -350,13 +360,7 @@ class OverlayAccessibilityTest {
             }
             override fun close() { closed = true }
         }
-        val back = Button(activity, null, android.R.attr.borderlessButtonStyle).apply {
-            isAllCaps = false
-            setText(R.string.visual_cancel)
-            minWidth = (48 * resources.displayMetrics.density).toInt()
-            minHeight = (48 * resources.displayMetrics.density).toInt()
-        }
-        val sheet = ResultsSheet(activity, session, onDismiss = { dismissed = true }, headerStart = back)
+        val sheet = ResultsSheet(activity, session, onDismiss = { dismissed = true })
         val column = sheet.getChildAt(0) as ViewGroup
         assertEquals(activity.getString(R.string.overlay_results_pane_title), column.accessibilityPaneTitle)
         val header = column.getChildAt(0) as ViewGroup
@@ -365,6 +369,7 @@ class OverlayAccessibilityTest {
         assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, grip.importantForAccessibility)
         assertEquals(activity.getString(R.string.privacy_clear_session), clear.contentDescription)
         assertEquals(activity.getString(R.string.privacy_clear_session), clear.tooltipText)
+        assertEquals(activity.getString(R.string.overlay_open_browser), (header.getChildAt(2) as TextView).text)
 
         val reducedInfo = AccessibilityNodeInfo()
         header.onInitializeAccessibilityNodeInfo(reducedInfo)
@@ -388,8 +393,9 @@ class OverlayAccessibilityTest {
                 it.label == activity.getString(R.string.overlay_results_action_reduce)
         })
 
-        val statusView = sheet.getChildAt(1) as TextView
+        val statusView = column.getChildAt(1) as TextView
         assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, statusView.accessibilityLiveRegion)
+        assertEquals(1f, statusView.alpha, 0f)
         assertEquals(activity.getString(R.string.overlay_results_loading), statusView.text.toString())
 
         loadingState = false
@@ -406,14 +412,7 @@ class OverlayAccessibilityTest {
         // Verify Back to crop does not collide with Clear Session at font scale 2.0 on a narrow 360 dp viewport.
         val largeConfig = Configuration(activity.resources.configuration).apply { fontScale = 2.0f }
         val largeContext = activity.createConfigurationContext(largeConfig)
-        val largeBack = Button(largeContext, null, android.R.attr.borderlessButtonStyle).apply {
-            isAllCaps = false
-            setText(R.string.visual_cancel)
-            minWidth = (48 * resources.displayMetrics.density).toInt()
-            minHeight = (48 * resources.displayMetrics.density).toInt()
-            maxLines = 2
-        }
-        val largeSheet = ResultsSheet(largeContext, session, onDismiss = {}, headerStart = largeBack)
+        val largeSheet = visualResultsSheet(largeContext, VisualSearchSession(largeContext), View(largeContext))
         val widthPx = (360 * largeContext.resources.displayMetrics.density).toInt()
         val heightPx = (640 * largeContext.resources.displayMetrics.density).toInt()
         largeSheet.measure(
@@ -422,7 +421,9 @@ class OverlayAccessibilityTest {
         )
         largeSheet.layout(0, 0, widthPx, heightPx)
         val largeHeader = (largeSheet.getChildAt(0) as ViewGroup).getChildAt(0) as ViewGroup
+        val largeBack = largeHeader.getChildAt(2) as TextView
         val largeClear = largeHeader.getChildAt(1)
+        assertEquals(largeContext.getString(R.string.visual_cancel), largeBack.text)
         assertTrue("Back to crop right ${largeBack.right} must not overlap Clear left ${largeClear.left}", largeBack.right <= largeClear.left)
         assertTrue("Header height ${largeHeader.height} must fit Back to crop ${largeBack.bottom}", largeHeader.height >= largeBack.bottom)
 

@@ -91,7 +91,8 @@ internal class ResultsSheet(
         minWidth = dp(48)
         minHeight = dp(48)
         isFocusable = true
-        setPadding(dp(16), dp(16), dp(16), dp(16))
+        maxLines = 2
+        setPadding(dp(12), dp(8), dp(12), dp(8))
         setOnClickListener { openBrowser() }
     }
     private val backToSelection = Button(context, null, android.R.attr.borderlessButtonStyle).apply {
@@ -102,9 +103,9 @@ internal class ResultsSheet(
         setPadding(dp(16), dp(8), dp(16), dp(8))
         setOnClickListener { session.close() }
     }
-    /** Visually silent polite live region for discrete loading/loaded transitions. */
+    /** The visible sheet owns this live region even while the WebView is loading. */
     private val statusAnnouncement = TextView(context).apply {
-        alpha = 0f
+        setTextColor(android.graphics.Color.TRANSPARENT)
         isFocusable = false
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
@@ -133,7 +134,6 @@ internal class ResultsSheet(
         clipToPadding = true
         sheet.accessibilityPaneTitle = context.getString(R.string.overlay_results_pane_title)
         addView(sheet, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        addView(statusAnnouncement, LayoutParams(1, 1))
         header.contentDescription = context.getString(R.string.overlay_results_drag_tab)
         header.isFocusable = true
         header.minimumHeight = dp(48)
@@ -170,14 +170,14 @@ internal class ResultsSheet(
         header.setOnClickListener { settle(if (mode == ResultsPaneMode.REDUCED) ResultsPaneMode.FULL else ResultsPaneMode.REDUCED) }
         header.stateDescription = modeStateDescription()
         grip.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        val gripParams = if (headerStart != null) {
+        val gripParams = if (headerStart != null || session.target != null) {
             LayoutParams(dp(40), dp(4), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(6) }
         } else {
             LayoutParams(dp(40), dp(4), Gravity.CENTER)
         }
         header.addView(grip, gripParams)
         header.addView(clear, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL))
-        headerStart?.let {
+        (headerStart ?: browser).let {
             header.addView(
                 it,
                 LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.START or Gravity.TOP).apply {
@@ -187,9 +187,9 @@ internal class ResultsSheet(
             )
         }
         sheet.addView(header, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        sheet.addView(statusAnnouncement, LinearLayout.LayoutParams(1, 1))
         sheet.addView(body, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         failure.addView(message)
-        failure.addView(browser)
         failure.addView(backToSelection)
         updateContent(0xff202124.toInt(), 0xffffffff.toInt(), 0xff9ccbff.toInt())
     }
@@ -287,7 +287,8 @@ internal class ResultsSheet(
     override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             val onClear = fromTab && event.x >= clear.left && event.x <= clear.right
-            val onStart = fromTab && headerStart?.let { it.visibility == View.VISIBLE && event.x >= it.left && event.x <= it.right } == true
+            val start = headerStart ?: browser
+            val onStart = fromTab && start.visibility == View.VISIBLE && event.x >= start.left && event.x <= start.right
             return fromTab && !onClear && !onStart
         }
         if (event.actionMasked != MotionEvent.ACTION_MOVE || !gestureActive || pageOwnsGesture) return dragging

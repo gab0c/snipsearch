@@ -294,6 +294,7 @@ class SnipVoiceInteractionSession(
                             ocrRunner = ocrRunner,
                             fullScreenScanId = fullScreenScanId.longValue,
                             timing = currentTiming,
+                            onUserInteraction = activityWatch::onUserInteraction,
                         )
                     }
                 }

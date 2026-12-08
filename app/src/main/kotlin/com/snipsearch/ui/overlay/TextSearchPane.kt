@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import com.snipsearch.search.ProviderResult
+import com.snipsearch.search.SearchProviderConfig
 import com.snipsearch.search.SearchQueryBuilder
 import com.snipsearch.storage.ProviderSelectionStore
 
@@ -176,13 +177,18 @@ internal class TextSearchSession(
         } catch (_: RuntimeException) {
             releaseWebView()
             failed = true
-        loading = false
+            loading = false
         }
     }
 
+    fun canSearch(query: String): Boolean = searchUrl(query) != null
+
+    private fun searchUrl(query: String, provider: SearchProviderConfig = providers.textProvider) =
+        (SearchQueryBuilder.textSearchUrl(provider, query) as? ProviderResult.Valid)?.value
+
     fun submit(query: String) {
         val provider = providers.textProvider
-        val url = (SearchQueryBuilder.textSearchUrl(provider, query) as? ProviderResult.Valid)?.value
+        val url = searchUrl(query, provider)
         if (url == null) {
             close()
             Toast.makeText(context, R.string.settings_query_rejected, Toast.LENGTH_SHORT).show()

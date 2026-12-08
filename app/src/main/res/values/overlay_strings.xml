@@ -32,15 +32,10 @@
     <string name="overlay_screenshot_no_text">Captured screen, no text found</string>
     <string name="overlay_screenshot_crop_mode">Captured screen, image selection</string>
     <string name="overlay_screenshot_locked_crop">Selected image area</string>
-    <string name="overlay_select_all_text">Select all text</string>
+    <string name="overlay_select_text">Select text</string>
     <string name="overlay_clear_selection">Clear text selection</string>
     <string name="overlay_select_image_action">Select image region</string>
-    <plurals name="overlay_ocr_ready">
-        <item quantity="one">Text ready, %d word recognized</item>
-        <item quantity="other">Text ready, %d words recognized</item>
-    </plurals>
-    <string name="overlay_ocr_no_text">No text found on screen</string>
-    <plurals name="overlay_selected_all">
+    <plurals name="overlay_selected_words">
         <item quantity="one">Selected %d word</item>
         <item quantity="other">Selected %d words</item>
     </plurals>

@@ -6,6 +6,7 @@ import android.icu.text.Bidi
 import android.graphics.Paint
 import android.graphics.Rect
 import android.view.Display
+import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -63,7 +64,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.unit.IntOffset
@@ -113,8 +113,10 @@ internal fun OverlayScreen(
     ocrRunner: SessionOcrRunner? = null,
     fullScreenScanId: Long = 0L,
     timing: OcrTiming? = null,
+    onUserInteraction: () -> Unit = {},
 ) {
     val sessionContext = LocalContext.current
+    val accessibilityEnabled = rememberAccessibilityEnabled()
     val appContext = sessionContext.applicationContext
     val ownedRunner = remember(appContext, ocrRunner) {
         if (ocrRunner == null) SessionOcrRunner(OcrCoordinator(appContext)) else null
@@ -135,9 +137,26 @@ internal fun OverlayScreen(
     var cropScanId by remember { mutableLongStateOf(0L) }
     // Scan each locked crop once; reopening it after the visual pane keeps that scan's result.
     var scannedCrop by remember { mutableStateOf<LockedCrop?>(null) }
+    var pendingAnnouncement by remember(screenshot) { mutableStateOf("") }
+    var announcementCount by remember(screenshot) { mutableIntStateOf(0) }
     var actionAnnouncement by remember(screenshot) { mutableStateOf("") }
+    val announce: (String) -> Unit = {
+        pendingAnnouncement = it
+        announcementCount++
+    }
+    LaunchedEffect(screenshot, announcementCount) {
+        if (announcementCount == 0) return@LaunchedEffect
+        if (actionAnnouncement == pendingAnnouncement) {
+            actionAnnouncement = ""
+            delay(150)
+        }
+        actionAnnouncement = pendingAnnouncement
+    }
     val copiedMessage = stringResource(R.string.overlay_copied)
-    val announceCopied = { actionAnnouncement = copiedMessage }
+    val announceCopied = {
+        onUserInteraction()
+        announce(copiedMessage)
+    }
     val search = rememberTextSearchSession(onHandoff = onDismiss)
     val visual = remember(sessionContext) { VisualSearchSession(sessionContext, onDismiss = onDismiss) }
     // Outlives the screenshot: a locked crop keeps reading codes the full scan found.
@@ -284,9 +303,11 @@ internal fun OverlayScreen(
                         timing = null,
                         search = search,
                         onDismiss = onDismiss,
-                        onAnnounce = { actionAnnouncement = it },
+                        onAnnounce = announce,
                         onCopied = announceCopied,
                         isLockedCrop = true,
+                        accessibilityEnabled = accessibilityEnabled,
+                        onUserInteraction = onUserInteraction,
                     )
                 } else if (crop == null && imageMode) {
                     val region = imageSelection
@@ -423,8 +444,10 @@ internal fun OverlayScreen(
                         timing = timing.takeIf { resumedFullScanId == 0L },
                         search = search,
                         onDismiss = onDismiss,
-                        onAnnounce = { actionAnnouncement = it },
+                        onAnnounce = announce,
                         onCopied = announceCopied,
+                        accessibilityEnabled = accessibilityEnabled,
+                        onUserInteraction = onUserInteraction,
                         onSuggestCrop = if (!search.isOpen) {
                             { region ->
                                 imageSelection = region
@@ -439,7 +462,6 @@ internal fun OverlayScreen(
             }
             BorderGlow(ocrLoading, Modifier.fillMaxSize())
         }
-        LiveAnnouncement(actionAnnouncement)
         if (visual.isOpen) VisualSearchPane(visual, Modifier.align(Alignment.BottomCenter))
         if (search.isOpen) TextSearchPane(search, onDismiss, Modifier.align(Alignment.BottomCenter))
         if (!search.isOpen && !visual.isOpen && crop != null && !crop.bitmap.isRecycled) {
@@ -466,17 +488,22 @@ internal fun OverlayScreen(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .safeDrawingPadding()
-                    .padding(12.dp)
-                    .semantics { traversalIndex = 0.5f },
+                    .padding(12.dp),
                 shape = MaterialTheme.shapes.extraLarge,
             ) {
                 TextButton(
                     onClick = onDismiss,
                     modifier = Modifier
                         .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                        .semantics { contentDescription = closeDesc },
+                        .semantics {
+                            traversalIndex = 0.5f
+                            contentDescription = closeDesc
+                        },
                 ) { Text(stringResource(R.string.overlay_close)) }
             }
+        }
+        if (!search.isOpen && !visual.isOpen) {
+            LiveAnnouncement(actionAnnouncement, Modifier.align(Alignment.TopCenter).safeDrawingPadding())
         }
     }
 }
@@ -500,6 +527,8 @@ internal fun BoxScope.TextSelection(
     onCopied: () -> Unit,
     isLockedCrop: Boolean = false,
     onSuggestCrop: ((PixelRegion) -> Unit)? = null,
+    accessibilityEnabled: Boolean = false,
+    onUserInteraction: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val clipLabel = stringResource(R.string.overlay_clip_label)
@@ -537,44 +566,23 @@ internal fun BoxScope.TextSelection(
     val pending = resolvedOptions == null
     val words = resolvedOptions?.words.orEmpty()
 
-    val ocrAnnouncement = when {
-        search.isOpen || !ocrComplete || resolvedOptions == null -> ""
-        words.isNotEmpty() -> pluralStringResource(R.plurals.overlay_ocr_ready, words.size, words.size)
-        else -> stringResource(R.string.overlay_ocr_no_text)
-    }
-    LiveAnnouncement(ocrAnnouncement)
-
     val screenshotDescription = when {
-        isLockedCrop && !ocrComplete -> stringResource(R.string.overlay_screenshot_locked_crop)
-        !ocrComplete -> stringResource(R.string.overlay_screenshot_scanning)
+        isLockedCrop && pending -> stringResource(R.string.overlay_screenshot_locked_crop)
+        pending -> stringResource(R.string.overlay_screenshot_scanning)
         words.isNotEmpty() -> pluralStringResource(R.plurals.overlay_screenshot_ready, words.size, words.size)
         else -> stringResource(R.string.overlay_screenshot_no_text)
     }
-    val selectAllLabel = stringResource(R.string.overlay_select_all_text)
+    val selectTextLabel = stringResource(R.string.overlay_select_text)
     val clearSelectionLabel = stringResource(R.string.overlay_clear_selection)
     val selectImageLabel = stringResource(R.string.overlay_select_image_action)
-    val selectedAllMessage = if (words.isNotEmpty()) {
-        pluralStringResource(R.plurals.overlay_selected_all, words.size, words.size)
-    } else {
-        ""
-    }
     val selectionClearedMessage = stringResource(R.string.overlay_selection_cleared)
+    val canSelectText = !search.isOpen && ocrComplete && words.isNotEmpty()
+    var selectButtonHeight by remember(canSelectText, accessibilityEnabled) { mutableIntStateOf(0) }
 
     val layerSemantics = if (search.isOpen) {
         Modifier
     } else {
-        // Gate "Select all text" strictly on OCR completion so AssistStructure text is never exposed early.
-        val canSelectAll = ocrComplete && resolvedOptions != null && words.isNotEmpty()
-        val selectAllAction: () -> Boolean = {
-            activeHandle = SelectionHandle.END
-            selection = words.indices
-            onAnnounce(selectedAllMessage)
-            true
-        }
         val actions = buildList {
-            if (canSelectAll && selection != words.indices) {
-                add(CustomAccessibilityAction(selectAllLabel, selectAllAction))
-            }
             if (selection != null) {
                 add(
                     CustomAccessibilityAction(clearSelectionLabel) {
@@ -596,9 +604,7 @@ internal fun BoxScope.TextSelection(
         Modifier.semantics {
             traversalIndex = 1f
             contentDescription = screenshotDescription
-            if (canSelectAll && selection != words.indices) {
-                onClick(label = selectAllLabel, action = selectAllAction)
-            }
+            liveRegion = LiveRegionMode.Polite
             if (actions.isNotEmpty()) customActions = actions
         }
     }
@@ -621,6 +627,7 @@ internal fun BoxScope.TextSelection(
         viewport,
         onDismiss,
         Modifier.fillMaxSize().semantics { traversalIndex = 3f },
+        bottomReserved = selectButtonHeight,
         onCopied = onCopied,
     )
     if (selected.isNotEmpty() && resolvedOptions != null && !search.isOpen) {
@@ -633,7 +640,7 @@ internal fun BoxScope.TextSelection(
         val insets = WindowInsets.safeDrawing
         // Keep the bubble clear of the session Close control.
         val topInset = insets.getTop(density) + with(density) { 60.dp.toPx() }
-        val bottomInset = insets.getBottom(density).toFloat()
+        val bottomInset = maxOf(insets.getBottom(density), selectButtonHeight).toFloat()
         // Anchor to the permanent Search/Copy pair, so extra actions never shift them.
         val primaryWidth = with(density) { primaryActionsWidth.roundToPx() }
         val anchor = selectionToolbarPosition(endpoint, viewport.canvas,
@@ -656,9 +663,44 @@ internal fun BoxScope.TextSelection(
                 .semantics { traversalIndex = 2f },
         )
     }
+    if (accessibilityEnabled && canSelectText && resolvedOptions != null) {
+        Surface(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .onSizeChanged { selectButtonHeight = it.height }
+                .safeDrawingPadding()
+                .padding(12.dp),
+            shape = MaterialTheme.shapes.extraLarge,
+        ) {
+            TextButton(
+                onClick = {
+                    onUserInteraction()
+                    val range = resolvedOptions.searchableSelection(search::canSearch)
+                    activeHandle = SelectionHandle.END
+                    selection = range
+                    val count = range.last - range.first + 1
+                    onAnnounce(context.resources.getQuantityString(R.plurals.overlay_selected_words, count, count))
+                },
+                modifier = Modifier
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .semantics { traversalIndex = 1.5f },
+            ) { Text(selectTextLabel) }
+        }
+    }
 }
 
 internal data class ResolvedTextOptions(val blocks: List<AssistTextBlock>, val words: List<SelectableWord>)
+
+/** Select the whole capture when searchable, or fall back to a searchable line or word. */
+internal fun ResolvedTextOptions.searchableSelection(canSearch: (String) -> Boolean): IntRange {
+    fun isSearchable(range: IntRange) = canSearch(selectedText(blocks, words, range))
+    if (isSearchable(words.indices)) return words.indices
+
+    val firstBlock = words.first().block
+    val firstLine = 0 until words.takeWhile { it.block == firstBlock }.size
+    if (isSearchable(firstLine)) return firstLine
+    return words.indices.firstOrNull { isSearchable(it..it) }?.let { it..it } ?: 0..0
+}
 
 /**
  * Translates [ocrLines] from crop-local coordinates into [screen] coordinates, applies
@@ -752,7 +794,7 @@ private fun OverlayMessage(message: Int, live: Boolean = false) {
 
 /** Visually silent polite live region for discrete overlay state changes (OCR ready, copy, selection). */
 @Composable
-internal fun LiveAnnouncement(message: String, modifier: Modifier = Modifier) {
+private fun LiveAnnouncement(message: String, modifier: Modifier = Modifier) {
     Box(
         modifier
             .size(1.dp)
@@ -761,6 +803,19 @@ internal fun LiveAnnouncement(message: String, modifier: Modifier = Modifier) {
                 if (message.isNotEmpty()) contentDescription = message
             },
     )
+}
+
+@Composable
+private fun rememberAccessibilityEnabled(): Boolean {
+    val manager = LocalContext.current.getSystemService(AccessibilityManager::class.java)
+    var enabled by remember(manager) { mutableStateOf(manager?.isEnabled == true) }
+    DisposableEffect(manager) {
+        val listener = AccessibilityManager.AccessibilityStateChangeListener { enabled = it }
+        manager?.addAccessibilityStateChangeListener(listener)
+        enabled = manager?.isEnabled == true
+        onDispose { manager?.removeAccessibilityStateChangeListener(listener) }
+    }
+    return enabled
 }
 
 @Composable

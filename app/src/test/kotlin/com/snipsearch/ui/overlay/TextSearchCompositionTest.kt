@@ -62,8 +62,8 @@ class TextSearchCompositionTest {
             val browser = descendants(sheet).filterIsInstance<TextView>().filter {
                 it.text.toString() == activity.getString(R.string.overlay_open_browser)
             }
-            if (accepted) assertTrue(browser.none { it.isShown })
-            else assertTrue("Failure must replace WebView with the browser fallback", browser.any { it.isShown })
+            assertTrue(browser.single().isShown)
+            session.inspectWebView { assertEquals(accepted, it?.isShown == true) }
             assertTrue(clear.performClick())
             frames()
             assertFalse(clear.isEnabled)
