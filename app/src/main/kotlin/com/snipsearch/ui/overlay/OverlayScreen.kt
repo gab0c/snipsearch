@@ -113,6 +113,7 @@ internal fun OverlayScreen(
     fullScreenScanId: Long = 0L,
     timing: OcrTiming? = null,
     onUserInteraction: () -> Unit = {},
+    onSearchResultsVisibilityChanged: (Boolean) -> Unit = {},
 ) {
     val sessionContext = LocalContext.current
     val appContext = sessionContext.applicationContext
@@ -157,6 +158,10 @@ internal fun OverlayScreen(
     }
     val search = rememberTextSearchSession(onHandoff = onDismiss)
     val visual = remember(sessionContext) { VisualSearchSession(sessionContext, onDismiss = onDismiss) }
+    val searchResultsVisible = search.isOpen || visual.isOpen
+    LaunchedEffect(searchResultsVisible) {
+        onSearchResultsVisibilityChanged(searchResultsVisible)
+    }
     // Outlives the screenshot: a locked crop keeps reading codes the full scan found.
     val codeScans = remember { ScreenCodeScans() }
     DisposableEffect(codeScans) {
