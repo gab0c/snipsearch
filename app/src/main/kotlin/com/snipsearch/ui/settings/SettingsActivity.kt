@@ -18,8 +18,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -51,8 +49,7 @@ class SettingsActivity : ComponentActivity() {
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Text(stringResource(R.string.app_name), modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
-                        Text(stringResource(if (assistantEnabled) R.string.settings_assistant_active else R.string.settings_assistant_inactive), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                        Button(onClick = { openAssistantSettings() }) { Text(stringResource(R.string.settings_assistant_button)) }
+                        AssistantSetupCard(assistantEnabled, onOpenAssistantSettings = ::openAssistantSettings)
                         OutlinedButton(onClick = { startActivity(Intent(this@SettingsActivity, PrivacySettingsActivity::class.java)) }) { Text(stringResource(R.string.privacy_title)) }
                         Text(stringResource(R.string.settings_text_provider), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
                         Text(stringResource(R.string.settings_text_scope))

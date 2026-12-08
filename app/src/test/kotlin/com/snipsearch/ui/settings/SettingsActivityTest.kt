@@ -49,22 +49,103 @@ class SettingsActivityTest {
         assertFalse(launchSettings { throw ActivityNotFoundException() })
     }
 
-    @Test fun assistantSettingsButtonShowsAToastWhenBothLaunchesFail() {
+    @Test fun assistantSettingsButtonsShowAToastWhenBothLaunchesFail() {
         val controller = Robolectric.buildActivity(SettingsActivity::class.java).setup().visible()
         val activity = controller.get()
         val application = shadowOf(activity.application)
         application.checkActivities(true)
         try {
-            ShadowToast.reset()
-            val button = activity.semantics().single { it.label == activity.getString(R.string.settings_assistant_button) }
-            assertTrue(requireNotNull(button.config[SemanticsActions.OnClick].action).invoke())
-            assertEquals(activity.getString(R.string.settings_assistant_unavailable), ShadowToast.getTextOfLatestToast())
-            assertNull(shadowOf(activity).nextStartedActivity)
+            for (label in listOf(R.string.settings_assistant_button, R.string.setup_screen_button)) {
+                ShadowToast.reset()
+                val button = activity.semantics().single { it.label == activity.getString(label) }
+                assertTrue(requireNotNull(button.config[SemanticsActions.OnClick].action).invoke())
+                assertEquals(activity.getString(R.string.settings_assistant_unavailable), ShadowToast.getTextOfLatestToast())
+                assertNull(shadowOf(activity).nextStartedActivity)
+            }
         } finally {
             application.checkActivities(false)
             controller.pause().stop().destroy()
         }
     }
+
+    @Test fun setupStepsShowWhileTheRoleIsMissing() {
+        val controller = Robolectric.buildActivity(SettingsActivity::class.java).setup().visible()
+        val activity = controller.get()
+        try {
+            val labels = activity.semantics().mapNotNull { it.label }
+            for (id in setupSteps + R.string.settings_assistant_inactive) assertTrue(activity.getString(id), activity.getString(id) in labels)
+            for (id in listOf(R.string.setup_show, R.string.setup_hide, R.string.setup_open_summary)) {
+                assertFalse(activity.getString(id), activity.getString(id) in labels)
+            }
+            assertFalse(activity.getString(R.string.setup_step_done) in activity.descriptions())
+            // The screen content step opens the same guarded assistant settings page.
+            val screen = activity.semantics().single { it.label == activity.getString(R.string.setup_screen_button) }
+            assertTrue(requireNotNull(screen.config[SemanticsActions.OnClick].action).invoke())
+            assertEquals(Settings.ACTION_VOICE_INPUT_SETTINGS, shadowOf(activity).nextStartedActivity.action)
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun aHeldRoleShrinksTheCardUntilTheUserReopensIt() {
+        val roles = shadowOf(RuntimeEnvironment.getApplication().getSystemService(RoleManager::class.java))
+        roles.addAvailableRole(RoleManager.ROLE_ASSISTANT)
+        roles.addHeldRole(RoleManager.ROLE_ASSISTANT)
+        val controller = Robolectric.buildActivity(SettingsActivity::class.java).setup().visible()
+        try {
+            val activity = controller.get()
+            val labels = activity.semantics().mapNotNull { it.label }
+            for (id in listOf(R.string.setup_title, R.string.settings_assistant_active, R.string.setup_open_summary, R.string.setup_show)) {
+                assertTrue(activity.getString(id), activity.getString(id) in labels)
+            }
+            for (id in setupSteps) assertFalse(activity.getString(id), activity.getString(id) in labels)
+            val show = activity.semantics().single { it.label == activity.getString(R.string.setup_show) }
+            assertTrue(requireNotNull(show.config[SemanticsActions.OnClick].action).invoke())
+
+            // Read the reopened card from a recreated activity; the choice is saved instance state.
+            controller.recreate()
+            val reopened = controller.get()
+            val shown = reopened.semantics().mapNotNull { it.label }
+            for (id in setupSteps + R.string.setup_hide) assertTrue(reopened.getString(id), reopened.getString(id) in shown)
+            assertFalse(reopened.getString(R.string.setup_open_summary) in shown)
+            // Only the role step can be marked done; the tile step waits for System UI's answer.
+            assertEquals(listOf(reopened.getString(R.string.setup_step_done)), reopened.descriptions())
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun stepsStayOpenWhenTheRoleIsGrantedAgainInTheSameVisit() {
+        val roles = shadowOf(RuntimeEnvironment.getApplication().getSystemService(RoleManager::class.java))
+        roles.addAvailableRole(RoleManager.ROLE_ASSISTANT)
+        roles.addHeldRole(RoleManager.ROLE_ASSISTANT)
+        val controller = Robolectric.buildActivity(SettingsActivity::class.java).setup().visible()
+        try {
+            assertTrue(controller.get().getString(R.string.setup_show) in controller.get().semantics().mapNotNull { it.label })
+            // The user picks another assistant, then grants SnipSearch the role again.
+            roles.removeHeldRole(RoleManager.ROLE_ASSISTANT)
+            controller.recreate()
+            controller.get().semantics()
+            roles.addHeldRole(RoleManager.ROLE_ASSISTANT)
+            controller.recreate()
+            val activity = controller.get()
+            val labels = activity.semantics().mapNotNull { it.label }
+            for (id in setupSteps + R.string.setup_hide) assertTrue(activity.getString(id), activity.getString(id) in labels)
+            assertFalse(activity.getString(R.string.setup_open_summary) in labels)
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    private val setupSteps = listOf(
+        R.string.setup_role_title,
+        R.string.settings_assistant_button,
+        R.string.setup_screen_title,
+        R.string.setup_screen_button,
+        R.string.setup_tile_title,
+        R.string.setup_tile_button,
+        R.string.setup_open_title,
+        R.string.setup_open_gesture,
+        R.string.setup_open_home,
+        R.string.setup_open_tile,
+    )
+
+    private fun SettingsActivity.descriptions(): List<String> =
+        semantics().flatMap { it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() }
 
     @Test fun textProviderRadioRowSelectsAndPersistsTheChoice() {
         val controller = Robolectric.buildActivity(SettingsActivity::class.java).setup().visible()
