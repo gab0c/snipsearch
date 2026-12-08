@@ -3,8 +3,7 @@ package com.snipsearch.ui.settings
 import androidx.annotation.StringRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,12 +24,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -48,7 +47,8 @@ private val ChooseAssistantButton = Rect(0.058f, 0.096f, 0.942f, 0.461f)
 /**
  * Shown in the assistant window when no screenshot arrives, which usually means "Use screen and
  * app data" is off. It pictures the way back to that switch from the SnipSearch app and offers a
- * shortcut to the system page. Holds no screen content. Tapping outside the card closes it.
+ * shortcut to the system page. Holds no screen content. Tapping outside the card closes it; the
+ * taps carry no semantics, so TalkBack reads the card's own content and uses Close or Back.
  */
 @Composable
 internal fun ScreenAccessHelp(onOpenAssistantSettings: () -> Unit, onClose: () -> Unit) {
@@ -56,18 +56,14 @@ internal fun ScreenAccessHelp(onOpenAssistantSettings: () -> Unit, onClose: () -
         Modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.6f))
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClose)
+            .pointerInput(onClose) { detectTapGestures { onClose() } }
             .safeDrawingPadding()
             .padding(16.dp),
         contentAlignment = Alignment.Center,
     ) {
         Surface(
             // Taps inside the card must not reach the backdrop.
-            Modifier.widthIn(max = 520.dp).clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {},
-            ),
+            Modifier.widthIn(max = 520.dp).pointerInput(Unit) { detectTapGestures { } },
             shape = MaterialTheme.shapes.extraLarge,
             tonalElevation = 6.dp,
         ) {
