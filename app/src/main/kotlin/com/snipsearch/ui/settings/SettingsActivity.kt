@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.snipsearch.R
 import com.snipsearch.search.BuiltInProviders
+import com.snipsearch.search.SearchProviderConfig
 import com.snipsearch.storage.ProviderSelectionStore
 import com.snipsearch.ui.theme.SnipTheme
 
@@ -57,76 +58,26 @@ class SettingsActivity : ComponentActivity() {
                             modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
                         ) { Text(stringResource(R.string.privacy_title)) }
                         val textProviderTitle = stringResource(R.string.settings_text_provider)
-                        val selectedTextName = BuiltInProviders.textPresets.firstOrNull { it.config.id == textId }?.config?.displayName
-                            ?: store.textProvider.displayName
-                        val textGroupState = stringResource(R.string.settings_group_selected, selectedTextName)
-                        val selectedState = stringResource(R.string.settings_selected)
-                        val notSelectedState = stringResource(R.string.settings_not_selected)
                         Text(textProviderTitle, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
                         Text(stringResource(R.string.settings_text_scope))
-                        Column(
-                            Modifier
-                                .selectableGroup()
-                                .semantics {
-                                    contentDescription = textProviderTitle
-                                    stateDescription = textGroupState
-                                },
-                        ) {
-                            BuiltInProviders.textPresets.forEach { preset ->
-                                val isSelected = textId == preset.config.id
-                                val select = { store.textProvider = preset.config; textId = store.textProvider.id }
-                                Row(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .selectable(isSelected, role = Role.RadioButton, onClick = select)
-                                        .semantics {
-                                            stateDescription = if (isSelected) selectedState else notSelectedState
-                                        }
-                                        .padding(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    RadioButton(selected = isSelected, onClick = null)
-                                    Text(preset.config.displayName, Modifier.weight(1f).padding(start = 12.dp))
-                                }
-                            }
-                        }
+                        ProviderRadioGroup(
+                            title = textProviderTitle,
+                            providers = BuiltInProviders.textPresets.map { it.config },
+                            selectedId = textId,
+                            fallbackName = { store.textProvider.displayName },
+                            onSelect = { store.textProvider = it; textId = store.textProvider.id },
+                        )
                         val visualProviderTitle = stringResource(R.string.settings_visual_provider)
                         Text(visualProviderTitle, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
                         if (store.supportsVisualSearch) {
-                            val selectedVisualName = store.supportedVisualProviders.firstOrNull { it.id == visualId }?.displayName
-                                ?: store.visualProvider.displayName
-                            val visualGroupState = stringResource(R.string.settings_group_selected, selectedVisualName)
                             Text(stringResource(R.string.settings_visual_scope_active), style = MaterialTheme.typography.bodySmall)
-                            Column(
-                                Modifier
-                                    .selectableGroup()
-                                    .semantics {
-                                        contentDescription = visualProviderTitle
-                                        stateDescription = visualGroupState
-                                    },
-                            ) {
-                                store.supportedVisualProviders.forEach { provider ->
-                                    val isSelected = visualId == provider.id
-                                    Row(
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
-                                            .selectable(isSelected, role = Role.RadioButton, onClick = {
-                                                store.visualProvider = provider
-                                                visualId = store.visualProvider.id
-                                            })
-                                            .semantics {
-                                                stateDescription = if (isSelected) selectedState else notSelectedState
-                                            }
-                                            .padding(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        RadioButton(selected = isSelected, onClick = null)
-                                        Text(provider.displayName, Modifier.weight(1f).padding(start = 12.dp))
-                                    }
-                                }
-                            }
+                            ProviderRadioGroup(
+                                title = visualProviderTitle,
+                                providers = store.supportedVisualProviders,
+                                selectedId = visualId,
+                                fallbackName = { store.visualProvider.displayName },
+                                onSelect = { store.visualProvider = it; visualId = store.visualProvider.id },
+                            )
                         } else {
                             Text(store.visualProvider.displayName)
                             Text(stringResource(R.string.settings_visual_scope), style = MaterialTheme.typography.bodySmall)
@@ -159,6 +110,47 @@ class SettingsActivity : ComponentActivity() {
     internal fun openAssistantSettings() {
         if (!launchSettings(::startActivity)) {
             Toast.makeText(this, R.string.settings_assistant_unavailable, Toast.LENGTH_SHORT).show()
+        }
+    }
+}
+
+/** Radio rows for one provider kind. The caller owns the selected ID and saves each choice. */
+@Composable
+private fun ProviderRadioGroup(
+    title: String,
+    providers: List<SearchProviderConfig>,
+    selectedId: String,
+    fallbackName: () -> String,
+    onSelect: (SearchProviderConfig) -> Unit,
+) {
+    val selectedName = providers.firstOrNull { it.id == selectedId }?.displayName ?: fallbackName()
+    val groupState = stringResource(R.string.settings_group_selected, selectedName)
+    val selectedState = stringResource(R.string.settings_selected)
+    val notSelectedState = stringResource(R.string.settings_not_selected)
+    Column(
+        Modifier
+            .selectableGroup()
+            .semantics {
+                contentDescription = title
+                stateDescription = groupState
+            },
+    ) {
+        providers.forEach { provider ->
+            val isSelected = selectedId == provider.id
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .selectable(isSelected, role = Role.RadioButton, onClick = { onSelect(provider) })
+                    .semantics {
+                        stateDescription = if (isSelected) selectedState else notSelectedState
+                    }
+                    .padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(selected = isSelected, onClick = null)
+                Text(provider.displayName, Modifier.weight(1f).padding(start = 12.dp))
+            }
         }
     }
 }
