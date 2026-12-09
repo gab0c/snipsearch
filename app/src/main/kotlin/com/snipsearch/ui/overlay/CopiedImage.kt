@@ -1,11 +1,14 @@
 package com.snipsearch.ui.overlay
 
 import android.app.AlarmManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.graphics.Bitmap
@@ -33,9 +36,9 @@ import java.util.concurrent.atomic.AtomicInteger
  * only a `content://` link to it, so the bytes must outlive the overlay for a paste in another app
  * to work. They are zeroed when the next image is copied or [clear] is called. After
  * [LIFETIME_MS], the time after which Android clears the clipboard itself, reads are refused, and
- * an inexact alarm on the elapsed-time clock zeroes them, usually within its window; Android can
- * defer it, so the next overlay also clears an expired image. Nothing is written to disk; a
- * process restart loses the image.
+ * an inexact alarm on the elapsed-time clock zeroes them; Android can defer its delivery, so the
+ * next overlay also clears an expired image. Nothing is written to disk; a process restart loses
+ * the image.
  */
 internal object CopiedImageStore {
     const val LIFETIME_MS = 60 * 60 * 1000L
@@ -51,13 +54,10 @@ internal object CopiedImageStore {
     private val lock = Any()
     private var entry: Entry? = null
     private val random = SecureRandom()
-    private var alarms: AlarmManager? = null
-    // A callback queued before a newer copy replaced its image leaves that image alone.
-    private val expire = AlarmManager.OnAlarmListener { expireIfDue() }
 
     /**
      * Takes ownership of [png], drops any earlier image, and returns the token that reads it. An
-     * alarm on the elapsed-time clock clears it, at the latest when the phone next wakes.
+     * inexact alarm on the elapsed-time clock then runs [CopiedImageExpiry].
      */
     fun put(context: Context, png: ByteArray, now: Long = SystemClock.elapsedRealtime()): String {
         val token = ByteArray(16).also(random::nextBytes).joinToString("") { "%02x".format(it) }
@@ -65,10 +65,10 @@ internal object CopiedImageStore {
             entry?.let { MemoryScrubber.zero(it.bytes) }
             entry = Entry(token, png, now + LIFETIME_MS)
         }
-        val manager = context.getSystemService(AlarmManager::class.java)
-        alarms?.cancel(expire)
-        manager?.setWindow(AlarmManager.ELAPSED_REALTIME, now + LIFETIME_MS, EXPIRY_WINDOW_MS, "SnipSearch:copied-image", expire, null)
-        alarms = manager
+        // One alarm, replaced by each copy; a late one only clears an image past its own hour.
+        context.getSystemService(AlarmManager::class.java)?.setWindow(
+            AlarmManager.ELAPSED_REALTIME, now + LIFETIME_MS, EXPIRY_WINDOW_MS, CopiedImageExpiry.pendingIntent(context),
+        )
         return token
     }
 
@@ -99,8 +99,6 @@ internal object CopiedImageStore {
             entry?.let { MemoryScrubber.zero(it.bytes) }
             entry = null
         }
-        alarms?.cancel(expire)
-        alarms = null
     }
 
     private fun current(token: String, now: Long): Entry? {
@@ -178,6 +176,20 @@ class CopiedImageProvider : ContentProvider() {
         }
 
         private val TOKEN = Regex("[0-9a-f]{32}")
+    }
+}
+
+/** Clears an expired copied image when its alarm fires. Not exported; only its own alarm runs it. */
+class CopiedImageExpiry : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) = CopiedImageStore.expireIfDue()
+
+    internal companion object {
+        fun pendingIntent(context: Context): PendingIntent = PendingIntent.getBroadcast(
+            context,
+            0,
+            Intent(context, CopiedImageExpiry::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
     }
 }
 

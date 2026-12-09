@@ -87,6 +87,10 @@
             android:exported="false"
             android:grantUriPermissions="true" />
 
+        <receiver
+            android:name=".ui.overlay.CopiedImageExpiry"
+            android:exported="false" />
+
         <activity
             android:name=".assistant.TileCaptureActivity"
             android:exported="false"
