@@ -26,18 +26,26 @@ import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.io.IOException
 import java.security.SecureRandom
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The one image the user copied from the overlay, as PNG bytes in RAM. Android's clipboard holds
  * only a `content://` link to it, so the bytes must outlive the overlay for a paste in another app
- * to work. They are zeroed when the next image is copied, when [clear] is called, and after
- * [LIFETIME_MS], the time after which Android clears the clipboard itself, counting time asleep.
- * Nothing is written to disk; a process restart loses the image.
+ * to work. They are zeroed when the next image is copied or [clear] is called. After
+ * [LIFETIME_MS], the time after which Android clears the clipboard itself, reads are refused, and
+ * an inexact alarm on the elapsed-time clock zeroes them within its window, or when the phone
+ * next wakes. Nothing is written to disk; a process restart loses the image.
  */
 internal object CopiedImageStore {
     const val LIFETIME_MS = 60 * 60 * 1000L
 
     private class Entry(val token: String, val bytes: ByteArray, val expiresAt: Long)
+
+    /**
+     * Counts clipboard writes from any overlay, so an image still encoding never replaces
+     * something copied after it.
+     */
+    val copies = AtomicInteger()
 
     private val lock = Any()
     private var entry: Entry? = null
@@ -170,11 +178,8 @@ private const val PIPE_RETRY_MS = 20L
 internal fun writeCopiedImage(output: ParcelFileDescriptor, token: String, data: ByteArray) {
     val fd = output.fileDescriptor
     try {
-        try {
-            Os.fcntlInt(fd, OsConstants.F_SETFL, OsConstants.O_NONBLOCK)
-        } catch (_: ErrnoException) {
-            // Writes block instead.
-        }
+        // Without a non-blocking pipe a stalled reader could hold this copy, so send nothing.
+        Os.fcntlInt(fd, OsConstants.F_SETFL, OsConstants.O_NONBLOCK)
         val stream = FileOutputStream(fd)
         val deadline = SystemClock.elapsedRealtime() + COPIED_IMAGE_WRITE_TIMEOUT_MS
         var offset = 0
@@ -190,6 +195,8 @@ internal fun writeCopiedImage(output: ParcelFileDescriptor, token: String, data:
                 SystemClock.sleep(PIPE_RETRY_MS)
             }
         }
+    } catch (_: ErrnoException) {
+        // The pipe could not be made non-blocking.
     } catch (_: IOException) {
         // The reader closed its end.
     } finally {

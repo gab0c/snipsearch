@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -66,22 +66,30 @@ internal fun selectionToolbarPosition(anchor: Offset?, canvas: IntSize, toolbar:
 
 /**
  * Centres an image selection's toolbar under [box], or above it when there is no room below, and
- * keeps it inside the safe viewport. A box that leaves room on neither side gets the toolbar over
- * its own bottom edge.
+ * keeps it inside the safe viewport. A box that leaves no room above or below gets the toolbar
+ * beside it, level with its middle, or over its middle, away from the corner handles.
  */
 internal fun imageToolbarPosition(box: Rect, canvas: IntSize, toolbar: IntSize, gap: Float,
     inset: Float, topInset: Float, bottomInset: Float): IntOffset {
     val minY = topInset + inset
     val maxY = (canvas.height - bottomInset - toolbar.height - inset).coerceAtLeast(minY)
+    val maxX = (canvas.width - toolbar.width - inset).coerceAtLeast(inset)
     val below = box.bottom + gap
     val above = box.top - gap - toolbar.height
-    val y = when {
-        below <= maxY -> below
-        above >= minY -> above
-        else -> maxY
+    val centredX = box.center.x - toolbar.width / 2f
+    val (x, y) = when {
+        below <= maxY -> centredX to below
+        above >= minY -> centredX to above
+        else -> {
+            val middle = box.center.y - toolbar.height / 2f
+            when {
+                box.right + gap + toolbar.width <= canvas.width - inset -> box.right + gap to middle
+                box.left - gap - toolbar.width >= inset -> box.left - gap - toolbar.width to middle
+                else -> centredX to middle
+            }
+        }
     }
-    val x = (box.center.x - toolbar.width / 2f).coerceIn(inset, (canvas.width - toolbar.width - inset).coerceAtLeast(inset))
-    return IntOffset(x.roundToInt(), y.coerceIn(minY, maxY).roundToInt())
+    return IntOffset(x.coerceIn(inset, maxX).roundToInt(), y.coerceIn(minY, maxY).roundToInt())
 }
 
 @Composable
@@ -195,7 +203,7 @@ internal fun ImageSelectionActions(
         searchLabel = stringResource(R.string.visual_search_description),
         copyLabel = stringResource(R.string.overlay_copy_image),
         modifier = modifier
-            .offset { position }
+            .absoluteOffset { position }
             .widthIn(max = maxWidth)
             .onSizeChanged { size = it },
     )

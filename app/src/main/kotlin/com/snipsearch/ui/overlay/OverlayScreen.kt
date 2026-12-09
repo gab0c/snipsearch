@@ -45,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -86,7 +87,6 @@ import com.snipsearch.extraction.ocr.OcrCoordinator
 import com.snipsearch.extraction.ocr.OcrScanSnapshot
 import com.snipsearch.extraction.ocr.SessionOcrRunner
 import kotlinx.coroutines.CoroutineStart
-import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -161,10 +161,8 @@ internal fun OverlayScreen(
         actionAnnouncement = pendingAnnouncement
     }
     val copiedMessage = stringResource(R.string.overlay_copied)
-    // Counts copies, so an image still encoding never replaces something copied after it.
-    val copies = remember { AtomicInteger() }
     val announceCopied = {
-        copies.incrementAndGet()
+        CopiedImageStore.copies.incrementAndGet()
         onUserInteraction()
         announce(copiedMessage)
     }
@@ -414,14 +412,14 @@ internal fun OverlayScreen(
                                 }
                             },
                             onCopy = {
-                                val copy = copies.incrementAndGet()
+                                val copy = CopiedImageStore.copies.incrementAndGet()
                                 val pixels = if (source.isRecycled) null else copyCrop(source, region)
                                 if (pixels == null) {
                                     announce(cropFailedMessage)
                                 } else {
                                     // Atomic: the copy owns the pixels and scrubs them even if the overlay closes.
                                     copyScope.launch(start = CoroutineStart.ATOMIC) {
-                                        when (copyImageToClipboard(appContext, pixels, clipLabel) { copies.get() == copy }) {
+                                        when (copyImageToClipboard(appContext, pixels, clipLabel) { CopiedImageStore.copies.get() == copy }) {
                                             ImageCopy.COPIED -> announceCopied()
                                             ImageCopy.FAILED -> announce(cropFailedMessage)
                                             ImageCopy.SUPERSEDED -> Unit
@@ -431,10 +429,13 @@ internal fun OverlayScreen(
                             },
                             onExternalAction = onDismiss,
                             onCopied = announceCopied,
-                            modifier = Modifier.semantics {
-                                isTraversalGroup = true
-                                traversalIndex = 5f
-                            },
+                            modifier = Modifier
+                                // Canvas coordinates are physical, also in right-to-left layouts.
+                                .align(AbsoluteAlignment.TopLeft)
+                                .semantics {
+                                    isTraversalGroup = true
+                                    traversalIndex = 5f
+                                },
                         )
                     }
                 }
@@ -572,6 +573,7 @@ internal fun BoxScope.TextSelection(
             if (onSuggestCrop != null) {
                 add(
                     CustomAccessibilityAction(selectImageLabel) {
+                        selection = null
                         onSuggestCrop(defaultCropRegion(viewport.image))
                         true
                     },

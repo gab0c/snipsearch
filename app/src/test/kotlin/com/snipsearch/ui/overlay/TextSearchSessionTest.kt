@@ -431,8 +431,11 @@ class TextSearchSessionTest {
         assertEquals(androidx.compose.ui.unit.IntOffset(150, 320), at(Rect(100f, 200f, 300f, 300f)))
         // No room below: above the box.
         assertEquals(androidx.compose.ui.unit.IntOffset(150, 552), at(Rect(100f, 620f, 300f, 760f)))
-        // No room on either side: over the box's bottom edge, inside the safe area.
-        assertEquals(androidx.compose.ui.unit.IntOffset(150, 716), at(Rect(100f, 80f, 300f, 790f)))
+        // No room above or below: beside a narrow box, level with its middle.
+        assertEquals(androidx.compose.ui.unit.IntOffset(170, 411), at(Rect(100f, 80f, 150f, 790f)))
+        assertEquals(androidx.compose.ui.unit.IntOffset(130, 411), at(Rect(250f, 80f, 300f, 790f)))
+        // ...or over the middle of a box that fills the screen, away from its corners.
+        assertEquals(androidx.compose.ui.unit.IntOffset(150, 411), at(Rect(0f, 80f, 400f, 790f)))
         // Near a side edge: kept inside the inset.
         assertEquals(12, at(Rect(0f, 200f, 60f, 300f)).x)
         assertEquals(288, at(Rect(340f, 200f, 400f, 300f)).x)
