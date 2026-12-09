@@ -1,22 +1,25 @@
 # Cookie sessions
 
-Open **SnipSearch**, then **SnipSearch Privacy** from its main Settings screen to choose Smart Retention (default,
-30 minute idle timeout, configurable from 1 minute to 24 hours) or Strict Ephemeral
-mode. These controls share the nonsecret
+Open **SnipSearch**, then **Cookies and site data** from its main Settings screen. Under
+**Between searches**, choose **Keep for a while** (Smart Retention, the default: a 30 minute
+idle timeout, configurable from 1 minute to 24 hours) or **Clear every time** (Strict
+Ephemeral mode). These controls share the nonsecret
 `snipsearch_settings` preferences file. No query, screen text, image, URL, or
 credential is stored there.
 
 The screen has no Save button:
 
-- The **Strict ephemeral cookies** switch is saved and applied as soon as it changes.
-  Strict mode hides the idle timeout, which it does not use.
-- The idle timeout is a draft while you type; no keystroke changes the policy. The
-  checkmark beside it applies a valid, changed value (1–1440 minutes) once, as does
-  the keyboard's Done key. The field then reads "Saved" with the applied minutes. An
-  empty or out-of-range draft disables the checkmark but never blocks switching modes.
-- Switching modes discards any unapplied draft. Returning to Smart retention shows the
+- The **Between searches** choice is saved and applied as soon as it changes.
+  **Clear every time** hides the idle timeout, which it does not use.
+- The idle timeout sits under **Keep for a while**. It is a draft while you type; no
+  keystroke changes the policy. The checkmark beside it applies a valid, changed value
+  (1–1440 minutes) once, as does the keyboard's Done key. The field then reads "Saved"
+  with the applied minutes. An empty or out-of-range draft disables the checkmark but
+  never blocks switching modes.
+- Switching modes discards any unapplied draft. Returning to **Keep for a while** shows the
   last applied timeout.
-- **Clear SnipSearch session** carries the same broom icon as the results sheet.
+- **Clear now** has **Clear cookies and site data**, with the same broom icon and label as
+  the results sheet.
 
 Smart Retention keeps CAPTCHA cookies between searches. Last-use metadata survives
 process restart. Before the next authorized network load, expired or missing

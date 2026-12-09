@@ -17,7 +17,7 @@ Unclicked, redirected or POST requests to that page are blocked, and a `/go/` pa
 
 Standalone, the image section shows the saved Lens default and explains that image search is unavailable. It exposes image choices only when the manifest advertises an installed visual flow. The visual-upload UI and REST vision transport are separate integrations; their availability is not claimed by this settings change. Custom provider editing and credential entry remain future work.
 
-Clear SnipSearch session applies to the app's embedded WebView cookie jar. The header broom is available in embedded results, and the global clear remains available in Privacy settings. If an embedded load fails, the pane offers Open in browser and Back to selection. Clear closes the query pane and returns to the retained selection.
+Clear cookies and site data applies to the app's embedded WebView cookie jar. The header broom is available in embedded results, and the global clear remains available under Cookies and site data in Settings. If an embedded load fails, the pane offers Open in browser and Back to selection. Clear closes the query pane and returns to the retained selection.
 
 Every text engine uses the shared provider validator: at most 2048 normalized query characters and an 8192-character constructed URL after percent-encoding (so non-ASCII queries can reach the URL limit before the character limit), with malformed UTF-16 rejected. Oversized queries are rejected with feedback and leave the selection editable. They are never silently truncated or automatically submitted; the original selection remains available for another explicit action. The same limit now applies to Google, whose earlier direct URL helper had no bound.
 

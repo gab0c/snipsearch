@@ -13,7 +13,6 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.semantics.getOrNull
-import androidx.compose.ui.state.ToggleableState
 import com.snipsearch.R
 import com.snipsearch.search.CookieSessionManager
 import com.snipsearch.search.PrivacyPreferences
@@ -72,11 +71,21 @@ class PrivacySettingsActivityTest {
             var nodes = activity.semantics()
             val title = nodes.single { it.texts.contains(activity.getString(R.string.privacy_title)) }
             assertTrue(SemanticsProperties.Heading in title.config)
-            assertEquals(
-                activity.getString(R.string.privacy_strict_off),
-                nodes.strictSwitch().config.getOrNull(SemanticsProperties.StateDescription),
-            )
-            assertTrue(nodes.any { it.texts.contains(activity.getString(R.string.privacy_ttl)) })
+            for (heading in listOf(R.string.privacy_between_searches, R.string.privacy_clear_heading)) {
+                assertTrue(SemanticsProperties.Heading in nodes.single { it.texts == listOf(activity.getString(heading)) }.config)
+            }
+            // The default comes first and is explained beside its radio button, with its time under it.
+            val order = nodes.flatMap { it.texts }
+            val inOrder = listOf(
+                R.string.privacy_intro, R.string.privacy_keep, R.string.privacy_keep_body, R.string.privacy_ttl,
+                R.string.privacy_strict, R.string.privacy_strict_body, R.string.privacy_clear_body, R.string.privacy_clear_session,
+            ).map { order.indexOf(activity.getString(it)) }
+            assertEquals(inOrder.sorted(), inOrder)
+            assertFalse(-1 in inOrder)
+            assertEquals(true, nodes.keepRow().config[SemanticsProperties.Selected])
+            assertEquals(activity.getString(R.string.settings_selected), nodes.keepRow().config.getOrNull(SemanticsProperties.StateDescription))
+            assertEquals(false, nodes.strictRow().config[SemanticsProperties.Selected])
+            assertEquals(activity.getString(R.string.settings_not_selected), nodes.strictRow().config.getOrNull(SemanticsProperties.StateDescription))
             assertTrue(nodes.field()!!.texts.contains(activity.getString(R.string.privacy_ttl_short)))
             assertTrue(nodes.any {
                 it.config.getOrNull(SemanticsProperties.LiveRegion) == LiveRegionMode.Polite &&
@@ -107,28 +116,26 @@ class PrivacySettingsActivityTest {
             assertFalse(nodes.any { it.description == apply && SemanticsActions.OnClick in it.config &&
                 SemanticsProperties.Disabled !in it.config })
 
-            // An invalid draft disables the checkmark but never blocks switching to Strict.
+            // An invalid draft disables the checkmark but never blocks choosing Clear every time.
             activity.type("0")
             fresh().let { activity = it.first; nodes = it.second }
             assertEquals(activity.getString(R.string.privacy_ttl_invalid), nodes.field()!!.texts.last())
             assertTrue(SemanticsProperties.Error in nodes.field()!!.config)
             assertTrue(SemanticsProperties.Disabled in nodes.single { it.description == apply }.config)
-            assertTrue(nodes.strictSwitch().act(SemanticsActions.OnClick))
+            assertTrue(nodes.strictRow().act(SemanticsActions.OnClick))
             assertTrue(prefs().strict)
             assertEquals(1, removals)
 
             fresh().let { activity = it.first; nodes = it.second }
-            assertNull("Strict hides the timeout", nodes.field())
-            assertEquals(ToggleableState.On, nodes.strictSwitch().config[SemanticsProperties.ToggleableState])
-            assertEquals(
-                activity.getString(R.string.privacy_strict_on),
-                nodes.strictSwitch().config.getOrNull(SemanticsProperties.StateDescription),
-            )
-            assertTrue(nodes.strictSwitch().act(SemanticsActions.OnClick))
+            assertNull("Clear every time hides the timeout", nodes.field())
+            assertEquals(true, nodes.strictRow().config[SemanticsProperties.Selected])
+            assertEquals(activity.getString(R.string.settings_selected), nodes.strictRow().config.getOrNull(SemanticsProperties.StateDescription))
+            assertEquals(false, nodes.keepRow().config[SemanticsProperties.Selected])
+            assertTrue(nodes.keepRow().act(SemanticsActions.OnClick))
             assertFalse(prefs().strict)
             assertEquals(2, removals)
 
-            // Smart retention returns with the last applied timeout, not the discarded draft.
+            // Keep for a while returns with the last applied timeout, not the discarded draft.
             fresh().let { activity = it.first; nodes = it.second }
             assertEquals("45", nodes.field()!!.editable)
             assertTrue(nodes.any { it.description == saved })
@@ -146,8 +153,12 @@ class PrivacySettingsActivityTest {
         get() = config.getOrNull(SemanticsProperties.EditableText)?.text
 
     private fun List<SemanticsNode>.field(): SemanticsNode? = singleOrNull { SemanticsActions.SetText in it.config }
-    private fun List<SemanticsNode>.strictSwitch(): SemanticsNode =
-        single { it.config.getOrNull(SemanticsProperties.Role) == Role.Switch }
+    private fun List<SemanticsNode>.radioRow(label: Int): SemanticsNode = single {
+        it.config.getOrNull(SemanticsProperties.Role) == Role.RadioButton &&
+            it.texts.firstOrNull() == RuntimeEnvironment.getApplication().getString(label)
+    }
+    private fun List<SemanticsNode>.keepRow() = radioRow(R.string.privacy_keep)
+    private fun List<SemanticsNode>.strictRow() = radioRow(R.string.privacy_strict)
 
     private fun SemanticsNode.act(action: androidx.compose.ui.semantics.SemanticsPropertyKey<androidx.compose.ui.semantics.AccessibilityAction<() -> Boolean>>): Boolean =
         requireNotNull(config[action].action).invoke()
