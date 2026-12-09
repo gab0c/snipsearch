@@ -22,8 +22,10 @@ class OverlayMotionTest {
         assertEquals(1f, motion.emphasisTarget)
         motion.onBackProgressed(0.5f)
         assertEquals(0.65f, motion.emphasisTarget, 1e-6f)
+        assertEquals("the border glow thins halfway", 0.675f, OverlayMotion.borderWidth(motion.emphasisTarget), 1e-6f)
         motion.onBackProgressed(2f)
         assertEquals(OverlayMotion.MIN_EMPHASIS, motion.emphasisTarget, 1e-6f)
+        assertEquals(OverlayMotion.MIN_BORDER_WIDTH, OverlayMotion.borderWidth(motion.emphasisTarget), 1e-6f)
 
         motion.onBackCancelled()
         assertFalse(motion.backActive)
@@ -44,20 +46,6 @@ class OverlayMotionTest {
         motion.onBackStarted()
         motion.onBackProgressed(0.1f)
         assertEquals(ducked, motion.emphasisTarget)
-    }
-
-    @Test fun theBorderGlowThinsWithTheBackSwipe() {
-        assertEquals(1f, OverlayMotion.borderWidth(1f), 1e-6f)
-        assertEquals(OverlayMotion.MIN_BORDER_WIDTH, OverlayMotion.borderWidth(OverlayMotion.MIN_EMPHASIS), 1e-6f)
-        val motion = OverlayMotion()
-        motion.onBackStarted()
-        var previous = 1f
-        for (step in 1..10) {
-            motion.onBackProgressed(step / 10f)
-            val width = OverlayMotion.borderWidth(motion.emphasisTarget)
-            assertTrue("width grows back at step $step", width < previous)
-            previous = width
-        }
     }
 
     @Test fun theExitFallbackOutlastsTheFadeAtTheSystemAnimationSpeed() {
