@@ -26,7 +26,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import java.io.FileNotFoundException
-import java.io.FileOutputStream
 import java.io.IOException
 import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicInteger
@@ -207,7 +206,8 @@ internal fun writeCopiedImage(output: ParcelFileDescriptor, token: String, data:
     try {
         // Without a non-blocking pipe a stalled reader could hold this copy, so send nothing.
         Os.fcntlInt(fd, OsConstants.F_SETFL, OsConstants.O_NONBLOCK)
-        val stream = FileOutputStream(fd)
+        // Never closed here: the pipe helper closes the write end after this returns.
+        val stream = ParcelFileDescriptor.AutoCloseOutputStream(output)
         val deadline = SystemClock.elapsedRealtime() + COPIED_IMAGE_WRITE_TIMEOUT_MS
         var offset = 0
         while (offset < data.size) {

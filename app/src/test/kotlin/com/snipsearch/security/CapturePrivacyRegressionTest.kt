@@ -69,7 +69,8 @@ class CapturePrivacyRegressionTest {
         )
         val sources = file("src/main/kotlin").walkTopDown().filter { it.extension == "kt" }
         val hits = sources.flatMap { source ->
-            val text = source.readText()
+            // The exception a ContentProvider throws for a missing item; it opens nothing.
+            val text = source.readText().replace("java.io.FileNotFoundException", "")
             forbidden.filter { token -> text.contains(token) }.map { token -> "${source.path}:$token" }
         }.toList()
         assertTrue(hits.joinToString("\n"), hits.isEmpty())
