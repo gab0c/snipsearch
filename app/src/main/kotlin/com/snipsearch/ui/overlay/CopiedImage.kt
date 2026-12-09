@@ -1,5 +1,6 @@
 package com.snipsearch.ui.overlay
 
+import android.app.AlarmManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentProvider
@@ -9,11 +10,12 @@ import android.database.Cursor
 import android.database.MatrixCursor
 import android.graphics.Bitmap
 import android.net.Uri
-import android.os.Handler
-import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.OpenableColumns
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import com.snipsearch.search.DefaultUploadImageEncoder
 import com.snipsearch.search.UploadImageFormat
 import com.snipsearch.security.MemoryScrubber
@@ -29,8 +31,8 @@ import java.security.SecureRandom
  * The one image the user copied from the overlay, as PNG bytes in RAM. Android's clipboard holds
  * only a `content://` link to it, so the bytes must outlive the overlay for a paste in another app
  * to work. They are zeroed when the next image is copied, when [clear] is called, and after
- * [LIFETIME_MS], the time after which Android clears the clipboard itself. Nothing is written to
- * disk; a process restart loses the image.
+ * [LIFETIME_MS], the time after which Android clears the clipboard itself, counting time asleep.
+ * Nothing is written to disk; a process restart loses the image.
  */
 internal object CopiedImageStore {
     const val LIFETIME_MS = 60 * 60 * 1000L
@@ -40,18 +42,23 @@ internal object CopiedImageStore {
     private val lock = Any()
     private var entry: Entry? = null
     private val random = SecureRandom()
-    private val expiry = Handler(Looper.getMainLooper())
-    private val expire = Runnable { clear() }
+    private var alarms: AlarmManager? = null
+    private val expire = AlarmManager.OnAlarmListener { clear() }
 
-    /** Takes ownership of [png], drops any earlier image, and returns the token that reads it. */
-    fun put(png: ByteArray, now: Long = SystemClock.elapsedRealtime()): String {
+    /**
+     * Takes ownership of [png], drops any earlier image, and returns the token that reads it. An
+     * alarm on the elapsed-time clock clears it, at the latest when the phone next wakes.
+     */
+    fun put(context: Context, png: ByteArray, now: Long = SystemClock.elapsedRealtime()): String {
         val token = ByteArray(16).also(random::nextBytes).joinToString("") { "%02x".format(it) }
         synchronized(lock) {
             entry?.let { MemoryScrubber.zero(it.bytes) }
             entry = Entry(token, png, now + LIFETIME_MS)
         }
-        expiry.removeCallbacks(expire)
-        expiry.postDelayed(expire, LIFETIME_MS)
+        val manager = context.getSystemService(AlarmManager::class.java)
+        alarms?.cancel(expire)
+        manager?.setWindow(AlarmManager.ELAPSED_REALTIME, now + LIFETIME_MS, EXPIRY_WINDOW_MS, "SnipSearch:copied-image", expire, null)
+        alarms = manager
         return token
     }
 
@@ -69,7 +76,8 @@ internal object CopiedImageStore {
             entry?.let { MemoryScrubber.zero(it.bytes) }
             entry = null
         }
-        expiry.removeCallbacks(expire)
+        alarms?.cancel(expire)
+        alarms = null
     }
 
     private fun current(token: String, now: Long): Entry? {
@@ -81,6 +89,8 @@ internal object CopiedImageStore {
         }
         return held.takeIf { it.token == token }
     }
+
+    private const val EXPIRY_WINDOW_MS = 10 * 60 * 1000L
 }
 
 /**
@@ -110,16 +120,16 @@ class CopiedImageProvider : ContentProvider() {
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         if (mode != "r") throw SecurityException("Copied images are read-only")
-        val bytes = tokenOf(uri)?.let(CopiedImageStore::read) ?: throw FileNotFoundException("No copied image")
-        // The helper closes the write end after this returns; the stream does not own it.
-        return openPipeHelper(uri, MIME_TYPE, null, bytes) { output, _, _, _, data ->
-            try {
-                if (data != null) FileOutputStream(output.fileDescriptor).write(data)
-            } catch (_: IOException) {
-                // The reader closed its end early.
-            } finally {
-                MemoryScrubber.zero(data)
+        val token = tokenOf(uri) ?: throw FileNotFoundException("No copied image")
+        val bytes = CopiedImageStore.read(token) ?: throw FileNotFoundException("No copied image")
+        try {
+            // The helper closes the write end after the writer returns.
+            return openPipeHelper(uri, MIME_TYPE, null, bytes) { output, _, _, _, data ->
+                if (data != null) writeCopiedImage(output, token, data)
             }
+        } catch (e: FileNotFoundException) {
+            MemoryScrubber.zero(bytes)
+            throw e
         }
     }
 
@@ -148,12 +158,58 @@ class CopiedImageProvider : ContentProvider() {
     }
 }
 
+internal const val COPIED_IMAGE_WRITE_TIMEOUT_MS = 30_000L
+private const val PIPE_BUF_BYTES = 4096
+private const val PIPE_RETRY_MS = 20L
+
+/**
+ * Writes [data] to a paste target's pipe, then zeroes it. A reader that stops reading cannot
+ * keep this copy alive: the pipe is non-blocking, and the write gives up after
+ * [COPIED_IMAGE_WRITE_TIMEOUT_MS] or once the image is replaced or expires.
+ */
+internal fun writeCopiedImage(output: ParcelFileDescriptor, token: String, data: ByteArray) {
+    val fd = output.fileDescriptor
+    try {
+        try {
+            Os.fcntlInt(fd, OsConstants.F_SETFL, OsConstants.O_NONBLOCK)
+        } catch (_: ErrnoException) {
+            // Writes block instead.
+        }
+        val stream = FileOutputStream(fd)
+        val deadline = SystemClock.elapsedRealtime() + COPIED_IMAGE_WRITE_TIMEOUT_MS
+        var offset = 0
+        while (offset < data.size) {
+            if (SystemClock.elapsedRealtime() > deadline || CopiedImageStore.size(token) == null) return
+            // A pipe takes up to PIPE_BUF bytes whole or not at all, so a refused chunk is retried.
+            val count = minOf(PIPE_BUF_BYTES, data.size - offset)
+            try {
+                stream.write(data, offset, count)
+                offset += count
+            } catch (e: IOException) {
+                if ((e.cause as? ErrnoException)?.errno != OsConstants.EAGAIN) return
+                SystemClock.sleep(PIPE_RETRY_MS)
+            }
+        }
+    } catch (_: IOException) {
+        // The reader closed its end.
+    } finally {
+        MemoryScrubber.zero(data)
+    }
+}
+
+internal enum class ImageCopy { COPIED, FAILED, SUPERSEDED }
+
 /**
  * Re-encodes [pixels] as a fresh PNG without metadata, keeps it in [CopiedImageStore], and puts
- * a link to it on the clipboard. Takes ownership of [pixels] and scrubs them. Returns whether the
- * image was copied.
+ * a link to it on the clipboard. Takes ownership of [pixels] and scrubs them. When [isLatest]
+ * turns false while encoding, a later copy has replaced this one, and the PNG is dropped.
  */
-internal suspend fun copyImageToClipboard(context: Context, pixels: Bitmap, label: String): Boolean = withContext(NonCancellable) {
+internal suspend fun copyImageToClipboard(
+    context: Context,
+    pixels: Bitmap,
+    label: String,
+    isLatest: () -> Boolean,
+): ImageCopy = withContext(NonCancellable) {
     val png = try {
         withContext(Dispatchers.Default) {
             DefaultUploadImageEncoder().encode(pixels, null, UploadImageFormat.PNG, 100)?.let { encoded ->
@@ -163,9 +219,17 @@ internal suspend fun copyImageToClipboard(context: Context, pixels: Bitmap, labe
     } finally {
         if (pixels.isMutable && !pixels.isRecycled) pixels.eraseColor(android.graphics.Color.TRANSPARENT)
         MemoryScrubber.recycle(pixels)
-    } ?: return@withContext false
-    val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return@withContext false
-    val uri = CopiedImageProvider.uriFor(context, CopiedImageStore.put(png))
+    } ?: return@withContext ImageCopy.FAILED
+    if (!isLatest()) {
+        MemoryScrubber.zero(png)
+        return@withContext ImageCopy.SUPERSEDED
+    }
+    val clipboard = context.getSystemService(ClipboardManager::class.java)
+    if (clipboard == null) {
+        MemoryScrubber.zero(png)
+        return@withContext ImageCopy.FAILED
+    }
+    val uri = CopiedImageProvider.uriFor(context, CopiedImageStore.put(context, png))
     clipboard.setPrimaryClip(ClipData(label, arrayOf(CopiedImageProvider.MIME_TYPE), ClipData.Item(uri)))
-    true
+    ImageCopy.COPIED
 }

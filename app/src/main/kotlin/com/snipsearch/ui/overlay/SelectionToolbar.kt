@@ -178,8 +178,8 @@ internal fun ImageSelectionActions(
     val density = LocalDensity.current
     var size by remember { mutableStateOf(IntSize.Zero) }
     val insets = WindowInsets.safeDrawing
-    // Clear of the corner handles, the session's top controls and the system bars.
-    val gap = with(density) { 20.dp.toPx() }
+    // Clear of the corner handles' touch targets, the session's top controls and the system bars.
+    val gap = with(density) { (CROP_HANDLE_REACH_DP + 4).dp.toPx() }
     val inset = with(density) { 12.dp.toPx() }
     val topInset = insets.getTop(density) + with(density) { 60.dp.toPx() }
     val bottomInset = insets.getBottom(density).toFloat()

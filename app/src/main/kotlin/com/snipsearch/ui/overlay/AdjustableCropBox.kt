@@ -37,6 +37,9 @@ import com.snipsearch.extraction.PixelRegion
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+/** How far outside the box a corner's touch target reaches. */
+internal const val CROP_HANDLE_REACH_DP = 32f
+
 /** Centered 70% default crop region for accessibility actions that enter crop mode without drawing. */
 internal fun defaultCropRegion(image: IntSize): PixelRegion {
     val left = (image.width * 15 / 100).coerceIn(0, (image.width - 1).coerceAtLeast(0))
@@ -59,7 +62,7 @@ internal fun rememberCropBoxGestures(
     val currentRegion by rememberUpdatedState(region)
     val update by rememberUpdatedState(onChange)
     return Modifier.pointerInput(viewport) {
-        val hitRadius = 32.dp.toPx()
+        val hitRadius = CROP_HANDLE_REACH_DP.dp.toPx()
         val minExtent = (24.dp.toPx() / viewport.scale).roundToInt().coerceAtLeast(1)
         awaitEachGesture {
             val down = awaitFirstDown()

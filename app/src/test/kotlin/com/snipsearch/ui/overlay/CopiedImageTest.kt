@@ -33,12 +33,12 @@ class CopiedImageTest {
 
     @Test fun theStoreKeepsOneImageAndZeroesWhatItDrops() {
         val first = byteArrayOf(1, 2, 3)
-        val token = CopiedImageStore.put(first, now = 0L)
+        val token = CopiedImageStore.put(context, first, now = 0L)
         assertArrayEquals(byteArrayOf(1, 2, 3), CopiedImageStore.read(token, now = 1L))
         assertNull("a guessed token reads nothing", CopiedImageStore.read("0".repeat(32), now = 1L))
 
         val second = byteArrayOf(4, 5)
-        val next = CopiedImageStore.put(second, now = 2L)
+        val next = CopiedImageStore.put(context, second, now = 2L)
         assertArrayEquals("the replaced image is zeroed", byteArrayOf(0, 0, 0), first)
         assertNull(CopiedImageStore.read(token, now = 3L))
         assertEquals(2, CopiedImageStore.size(next, now = 3L))
@@ -47,7 +47,7 @@ class CopiedImageTest {
         assertArrayEquals(byteArrayOf(0, 0), second)
 
         val third = byteArrayOf(7)
-        CopiedImageStore.put(third)
+        CopiedImageStore.put(context, third)
         CopiedImageStore.clear()
         assertArrayEquals(byteArrayOf(0), third)
     }
@@ -55,7 +55,7 @@ class CopiedImageTest {
     @Test fun copyingPutsAFreshPngOnTheClipboardWithoutWritingFiles() {
         val before = filesUnder(context.dataDir)
         val pixels = Bitmap.createBitmap(30, 20, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
-        assertTrue(runBlocking { copyImageToClipboard(context, pixels, "label") })
+        assertEquals(ImageCopy.COPIED, runBlocking { copyImageToClipboard(context, pixels, "label") { true } })
         assertTrue("the caller's pixels are scrubbed", pixels.isRecycled)
 
         val clip = requireNotNull(context.getSystemService(ClipboardManager::class.java).primaryClip)
@@ -65,7 +65,15 @@ class CopiedImageTest {
 
         val provider = Robolectric.setupContentProvider(CopiedImageProvider::class.java, CopiedImageProvider.authority(context))
         assertEquals(CopiedImageProvider.MIME_TYPE, provider.getType(uri))
-        val png = ParcelFileDescriptor.AutoCloseInputStream(provider.openFile(uri, "r")).use { it.readBytes() }
+        provider.openFile(uri, "r").close()
+        // What a reader of that pipe receives, written synchronously here.
+        val token = requireNotNull(uri.lastPathSegment)
+        val sent = requireNotNull(CopiedImageStore.read(token))
+        val (readEnd, writeEnd) = ParcelFileDescriptor.createPipe()
+        writeCopiedImage(writeEnd, token, sent)
+        writeEnd.close()
+        assertTrue("the writer zeroes its copy", sent.all { it == 0.toByte() })
+        val png = ParcelFileDescriptor.AutoCloseInputStream(readEnd).use { it.readBytes() }
         val decoded = requireNotNull(BitmapFactory.decodeByteArray(png, 0, png.size))
         assertEquals(30, decoded.width)
         assertEquals(20, decoded.height)
@@ -75,6 +83,11 @@ class CopiedImageTest {
             assertEquals(png.size.toLong(), cursor.getLong(cursor.getColumnIndexOrThrow(OpenableColumns.SIZE)))
         }
         assertEquals("nothing was written to app storage", before, filesUnder(context.dataDir))
+
+        // A copy that a later one replaced while it encoded leaves the clipboard alone.
+        val stale = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        assertEquals(ImageCopy.SUPERSEDED, runBlocking { copyImageToClipboard(context, stale, "label") { false } })
+        assertEquals(uri, context.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.uri)
 
         // Other paths, write access and a replaced image are refused.
         val other = uri.buildUpon().path("/image/" + "0".repeat(32)).build()
