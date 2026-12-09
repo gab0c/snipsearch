@@ -110,6 +110,11 @@ class SnipVoiceInteractionSession(
     private val shadeListener = object : ShadeWatch.Listener {
         override fun onShadeClosed() = showAfterShade()
         override fun onShadeLeft() = hide()
+        override fun onWatchEnded() {
+            if (ShadeWatch.listener === this) ShadeWatch.listener = null
+            // A fresh baseline once the watcher is gone, so its own changes cannot close the overlay.
+            if (!hiddenForShade) startActivityWatch(showGeneration)
+        }
     }
 
     init {
@@ -448,13 +453,11 @@ class SnipVoiceInteractionSession(
         }
     }
 
+    /** Shows the overlay again; the watcher stays a moment and then reports [ShadeWatch.Listener.onWatchEnded]. */
     private fun showAfterShade() {
         if (!hiddenForShade) return
         hiddenForShade = false
-        ShadeWatch.listener = null
         sessionWindow?.decorView?.visibility = View.VISIBLE
-        // A fresh baseline: the watcher's own visibility changes are not the user leaving.
-        startActivityWatch(showGeneration)
     }
 
     /** Stops a shade watch. [restoreWindow] shows the window again for a session that stays up. */

@@ -11,13 +11,18 @@ import android.os.SystemClock
  * pulled down over the overlay. The session starts it in the assistant layer and hides its own
  * window, which Android stacks above the shade. When the shade closes, this window gets input
  * focus back and the overlay returns with its selection. Leaving for an app or the home screen
- * from the shade stops this activity, which closes the overlay. It shows no screen content.
+ * from the shade takes the top resumed spot from this activity, or stops it, which closes the
+ * overlay; it stays [LINGER_MS] after the overlay returns to catch an app that is still
+ * starting. It shows no screen content.
  */
 class ShadeWatchActivity : Activity() {
     private val gate = ShadeWatchGate(SystemClock::uptimeMillis)
     private val handler = Handler(Looper.getMainLooper())
     private val settled = Runnable { apply(gate.onSettled()) }
+    private val linger = Runnable { finishQuietly() }
     private var quiet = false
+    private var restored = false
+    private var left = false
     private var watch = -1
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -59,6 +64,7 @@ class ShadeWatchActivity : Activity() {
 
     private fun leave() {
         if (quiet || isChangingConfigurations) return
+        left = true
         val listener = currentListener()
         finishQuietly()
         listener?.onShadeLeft()
@@ -68,8 +74,11 @@ class ShadeWatchActivity : Activity() {
 
     override fun onDestroy() {
         handler.removeCallbacks(settled)
+        handler.removeCallbacks(linger)
+        val listener = currentListener().takeIf { restored && !left }
         if (ShadeWatch.activity === this) ShadeWatch.activity = null
         super.onDestroy()
+        listener?.onWatchEnded()
     }
 
     private fun apply(step: ShadeWatchGate.Step) {
@@ -80,9 +89,11 @@ class ShadeWatchActivity : Activity() {
                 handler.postDelayed(settled, ShadeWatchGate.SETTLE_MS)
             }
             ShadeWatchGate.Step.CLOSED -> {
-                val listener = currentListener()
-                finishQuietly()
-                listener?.onShadeClosed()
+                // The shade can let go of focus while an app opened from it is still starting.
+                // Staying a moment longer lets that app's arrival close the overlay again.
+                restored = true
+                currentListener()?.onShadeClosed()
+                handler.postDelayed(linger, LINGER_MS)
             }
         }
     }
@@ -90,11 +101,13 @@ class ShadeWatchActivity : Activity() {
     companion object {
         /** The pull this watcher belongs to; see [ShadeWatch.watch]. */
         internal const val EXTRA_WATCH = "com.snipsearch.extra.SHADE_WATCH"
+        private const val LINGER_MS = 600L
     }
 
     internal fun finishQuietly() {
         quiet = true
         handler.removeCallbacks(settled)
+        handler.removeCallbacks(linger)
         if (ShadeWatch.activity === this) ShadeWatch.activity = null
         if (!isFinishing) finish()
     }
