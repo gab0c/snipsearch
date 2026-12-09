@@ -8,6 +8,9 @@ import android.graphics.Rect
 import android.view.Display
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -29,6 +32,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Button
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -47,12 +51,16 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
@@ -60,10 +68,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.unit.IntOffset
@@ -185,11 +195,19 @@ internal fun OverlayScreen(
     val crop = locked
     val source = crop?.bitmap ?: screenshot
     val originalSize = crop?.originalSize ?: screenshot?.let { IntSize(it.width, it.height) }
+    // The first touch anywhere ducks the ambient glow out for the rest of this overlay.
+    var touched by remember { mutableStateOf(false) }
 
     Box(
         modifier
             .fillMaxSize()
             .background(if (source != null) Color.Black else Color.Transparent)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    touched = true
+                }
+            }
             .semantics { isTraversalGroup = true },
     ) {
         if (source != null && originalSize != null) {
@@ -466,7 +484,12 @@ internal fun OverlayScreen(
                     )
                 }
             }
-            BorderGlow(ocrLoading, Modifier.fillMaxSize().graphicsLayer { alpha = emphasis() })
+            AmbientGlow(touched, emphasis, Modifier.fillMaxSize())
+            BorderGlow(
+                ocrLoading,
+                Modifier.fillMaxSize().graphicsLayer { alpha = emphasis() },
+                widthFactor = { OverlayMotion.borderWidth(emphasis()) },
+            )
         }
         if (visual.isOpen) VisualSearchPane(visual, Modifier.align(Alignment.BottomCenter))
         if (search.isOpen) TextSearchPane(search, onDismiss, Modifier.align(Alignment.BottomCenter))
@@ -474,10 +497,10 @@ internal fun OverlayScreen(
             val visualSearchDesc = stringResource(R.string.visual_search_description)
             Surface(
                 modifier = Modifier
-                    .align(Alignment.TopStart)
+                    .align(Alignment.TopEnd)
                     .safeDrawingPadding()
                     .padding(12.dp)
-                    .semantics { traversalIndex = 0f },
+                    .semantics { traversalIndex = 0.5f },
                 shape = MaterialTheme.shapes.extraLarge,
             ) {
                 TextButton(
@@ -489,24 +512,14 @@ internal fun OverlayScreen(
             }
         }
         if (!search.isOpen && !visual.isOpen) {
-            val closeDesc = stringResource(R.string.overlay_close_description)
-            Surface(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
+            CloseButton(
+                onClose,
+                Modifier
+                    .align(Alignment.TopStart)
                     .safeDrawingPadding()
-                    .padding(12.dp),
-                shape = MaterialTheme.shapes.extraLarge,
-            ) {
-                TextButton(
-                    onClick = onClose,
-                    modifier = Modifier
-                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                        .semantics {
-                            traversalIndex = 0.5f
-                            contentDescription = closeDesc
-                        },
-                ) { Text(stringResource(R.string.overlay_close)) }
-            }
+                    .padding(8.dp)
+                    .semantics { traversalIndex = 0f },
+            )
         }
         if (!search.isOpen && !visual.isOpen) {
             LiveAnnouncement(actionAnnouncement, Modifier.align(Alignment.TopCenter).safeDrawingPadding())
@@ -713,6 +726,36 @@ internal fun selectableWordCanvasRects(
     viewport: CropViewport,
 ): List<androidx.compose.ui.geometry.Rect> =
     words.map { viewport.toCanvas(it.bounds.mapBetween(screen, viewport.imageBounds)) }
+
+/** A round X in the top-left corner, like other full-screen search overlays. */
+@Composable
+private fun CloseButton(onClose: () -> Unit, modifier: Modifier = Modifier) {
+    val closeDesc = stringResource(R.string.overlay_close_description)
+    val color = MaterialTheme.colorScheme.onSurface
+    Surface(
+        modifier,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+        contentColor = color,
+        shadowElevation = 2.dp,
+    ) {
+        IconButton(
+            onClick = onClose,
+            modifier = Modifier
+                .size(48.dp)
+                .semantics {
+                    contentDescription = closeDesc
+                    role = Role.Button
+                },
+        ) {
+            Canvas(Modifier.size(18.dp)) {
+                val stroke = 2.dp.toPx()
+                drawLine(color, Offset.Zero, Offset(size.width, size.height), stroke, StrokeCap.Round)
+                drawLine(color, Offset(size.width, 0f), Offset(0f, size.height), stroke, StrokeCap.Round)
+            }
+        }
+    }
+}
 
 @Composable
 private fun OverlayCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
