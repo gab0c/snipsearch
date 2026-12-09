@@ -105,6 +105,12 @@ class SnipVoiceInteractionSession(
         override fun onBackCancelled() = backGesture.onCancelled()
         override fun onBackInvoked() = backGesture.onInvoked()
     }
+    // True while the overlay window is hidden so the notification shade can show above it.
+    private var hiddenForShade = false
+    private val shadeListener = object : ShadeWatch.Listener {
+        override fun onShadeClosed() = showAfterShade()
+        override fun onShadeLeft() = hide()
+    }
 
     init {
         stateRegistry.performAttach()
@@ -116,6 +122,7 @@ class SnipVoiceInteractionSession(
     override fun onCreateContentView(): View {
         val root = layoutInflater.inflate(R.layout.session_overlay, null)
         (root as SessionRootLayout).onUserInteraction = activityWatch::onUserInteraction
+        root.onShadePull = ::hideForShade
         rootLayout = root
         root.setViewTreeLifecycleOwner(this)
         root.setViewTreeSavedStateRegistryOwner(this)
@@ -225,6 +232,9 @@ class SnipVoiceInteractionSession(
     }
 
     override fun onHide() {
+        // The framework has already hidden the window; making it visible again would leave an
+        // empty window over the screen.
+        endShadeWatch(restoreWindow = false)
         sessionWindow = null
         orientationLock.release()
         stopActivityWatch()
@@ -242,6 +252,7 @@ class SnipVoiceInteractionSession(
     }
 
     override fun onDestroy() {
+        endShadeWatch(restoreWindow = false)
         sessionWindow = null
         orientationLock.release()
         stopActivityWatch()
@@ -413,6 +424,46 @@ class SnipVoiceInteractionSession(
         backDispatcher = null
     }
 
+    /**
+     * The user is pulling the notification shade down over the overlay. Android stacks the
+     * assistant window above the shade, so the overlay window hides, keeping its state, until
+     * [ShadeWatchActivity] reports that the shade closed. If the watcher cannot start, nothing
+     * would bring the overlay back, so it closes instead.
+     */
+    private fun hideForShade() {
+        val decor = sessionWindow?.decorView ?: return
+        if (hiddenForShade || motion.exiting || composeView?.visibility != View.VISIBLE) return
+        hiddenForShade = true
+        activityWatch.pause()
+        ShadeWatch.listener = shadeListener
+        decor.visibility = View.INVISIBLE
+        try {
+            startAssistantActivity(Intent(context, ShadeWatchActivity::class.java))
+        } catch (e: RuntimeException) {
+            Log.i(TAG, "Shade watcher did not start: ${e.javaClass.simpleName}")
+            hide()
+        }
+    }
+
+    /** Shows the overlay again, unless the user opened an app or page from the shade. */
+    private fun showAfterShade() {
+        if (!hiddenForShade) return
+        hiddenForShade = false
+        ShadeWatch.listener = null
+        sessionWindow?.decorView?.visibility = View.VISIBLE
+        activityWatch.resume()
+    }
+
+    /** Stops a shade watch. [restoreWindow] shows the window again for a session that stays up. */
+    private fun endShadeWatch(restoreWindow: Boolean) {
+        if (ShadeWatch.listener === shadeListener) ShadeWatch.listener = null
+        ShadeWatch.stop()
+        if (!hiddenForShade) return
+        hiddenForShade = false
+        activityWatch.resume()
+        if (restoreWindow) sessionWindow?.decorView?.visibility = View.VISIBLE
+    }
+
     private fun showNotice(message: Int) {
         clearAssist()
         titleView?.visibility = View.GONE
@@ -464,6 +515,7 @@ class SnipVoiceInteractionSession(
     }
 
     private fun clearOverlay() {
+        endShadeWatch(restoreWindow = true)
         ocrRunner.cancelActiveScan()
         fullScreenScanId.longValue = 0L
         unregisterBack()
