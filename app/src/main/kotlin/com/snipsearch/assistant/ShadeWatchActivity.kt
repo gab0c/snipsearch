@@ -19,10 +19,14 @@ class ShadeWatchActivity : Activity() {
     private val gate = ShadeWatchGate(SystemClock::uptimeMillis)
     private val handler = Handler(Looper.getMainLooper())
     private val settled = Runnable { apply(gate.onSettled()) }
-    private val linger = Runnable { finishQuietly() }
+    // Hands back to the visible-activity watch before going, so an app that arrives from here on
+    // still closes the overlay.
+    private val linger = Runnable {
+        val listener = currentListener()
+        listener?.onWatchEnded()
+        finishQuietly()
+    }
     private var quiet = false
-    private var restored = false
-    private var left = false
     private var watch = -1
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -64,7 +68,6 @@ class ShadeWatchActivity : Activity() {
 
     private fun leave() {
         if (quiet || isChangingConfigurations) return
-        left = true
         val listener = currentListener()
         finishQuietly()
         listener?.onShadeLeft()
@@ -75,10 +78,8 @@ class ShadeWatchActivity : Activity() {
     override fun onDestroy() {
         handler.removeCallbacks(settled)
         handler.removeCallbacks(linger)
-        val listener = currentListener().takeIf { restored && !left }
         if (ShadeWatch.activity === this) ShadeWatch.activity = null
         super.onDestroy()
-        listener?.onWatchEnded()
     }
 
     private fun apply(step: ShadeWatchGate.Step) {
@@ -91,7 +92,6 @@ class ShadeWatchActivity : Activity() {
             ShadeWatchGate.Step.CLOSED -> {
                 // The shade can let go of focus while an app opened from it is still starting.
                 // Staying a moment longer lets that app's arrival close the overlay again.
-                restored = true
                 currentListener()?.onShadeClosed()
                 handler.postDelayed(linger, LINGER_MS)
             }

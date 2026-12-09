@@ -91,7 +91,7 @@ internal object ShadeWatch {
         /** The user left for something else from the shade, such as an app or the home screen. */
         fun onShadeLeft()
 
-        /** The watcher is gone after the overlay came back; watch the visible activities again. */
+        /** The watcher is leaving after the overlay came back; watch the visible activities again. */
         fun onWatchEnded()
     }
 

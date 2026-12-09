@@ -112,8 +112,8 @@ class SnipVoiceInteractionSession(
         override fun onShadeLeft() = hide()
         override fun onWatchEnded() {
             if (ShadeWatch.listener === this) ShadeWatch.listener = null
-            // Watch again once the watcher is gone, with the activities and armed state from
-            // before the pull, so the watcher's own changes cannot close the overlay.
+            // Watch again as the watcher leaves, with the activities and armed state from before
+            // the pull; the watcher's own arrival was seen while paused and is not counted.
             if (!hiddenForShade) activityWatch.resume()
         }
     }
@@ -454,7 +454,7 @@ class SnipVoiceInteractionSession(
         }
     }
 
-    /** Shows the overlay again; the watcher stays a moment and then reports [ShadeWatch.Listener.onWatchEnded]. */
+    /** Shows the overlay again; the watcher stays a moment, then reports [ShadeWatch.Listener.onWatchEnded]. */
     private fun showAfterShade() {
         if (!hiddenForShade) return
         hiddenForShade = false
