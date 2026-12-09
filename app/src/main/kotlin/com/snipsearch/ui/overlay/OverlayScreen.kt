@@ -727,36 +727,6 @@ internal fun selectableWordCanvasRects(
 ): List<androidx.compose.ui.geometry.Rect> =
     words.map { viewport.toCanvas(it.bounds.mapBetween(screen, viewport.imageBounds)) }
 
-/** A round X in the top-left corner, like other full-screen search overlays. */
-@Composable
-private fun CloseButton(onClose: () -> Unit, modifier: Modifier = Modifier) {
-    val closeDesc = stringResource(R.string.overlay_close_description)
-    val color = MaterialTheme.colorScheme.onSurface
-    Surface(
-        modifier,
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-        contentColor = color,
-        shadowElevation = 2.dp,
-    ) {
-        IconButton(
-            onClick = onClose,
-            modifier = Modifier
-                .size(48.dp)
-                .semantics {
-                    contentDescription = closeDesc
-                    role = Role.Button
-                },
-        ) {
-            Canvas(Modifier.size(18.dp)) {
-                val stroke = 2.dp.toPx()
-                drawLine(color, Offset.Zero, Offset(size.width, size.height), stroke, StrokeCap.Round)
-                drawLine(color, Offset(size.width, 0f), Offset(0f, size.height), stroke, StrokeCap.Round)
-            }
-        }
-    }
-}
-
 @Composable
 private fun OverlayCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Box(modifier.fillMaxWidth().windowInsetsPadding(
@@ -811,6 +781,36 @@ private fun LiveAnnouncement(message: String, modifier: Modifier = Modifier) {
                 if (message.isNotEmpty()) contentDescription = message
             },
     )
+}
+
+/** A round X in the top-left corner, like other full-screen search overlays. */
+@Composable
+private fun CloseButton(onClose: () -> Unit, modifier: Modifier = Modifier) {
+    val closeDesc = stringResource(R.string.overlay_close_description)
+    val color = MaterialTheme.colorScheme.onSurface
+    Surface(
+        modifier,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+        contentColor = color,
+        shadowElevation = 2.dp,
+    ) {
+        IconButton(
+            onClick = onClose,
+            modifier = Modifier
+                .size(48.dp)
+                .semantics {
+                    contentDescription = closeDesc
+                    role = Role.Button
+                },
+        ) {
+            Canvas(Modifier.size(18.dp)) {
+                val stroke = 2.dp.toPx()
+                drawLine(color, Offset.Zero, Offset(size.width, size.height), stroke, StrokeCap.Round)
+                drawLine(color, Offset(size.width, 0f), Offset(0f, size.height), stroke, StrokeCap.Round)
+            }
+        }
+    }
 }
 
 @Composable
