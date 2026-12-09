@@ -28,17 +28,21 @@ class ShadeWatchTest {
         assertFalse(detector.onCancel())
     }
 
-    @Test fun theOverlayReturnsWhenTheShadeGivesFocusBack() {
-        val gate = ShadeWatchGate()
-        // The open shade holds focus, so the watcher starts without it, then gets it back.
-        assertEquals(Step.NONE, gate.onWindowFocusChanged(false))
+    private var now = 0L
+    private fun gate() = ShadeWatchGate { now }.apply { onResume() }
+
+    @Test fun theOverlayReturnsAtOnceWhenTheShadeGivesFocusBack() {
+        val gate = gate()
+        // The open shade held focus since the watcher started.
+        now = 2_000L
         assertEquals(Step.CLOSED, gate.onWindowFocusChanged(true))
         assertEquals(Step.NONE, gate.onSettled())
         assertEquals(Step.NONE, gate.onWindowFocusChanged(false))
     }
 
     @Test fun focusBeforeTheShadeOpensWaitsForTheShadeToTakeIt() {
-        val gate = ShadeWatchGate()
+        val gate = gate()
+        now = 40L
         assertEquals(Step.SETTLE, gate.onWindowFocusChanged(true))
         assertEquals(Step.NONE, gate.onWindowFocusChanged(true))
         // The shade opened during the settle delay and took focus.
@@ -48,7 +52,8 @@ class ShadeWatchTest {
     }
 
     @Test fun aPullThatNeverOpenedTheShadeReturnsAfterTheSettleDelay() {
-        val gate = ShadeWatchGate()
+        val gate = gate()
+        now = 40L
         assertEquals(Step.SETTLE, gate.onWindowFocusChanged(true))
         assertEquals(Step.CLOSED, gate.onSettled())
         assertEquals(Step.NONE, gate.onWindowFocusChanged(false))

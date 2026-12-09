@@ -439,7 +439,9 @@ class SnipVoiceInteractionSession(
         ShadeWatch.listener = shadeListener
         decor.visibility = View.INVISIBLE
         try {
-            startAssistantActivity(Intent(context, ShadeWatchActivity::class.java))
+            startAssistantActivity(
+                Intent(context, ShadeWatchActivity::class.java).putExtra(ShadeWatchActivity.EXTRA_WATCH, ShadeWatch.watch),
+            )
         } catch (e: RuntimeException) {
             Log.i(TAG, "Shade watcher did not start: ${e.javaClass.simpleName}")
             hide()

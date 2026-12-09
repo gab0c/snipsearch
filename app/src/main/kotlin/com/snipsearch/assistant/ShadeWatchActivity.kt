@@ -4,6 +4,7 @@ import android.app.Activity
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 
 /**
  * An empty, transparent activity that waits below the notification shade while the user has it
@@ -13,7 +14,7 @@ import android.os.Looper
  * from the shade stops this activity, which closes the overlay. It shows no screen content.
  */
 class ShadeWatchActivity : Activity() {
-    private val gate = ShadeWatchGate()
+    private val gate = ShadeWatchGate(SystemClock::uptimeMillis)
     private val handler = Handler(Looper.getMainLooper())
     private val settled = Runnable { apply(gate.onSettled()) }
     private var quiet = false
@@ -23,19 +24,20 @@ class ShadeWatchActivity : Activity() {
         super.onCreate(savedInstanceState)
         overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
         overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
-        if (ShadeWatch.listener == null) {
-            // The session ended before this started.
+        watch = intent.getIntExtra(EXTRA_WATCH, -1)
+        if (ShadeWatch.listener == null || watch != ShadeWatch.watch) {
+            // The session ended, or a later pull replaced this one, before this started.
             finishQuietly()
             return
         }
-        watch = ShadeWatch.watch
         ShadeWatch.activity?.finishQuietly()
         ShadeWatch.activity = this
     }
 
     override fun onResume() {
         super.onResume()
-        apply(gate.onWindowFocusChanged(hasWindowFocus()))
+        gate.onResume()
+        if (hasWindowFocus()) apply(gate.onWindowFocusChanged(true))
     }
 
     // Opening an app from the shade, even a translucent one, takes the top resumed spot. The
@@ -83,6 +85,11 @@ class ShadeWatchActivity : Activity() {
                 listener?.onShadeClosed()
             }
         }
+    }
+
+    companion object {
+        /** The pull this watcher belongs to; see [ShadeWatch.watch]. */
+        internal const val EXTRA_WATCH = "com.snipsearch.extra.SHADE_WATCH"
     }
 
     internal fun finishQuietly() {

@@ -30,10 +30,11 @@ internal class ShadePullDetector {
  *
  * While the shade is open it holds input focus, because the overlay's window is hidden. The
  * watcher activity, the top window below the shade, gets focus back only when the shade closes.
- * A pull that never opened the shade far enough to take focus leaves the watcher focused, so
- * focus that lasts [SETTLE_MS] without ever being lost also counts as closed.
+ * Focus that first arrives [SETTLE_MS] or more after the watcher resumed means the shade held it
+ * all that time. Earlier focus may come before the shade takes it, so it must last [SETTLE_MS]:
+ * a pull that never opened the shade far enough to take focus leaves the watcher focused.
  */
-internal class ShadeWatchGate {
+internal class ShadeWatchGate(private val clock: () -> Long) {
     enum class Step {
         NONE,
 
@@ -44,11 +45,15 @@ internal class ShadeWatchGate {
         CLOSED,
     }
 
-    // Unknown until the first report: a watcher that starts without focus lost it to the shade.
-    private var focused: Boolean? = null
+    private var resumedAt = -1L
+    private var focused = false
     private var settling = false
     private var shadeHadFocus = false
     private var done = false
+
+    fun onResume() {
+        if (resumedAt < 0) resumedAt = clock()
+    }
 
     fun onWindowFocusChanged(hasFocus: Boolean): Step {
         if (done || hasFocus == focused) return Step.NONE
@@ -57,7 +62,7 @@ internal class ShadeWatchGate {
             shadeHadFocus = true
             return Step.NONE
         }
-        if (shadeHadFocus) {
+        if (shadeHadFocus || (resumedAt >= 0 && clock() - resumedAt >= SETTLE_MS)) {
             done = true
             return Step.CLOSED
         }
@@ -67,7 +72,7 @@ internal class ShadeWatchGate {
     }
 
     fun onSettled(): Step {
-        if (done || focused != true || shadeHadFocus) return Step.NONE
+        if (done || !focused || shadeHadFocus) return Step.NONE
         done = true
         return Step.CLOSED
     }
