@@ -1,0 +1,304 @@
+package com.snipsearch.ui.settings
+
+import android.provider.Settings
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import com.snipsearch.R
+import com.snipsearch.storage.SetupStore
+import com.snipsearch.ui.theme.SnipColors
+import kotlinx.coroutines.delay
+
+/** One page of the setup slideshow, in the order the user needs them. */
+internal enum class SetupSlide(@StringRes val title: Int) {
+    Role(R.string.setup_role_title),
+    ScreenData(R.string.setup_screen_title),
+    Tile(R.string.setup_tile_title),
+    Open(R.string.setup_open_title),
+}
+
+/**
+ * Where each highlight sits in its reference photo, as fractions of the photo. The photos are
+ * GrapheneOS Settings and System UI screens from a Pixel 7 Pro on Android 17, light and dark.
+ */
+private val RoleRow = Rect(0.039f, 0.166f, 0.961f, 0.385f)
+private val ScreenDataSwitch = Rect(0.039f, 0.694f, 0.961f, 0.966f)
+private val AddTileButton = Rect(0.730f, 0.827f, 0.937f, 0.932f)
+
+@Composable
+internal fun SetupSlideContent(
+    slide: SetupSlide,
+    index: Int,
+    count: Int,
+    roleHeld: Boolean,
+    onOpenAssistantSettings: () -> Unit,
+) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text(
+            stringResource(R.string.setup_step_counter, index + 1, count),
+            color = MaterialTheme.colorScheme.primary,
+            style = MaterialTheme.typography.labelLarge,
+        )
+        Text(stringResource(slide.title), Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+        when (slide) {
+            SetupSlide.Role -> RoleSlide(roleHeld, onOpenAssistantSettings)
+            SetupSlide.ScreenData -> ScreenDataSlide(onOpenAssistantSettings)
+            SetupSlide.Tile -> TileSlide()
+            SetupSlide.Open -> OpenSlide()
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.RoleSlide(roleHeld: Boolean, onOpenAssistantSettings: () -> Unit) {
+    ReferencePhoto(R.drawable.setup_assistant_page, RoleRow, R.string.setup_role_photo)
+    Text(stringResource(R.string.setup_role_body))
+    Row(
+        Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (roleHeld) {
+            Icon(
+                painterResource(R.drawable.ic_check),
+                contentDescription = null,
+                modifier = Modifier.padding(end = 8.dp),
+                tint = MaterialTheme.colorScheme.primary,
+            )
+        }
+        Text(
+            stringResource(if (roleHeld) R.string.settings_assistant_active else R.string.settings_assistant_inactive),
+            style = MaterialTheme.typography.titleSmall,
+        )
+    }
+    OpensElsewhereButton(R.string.settings_assistant_button, onClick = onOpenAssistantSettings)
+}
+
+@Composable
+private fun ColumnScope.ScreenDataSlide(onOpenAssistantSettings: () -> Unit) {
+    ReferencePhoto(R.drawable.setup_assistant_page, ScreenDataSwitch, R.string.setup_screen_photo)
+    Text(stringResource(R.string.setup_screen_body))
+    Text(stringResource(R.string.setup_screen_note), style = MaterialTheme.typography.bodySmall)
+    OpensElsewhereButton(R.string.setup_screen_button, onClick = onOpenAssistantSettings)
+}
+
+@Composable
+private fun ColumnScope.TileSlide() {
+    val context = LocalContext.current
+    // Already seen in Quick Settings: nothing to add.
+    var tile by rememberSaveable {
+        mutableStateOf(if (SetupStore(context).tileAdded) TileStatus.AlreadyAdded else TileStatus.Idle)
+    }
+    ReferencePhoto(R.drawable.setup_tile_dialog, AddTileButton, R.string.setup_tile_photo, framed = false)
+    Text(stringResource(R.string.setup_tile_body))
+    if (tile.canRequest) Text(stringResource(R.string.setup_tile_steps))
+    tile.message?.let {
+        Text(
+            stringResource(it),
+            Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            style = MaterialTheme.typography.titleSmall,
+        )
+    }
+    if (tile.canRequest) {
+        OutlinedButton(
+            onClick = { requestQuickSettingsTile(context) { tile = it } },
+            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+        ) { Text(stringResource(R.string.setup_tile_button)) }
+    }
+}
+
+@Composable
+private fun ColumnScope.OpenSlide() {
+    OpenGestureIllustration(Modifier.align(Alignment.CenterHorizontally))
+    Bullet(R.string.setup_open_gesture)
+    Bullet(R.string.setup_open_home)
+    Bullet(R.string.setup_open_tile)
+    Text(stringResource(R.string.setup_open_gesture_off), style = MaterialTheme.typography.bodySmall)
+}
+
+/** A screenshot of the system screen the user will see, with the control to use outlined. */
+@Composable
+private fun ColumnScope.ReferencePhoto(
+    @DrawableRes image: Int,
+    highlight: Rect,
+    @StringRes description: Int,
+    framed: Boolean = true,
+) {
+    val painter = painterResource(image)
+    val ratio = painter.intrinsicSize.run { if (height > 0f) width / height else 1f }
+    val outline = MaterialTheme.colorScheme.primary
+    val reducedMotion = rememberReducedMotion()
+    // The outline closes in on the control once, then stays.
+    val reveal = remember { Animatable(if (reducedMotion) 1f else 0f) }
+    LaunchedEffect(Unit) { reveal.animateTo(1f, tween(HIGHLIGHT_MILLIS, delayMillis = HIGHLIGHT_DELAY_MILLIS, easing = FastOutSlowInEasing)) }
+    val shape = RoundedCornerShape(16.dp)
+    Box(Modifier.align(Alignment.CenterHorizontally).widthIn(max = 480.dp).fillMaxWidth().aspectRatio(ratio)) {
+        Image(
+            painter,
+            contentDescription = stringResource(description),
+            modifier = Modifier.fillMaxSize().then(
+                if (framed) Modifier.clip(shape).border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape) else Modifier,
+            ),
+            contentScale = ContentScale.Fit,
+        )
+        Canvas(Modifier.fillMaxSize()) {
+            val progress = reveal.value
+            if (progress <= 0f) return@Canvas
+            val grow = (6.dp.toPx() + (1f - progress) * 18.dp.toPx())
+            val target = Rect(
+                highlight.left * size.width - grow,
+                highlight.top * size.height - grow,
+                highlight.right * size.width + grow,
+                highlight.bottom * size.height + grow,
+            )
+            drawRoundRect(
+                outline.copy(alpha = progress),
+                topLeft = target.topLeft,
+                size = target.size,
+                cornerRadius = CornerRadius(14.dp.toPx()),
+                style = Stroke(3.dp.toPx()),
+            )
+        }
+    }
+}
+
+/**
+ * A phone whose screen is swiped up from the bottom-left corner, after which SnipSearch's glow
+ * appears around the edges. It plays a few times and then rests on the opened state.
+ */
+@Composable
+private fun OpenGestureIllustration(modifier: Modifier = Modifier) {
+    val description = stringResource(R.string.setup_open_illustration)
+    val reducedMotion = rememberReducedMotion()
+    val progress = remember { Animatable(if (reducedMotion) 1f else 0f) }
+    LaunchedEffect(reducedMotion) {
+        if (reducedMotion) return@LaunchedEffect
+        repeat(GESTURE_PLAYS) { play ->
+            progress.snapTo(0f)
+            progress.animateTo(1f, tween(GESTURE_MILLIS, easing = LinearEasing))
+            if (play < GESTURE_PLAYS - 1) delay(GESTURE_PAUSE_MILLIS)
+        }
+    }
+    val frame = MaterialTheme.colorScheme.onSurfaceVariant
+    val content = MaterialTheme.colorScheme.surfaceVariant
+    val touch = MaterialTheme.colorScheme.primary
+    val glow = SnipColors.SnipBlueGlow
+    Canvas(
+        modifier.width(168.dp).aspectRatio(9f / 17f).clearAndSetSemantics { contentDescription = description },
+    ) {
+        val corner = CornerRadius(22.dp.toPx())
+        val inset = 10.dp.toPx()
+        // Screen content placeholders.
+        val barHeight = 10.dp.toPx()
+        for (i in 0 until 6) {
+            val top = inset + 28.dp.toPx() + i * 22.dp.toPx()
+            val width = (size.width - 2 * inset - 16.dp.toPx()) * (if (i % 3 == 2) 0.55f else 0.9f)
+            drawRoundRect(content, Offset(inset + 8.dp.toPx(), top), Size(width, barHeight), CornerRadius(barHeight / 2))
+        }
+        val p = progress.value
+        // 0–45%: the swipe; 40–60%: the glow comes in; the rest holds the opened state.
+        val swipe = FastOutSlowInEasing.transform((p / 0.45f).coerceIn(0f, 1f))
+        val opened = ((p - 0.4f) / 0.2f).coerceIn(0f, 1f)
+        val touchAlpha = if (reducedMotion) 1f else 1f - ((p - 0.45f) / 0.15f).coerceIn(0f, 1f)
+        for (layer in 0 until 4) {
+            val spread = layer * 3.dp.toPx()
+            drawRoundRect(
+                glow.copy(alpha = opened * (0.55f - layer * 0.12f)),
+                topLeft = Offset(spread, spread),
+                size = Size(size.width - 2 * spread, size.height - 2 * spread),
+                cornerRadius = CornerRadius((corner.x - spread).coerceAtLeast(0f)),
+                style = Stroke(4.dp.toPx()),
+            )
+        }
+        drawRoundRect(frame, cornerRadius = corner, style = Stroke(3.dp.toPx()))
+        val start = Offset(inset + 4.dp.toPx(), size.height - inset - 4.dp.toPx())
+        val end = Offset(size.width * 0.45f, size.height * 0.66f)
+        val point = Offset(lerpFloat(start.x, end.x, swipe), lerpFloat(start.y, end.y, swipe))
+        if (touchAlpha > 0f && swipe > 0f) {
+            drawLine(lerp(touch, glow, 0.3f).copy(alpha = 0.4f * touchAlpha), start, point, 10.dp.toPx(), StrokeCap.Round)
+            drawCircle(touch.copy(alpha = 0.85f * touchAlpha), 12.dp.toPx(), point)
+        }
+    }
+}
+
+@Composable
+private fun Bullet(@StringRes text: Int) {
+    Row {
+        Text(
+            stringResource(R.string.setup_bullet),
+            Modifier.alignByBaseline().padding(end = 8.dp).clearAndSetSemantics {},
+        )
+        Text(stringResource(text), Modifier.weight(1f).alignByBaseline())
+    }
+}
+
+@Composable
+private fun rememberReducedMotion(): Boolean {
+    val context = LocalContext.current
+    return remember(context) {
+        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    }
+}
+
+private fun lerpFloat(from: Float, to: Float, fraction: Float) = from + (to - from) * fraction
+
+private const val HIGHLIGHT_MILLIS = 500
+private const val HIGHLIGHT_DELAY_MILLIS = 250
+private const val GESTURE_MILLIS = 2600
+private const val GESTURE_PAUSE_MILLIS = 700L
+private const val GESTURE_PLAYS = 4
