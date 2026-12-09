@@ -66,7 +66,9 @@ class ShadeWatchTest {
         watch.onUserInteraction()
         watch.pause()
         assertFalse(watch.onVisible("watcher"))
-        assertFalse(watch.onVisible("other"))
-        assertFalse(watch.onInvisible("app"))
+        assertFalse(watch.onInvisible("watcher"))
+        watch.resume()
+        assertFalse("the watcher was never counted", watch.onInvisible("watcher"))
+        assertTrue("still armed: an app arriving now closes the overlay", watch.onVisible("other"))
     }
 }

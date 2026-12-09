@@ -112,8 +112,9 @@ class SnipVoiceInteractionSession(
         override fun onShadeLeft() = hide()
         override fun onWatchEnded() {
             if (ShadeWatch.listener === this) ShadeWatch.listener = null
-            // A fresh baseline once the watcher is gone, so its own changes cannot close the overlay.
-            if (!hiddenForShade) startActivityWatch(showGeneration)
+            // Watch again once the watcher is gone, with the activities and armed state from
+            // before the pull, so the watcher's own changes cannot close the overlay.
+            if (!hiddenForShade) activityWatch.resume()
         }
     }
 
@@ -468,7 +469,7 @@ class SnipVoiceInteractionSession(
         hiddenForShade = false
         if (!restoreWindow) return
         sessionWindow?.decorView?.visibility = View.VISIBLE
-        startActivityWatch(showGeneration)
+        activityWatch.resume()
     }
 
     private fun showNotice(message: Int) {
