@@ -98,7 +98,7 @@ private fun SetupSlideshow(roleHeld: Boolean, onOpenAssistantSettings: () -> Uni
     val last = page == slides.lastIndex
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth()) { index ->
-            SetupSlideContent(slides[index], index, slides.size, roleHeld, onOpenAssistantSettings)
+            SetupSlideContent(slides[index], index, slides.size, roleHeld, onOpenAssistantSettings, active = index == pager.settledPage)
         }
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
