@@ -67,6 +67,13 @@ internal class OverlayMotion {
         const val FADE_OUT_MILLIS = 180
         const val DUCK_RETURN_MILLIS = 200
         const val MIN_EMPHASIS = 0.3f
+
+        /**
+         * How long to wait before hiding anyway, for a window that stops drawing before the fade
+         * ends: longer than the fade at the system animation speed [animatorScale].
+         */
+        fun exitFallbackMillis(animatorScale: Float): Long =
+            (FADE_OUT_MILLIS * animatorScale.coerceAtLeast(0f)).toLong() + 300L
     }
 }
 

@@ -45,4 +45,11 @@ class OverlayMotionTest {
         motion.onBackProgressed(0.1f)
         assertEquals(ducked, motion.emphasisTarget)
     }
+
+    @Test fun theExitFallbackOutlastsTheFadeAtTheSystemAnimationSpeed() {
+        val fade = OverlayMotion.FADE_OUT_MILLIS.toLong()
+        assertTrue(OverlayMotion.exitFallbackMillis(1f) > fade)
+        assertTrue("slowed animations stretch the fade", OverlayMotion.exitFallbackMillis(5f) > 5 * fade)
+        assertTrue("animations off still waits a moment", OverlayMotion.exitFallbackMillis(0f) > 0)
+    }
 }

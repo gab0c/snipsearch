@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.service.voice.VisibleActivityInfo
 import android.service.voice.VoiceInteractionSession
 import android.util.Log
@@ -307,13 +308,16 @@ class SnipVoiceInteractionSession(
             }
             overlayScreenshot.value = screenshot
             view.visibility = View.VISIBLE
+            // Showing again while the overlay fades out keeps it, as any repeated show does.
+            if (motion.exiting) cancelExit()
             registerBack()
             val overlayMotion = motion
             view.setContent {
                 val launchContext = remember(view.context) { SessionActivityContext(view.context, ::hide) }
                 CompositionLocalProvider(LocalContext provides launchContext) {
                     SnipTheme {
-                        OverlayMotionHost(overlayMotion, onExited = ::hide) { fade, emphasis ->
+                        // A fade that a later show replaced must not hide that show.
+                        OverlayMotionHost(overlayMotion, onExited = { if (motion === overlayMotion) hide() }) { fade, emphasis ->
                             OverlayScreen(
                                 screenshot = overlayScreenshot.value,
                                 assistStructures = overlayAssist.value,
@@ -377,7 +381,14 @@ class SnipVoiceInteractionSession(
         }
         motion.exit()
         rootLayout?.acceptsTouches = false
-        mainHandler.postDelayed(exitFallback, EXIT_FALLBACK_MS)
+        val animatorScale = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+        mainHandler.postDelayed(exitFallback, OverlayMotion.exitFallbackMillis(animatorScale))
+    }
+
+    private fun cancelExit() {
+        mainHandler.removeCallbacks(exitFallback)
+        rootLayout?.acceptsTouches = true
+        motion = OverlayMotion()
     }
 
     /** Back fades the overlay; a back swipe ducks its dim and border while it is in progress. */
@@ -478,8 +489,5 @@ class SnipVoiceInteractionSession(
         private const val TAG = "SnipSession"
 
         private const val CAPTURE_FLAGS = SnipVoiceInteractionService.CAPTURE_FLAGS
-
-        // Longer than the fade, for a window that stops drawing before it ends.
-        private const val EXIT_FALLBACK_MS = OverlayMotion.FADE_OUT_MILLIS + 300L
     }
 }
