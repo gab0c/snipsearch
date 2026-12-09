@@ -52,4 +52,30 @@ class OverlayMotionTest {
         assertTrue("slowed animations stretch the fade", OverlayMotion.exitFallbackMillis(5f) > 5 * fade)
         assertTrue("animations off still waits a moment", OverlayMotion.exitFallbackMillis(0f) > 0)
     }
+
+    @Test fun aBackGestureClosesTheOverlayItStartedOn() {
+        val motion = OverlayMotion()
+        var closes = 0
+        val gesture = OverlayBackGesture({ motion }, { closes++ })
+        gesture.onStarted()
+        gesture.onProgressed(0.5f)
+        assertEquals(0.65f, motion.emphasisTarget, 1e-6f)
+        gesture.onInvoked()
+        assertEquals(1, closes)
+    }
+
+    @Test fun aBackGestureFromAReplacedOverlayLeavesTheNewOneAlone() {
+        var current = OverlayMotion()
+        var closes = 0
+        val gesture = OverlayBackGesture({ current }, { closes++ })
+        gesture.onStarted()
+        current = OverlayMotion()
+        gesture.onProgressed(0.9f)
+        assertEquals("the new overlay does not duck", 1f, current.emphasisTarget)
+        gesture.onInvoked()
+        assertEquals("the new overlay stays open", 0, closes)
+
+        gesture.onInvoked()
+        assertEquals("a Back without a gesture, such as three-button Back, closes it", 1, closes)
+    }
 }

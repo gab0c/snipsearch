@@ -37,7 +37,9 @@ import com.snipsearch.R
 import com.snipsearch.extraction.OcrTiming
 import com.snipsearch.extraction.ocr.OcrCoordinator
 import com.snipsearch.extraction.ocr.SessionOcrRunner
+import com.snipsearch.security.MemoryScrubber
 import com.snipsearch.security.SessionMemory
+import com.snipsearch.ui.overlay.OverlayBackGesture
 import com.snipsearch.ui.overlay.OverlayMotion
 import com.snipsearch.ui.overlay.OverlayMotionHost
 import com.snipsearch.ui.overlay.OverlayScreen
@@ -96,11 +98,12 @@ class SnipVoiceInteractionSession(
     // One per overlay composition; replaced when the overlay is cleared.
     private var motion = OverlayMotion()
     private var backDispatcher: OnBackInvokedDispatcher? = null
+    private val backGesture = OverlayBackGesture({ motion }, ::closeOverlay)
     private val backCallback = object : OnBackAnimationCallback {
-        override fun onBackStarted(backEvent: BackEvent) = motion.onBackStarted()
-        override fun onBackProgressed(backEvent: BackEvent) = motion.onBackProgressed(backEvent.progress)
-        override fun onBackCancelled() = motion.onBackCancelled()
-        override fun onBackInvoked() = closeOverlay()
+        override fun onBackStarted(backEvent: BackEvent) = backGesture.onStarted()
+        override fun onBackProgressed(backEvent: BackEvent) = backGesture.onProgressed(backEvent.progress)
+        override fun onBackCancelled() = backGesture.onCancelled()
+        override fun onBackInvoked() = backGesture.onInvoked()
     }
 
     init {
@@ -181,6 +184,11 @@ class SnipVoiceInteractionSession(
 
     override fun onHandleScreenshot(screenshot: Bitmap?) {
         Log.i(TAG, "onHandleScreenshot present=${screenshot != null}")
+        if (motion.exiting) {
+            // A capture for a show the user already closed must not bring the overlay back.
+            MemoryScrubber.recycle(screenshot)
+            return
+        }
         if (screenshot == null) {
             ocrRunner.cancelActiveScan()
             fullScreenScanId.longValue = 0L
@@ -380,14 +388,14 @@ class SnipVoiceInteractionSession(
             return
         }
         motion.exit()
-        rootLayout?.acceptsTouches = false
+        rootLayout?.acceptsInput = false
         val animatorScale = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
         mainHandler.postDelayed(exitFallback, OverlayMotion.exitFallbackMillis(animatorScale))
     }
 
     private fun cancelExit() {
         mainHandler.removeCallbacks(exitFallback)
-        rootLayout?.acceptsTouches = true
+        rootLayout?.acceptsInput = true
         motion = OverlayMotion()
     }
 
@@ -460,7 +468,7 @@ class SnipVoiceInteractionSession(
         fullScreenScanId.longValue = 0L
         unregisterBack()
         mainHandler.removeCallbacks(exitFallback)
-        rootLayout?.acceptsTouches = true
+        rootLayout?.acceptsInput = true
         composeView?.let {
             it.visibility = View.GONE
             it.disposeComposition()
