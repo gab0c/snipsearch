@@ -16,6 +16,7 @@ import android.view.View
 import android.view.Window
 import android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
 import android.widget.TextView
+import android.widget.Toast
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
@@ -34,6 +35,8 @@ import com.snipsearch.extraction.ocr.OcrCoordinator
 import com.snipsearch.extraction.ocr.SessionOcrRunner
 import com.snipsearch.security.SessionMemory
 import com.snipsearch.ui.overlay.OverlayScreen
+import com.snipsearch.ui.settings.ScreenAccessHelp
+import com.snipsearch.ui.settings.launchSettings
 import com.snipsearch.ui.theme.SnipTheme
 
 /**
@@ -238,9 +241,7 @@ class SnipVoiceInteractionSession(
         when (effect.ui) {
             SessionController.Ui.WAITING -> showWaiting()
             SessionController.Ui.OVERLAY -> showOverlay()
-            SessionController.Ui.NOTICE_SCREEN_ACCESS_OFF -> {
-                showNotice(R.string.notice_screen_access_disabled)
-            }
+            SessionController.Ui.NOTICE_SCREEN_ACCESS_OFF -> showScreenAccessHelp()
             SessionController.Ui.NOTICE_SECURE_WINDOW -> showNotice(R.string.notice_secure_window)
             SessionController.Ui.HIDDEN,
             SessionController.Ui.UNCHANGED,
@@ -311,6 +312,30 @@ class SnipVoiceInteractionSession(
                         )
                     }
                 }
+            }
+        }
+    }
+
+    /** Pictures the way to "Use screen and app data" until the user closes it or opens settings. */
+    private fun showScreenAccessHelp() {
+        clearAssist()
+        titleView?.visibility = View.GONE
+        noticeView?.text = ""
+        noticeView?.visibility = View.GONE
+        val view = composeView ?: return
+        view.visibility = View.VISIBLE
+        view.setContent {
+            val launchContext = remember(view.context) { SessionActivityContext(view.context, ::hide) }
+            SnipTheme {
+                ScreenAccessHelp(
+                    // A launch hides the session; a refused one keeps the steps up and says where to go.
+                    onOpenAssistantSettings = {
+                        if (!launchSettings { launchContext.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }) {
+                            Toast.makeText(context, R.string.settings_assistant_unavailable, Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onClose = ::hide,
+                )
             }
         }
     }

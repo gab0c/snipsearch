@@ -75,7 +75,7 @@ internal enum class SetupSlide(@StringRes val title: Int) {
  * GrapheneOS Settings and System UI screens from a Pixel 7 Pro on Android 17, light and dark.
  */
 private val RoleRow = Rect(0.039f, 0.166f, 0.961f, 0.385f)
-private val ScreenDataSwitch = Rect(0.039f, 0.694f, 0.961f, 0.966f)
+internal val ScreenDataSwitch = Rect(0.039f, 0.694f, 0.961f, 0.966f)
 private val AddTileButton = Rect(0.730f, 0.827f, 0.937f, 0.932f)
 
 @Composable
@@ -107,7 +107,7 @@ internal fun SetupSlideContent(
 
 @Composable
 private fun ColumnScope.RoleSlide(roleHeld: Boolean, onOpenAssistantSettings: () -> Unit) {
-    ReferencePhoto(R.drawable.setup_assistant_page, RoleRow, R.string.setup_role_photo)
+    ReferencePhoto(R.drawable.setup_assistant_page, RoleRow, R.string.setup_role_photo, Modifier.align(Alignment.CenterHorizontally))
     Text(stringResource(R.string.setup_role_body))
     Row(
         Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
@@ -131,7 +131,7 @@ private fun ColumnScope.RoleSlide(roleHeld: Boolean, onOpenAssistantSettings: ()
 
 @Composable
 private fun ColumnScope.ScreenDataSlide(onOpenAssistantSettings: () -> Unit) {
-    ReferencePhoto(R.drawable.setup_assistant_page, ScreenDataSwitch, R.string.setup_screen_photo)
+    ReferencePhoto(R.drawable.setup_assistant_page, ScreenDataSwitch, R.string.setup_screen_photo, Modifier.align(Alignment.CenterHorizontally))
     Text(stringResource(R.string.setup_screen_body))
     Text(stringResource(R.string.setup_screen_note), style = MaterialTheme.typography.bodySmall)
     OpensElsewhereButton(R.string.setup_screen_button, onClick = onOpenAssistantSettings)
@@ -144,7 +144,7 @@ private fun ColumnScope.TileSlide() {
     var tile by rememberSaveable {
         mutableStateOf(if (SetupStore(context).tileAdded) TileStatus.AlreadyAdded else TileStatus.Idle)
     }
-    ReferencePhoto(R.drawable.setup_tile_dialog, AddTileButton, R.string.setup_tile_photo, framed = false)
+    ReferencePhoto(R.drawable.setup_tile_dialog, AddTileButton, R.string.setup_tile_photo, Modifier.align(Alignment.CenterHorizontally), framed = false)
     Text(stringResource(R.string.setup_tile_body))
     if (tile.canRequest) Text(stringResource(R.string.setup_tile_steps))
     tile.message?.let {
@@ -171,12 +171,13 @@ private fun ColumnScope.OpenSlide() {
     Text(stringResource(R.string.setup_open_gesture_off), style = MaterialTheme.typography.bodySmall)
 }
 
-/** A screenshot of the system screen the user will see, with the control to use outlined. */
+/** A screenshot of the screen the user will see, with the control to use outlined. */
 @Composable
-private fun ColumnScope.ReferencePhoto(
+internal fun ReferencePhoto(
     @DrawableRes image: Int,
     highlight: Rect,
     @StringRes description: Int,
+    modifier: Modifier = Modifier,
     framed: Boolean = true,
 ) {
     val painter = painterResource(image)
@@ -187,7 +188,7 @@ private fun ColumnScope.ReferencePhoto(
     val reveal = remember { Animatable(if (reducedMotion) 1f else 0f) }
     LaunchedEffect(Unit) { reveal.animateTo(1f, tween(HIGHLIGHT_MILLIS, delayMillis = HIGHLIGHT_DELAY_MILLIS, easing = FastOutSlowInEasing)) }
     val shape = RoundedCornerShape(16.dp)
-    Box(Modifier.align(Alignment.CenterHorizontally).widthIn(max = 480.dp).fillMaxWidth().aspectRatio(ratio)) {
+    Box(modifier.widthIn(max = 480.dp).fillMaxWidth().aspectRatio(ratio)) {
         Image(
             painter,
             contentDescription = stringResource(description),

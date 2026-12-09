@@ -5,7 +5,6 @@
     <string name="tile_subtitle_ready">Capture this screen</string>
     <string name="tile_subtitle_needs_role">Set as assistant</string>
     <string name="session_title">SnipSearch</string>
-    <string name="notice_screen_access_disabled">Screen content access is off in system settings</string>
     <string name="notice_secure_window">This screen is protected and can\'t be captured</string>
     <string name="privacy_title">Cookies and site data</string>
     <string name="privacy_intro">Search results open in SnipSearch’s built-in browser. Search sites store cookies and site data there, for example to remember that you already passed a CAPTCHA.</string>
