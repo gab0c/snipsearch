@@ -38,6 +38,7 @@ All AI coding agents (**Cursor**, **Codex**, and **Hermes**) and human contribut
 2. **Immediate Uncropped Buffer Scrubbing:**
    - As soon as the user completes or adjusts a crop—or immediately when delegating a power-button press—release and zero out references to uncropped intermediate buffers.
    - Inside `VoiceInteractionSession.onHide()` and `onDestroy()`, explicitly recycle/nullify all `Bitmap` references and zero out any `ByteArray` image buffers (`bytes.fill(0)`).
+   - The one exception is an image the user explicitly copies with the overlay's **Copy** action. It is clipboard data, pasted after the overlay closes: keep its re-encoded PNG only in RAM, serve it only through the clipboard's grant, and zero it when the next image is copied or after one hour (see `docs/plan.md` §4.2).
 3. **Metadata Stripping on Image Upload:**
    - Before uploading any cropped image, re-encode the cropped `Bitmap` into a fresh in-memory `WebP` or `PNG` byte array (`Bitmap.compress()`), ensuring zero EXIF or device metadata is transmitted.
 4. **Hardware-Backed Secret Storage (`AndroidKeyStore`):**

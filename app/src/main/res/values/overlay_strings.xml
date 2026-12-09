@@ -2,13 +2,7 @@
 <resources>
     <string name="overlay_close">Close</string>
     <string name="overlay_close_description">Close SnipSearch</string>
-    <string name="overlay_select_region">Circle or tap an area to select it</string>
-    <string name="overlay_reselect">Start over</string>
     <string name="overlay_crop_failed">Couldn’t crop this screenshot</string>
-    <string name="overlay_scanning_codes">Looking for QR codes and barcodes…</string>
-    <string name="overlay_no_codes">No codes in this area</string>
-    <string name="overlay_text_mode">Text</string>
-    <string name="overlay_text_mode_description">Text selection mode</string>
     <string name="overlay_open_url">Open %1$s</string>
     <string name="overlay_email">Email %1$s</string>
     <string name="overlay_dial">Dial %1$s</string>
@@ -22,6 +16,8 @@
     <string name="overlay_code_qr_description">QR code: %1$s</string>
     <string name="overlay_code_barcode_description">Barcode: %1$s</string>
     <string name="overlay_copy_text">Copy text</string>
+    <string name="overlay_copy_image">Copy image</string>
+    <string name="overlay_clear_image_selection">Clear image selection</string>
     <string name="overlay_copied">Copied to clipboard</string>
     <string name="overlay_search_text">Search</string>
     <string name="overlay_screenshot_scanning">Captured screen, reading text</string>
@@ -35,7 +31,6 @@
     <string name="overlay_clear_selection">Clear text selection</string>
     <string name="overlay_select_image_action">Select image region</string>
     <string name="overlay_selection_cleared">Text selection cleared</string>
-    <string name="overlay_lasso_description">Image selection canvas. Circle or tap an area to select it</string>
     <string name="overlay_crop_box_description">Selected image area</string>
     <string name="overlay_crop_handle_top_left">Top-left crop handle</string>
     <string name="overlay_crop_handle_top_right">Top-right crop handle</string>

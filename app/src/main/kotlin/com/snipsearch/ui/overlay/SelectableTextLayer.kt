@@ -139,6 +139,13 @@ internal class PendingSelection {
     fun take(): PendingStroke? = stroke.also { clear() }
 }
 
+/**
+ * Text selection over the screenshot, and the start of an image selection where [onSuggestCrop]
+ * is set: a lasso suggests its bounds, and a tap away from text suggests a small square around the
+ * tap. While [pending], a tap or an unclear stroke waits for OCR and [onQueued] is called.
+ * [priorityGestures] sees each touch first, so a crop box drawn above can claim its own handles
+ * and leave every other touch to this layer.
+ */
 @Composable
 internal fun SelectableTextLayer(
     words: List<SelectableWord>,
@@ -150,6 +157,8 @@ internal fun SelectableTextLayer(
     pending: Boolean = false,
     onActiveHandle: (SelectionHandle) -> Unit = {},
     onSuggestCrop: ((PixelRegion) -> Unit)? = null,
+    onQueued: () -> Unit = {},
+    priorityGestures: Modifier = Modifier,
 ) {
     val rects = selectableWordCanvasRects(words, screen, viewport)
     val trail = rememberSelectionGlowTrail(viewport, screen)
@@ -160,6 +169,7 @@ internal fun SelectableTextLayer(
     val updateHandle by rememberUpdatedState(onActiveHandle)
     val suggestCrop by rememberUpdatedState(onSuggestCrop)
     val pendingState by rememberUpdatedState(pending)
+    val queued by rememberUpdatedState(onQueued)
     var livePreview by remember(viewport, screen) { mutableStateOf<GesturePreview>(GesturePreview.None) }
     val queue = remember(viewport, screen) { PendingSelection() }
     val pendingStroke = queue.stroke
@@ -167,7 +177,7 @@ internal fun SelectableTextLayer(
     val pendingAge = rememberPendingStrokeAge(pendingStroke?.points)
     val highlight = SnipColors.SnipBlueGlow
 
-    fun applyIntent(intent: GestureIntent?, density: Float) {
+    fun applyIntent(intent: GestureIntent?, density: Float, origin: Offset) {
         when (intent) {
             is GestureIntent.TextSelection -> {
                 val liveWords = wordsState
@@ -185,7 +195,10 @@ internal fun SelectableTextLayer(
                 )
                 suggestCrop?.invoke(region)
             }
-            GestureIntent.ClearSelection -> update(null)
+            GestureIntent.ClearSelection -> {
+                val crop = suggestCrop
+                if (crop != null) crop(tapSquare(viewport, origin, density)) else update(null)
+            }
             GestureIntent.Ambiguous, null -> Unit
         }
     }
@@ -200,7 +213,7 @@ internal fun SelectableTextLayer(
             density = stroke.density,
             allowImageCrop = suggestCrop != null,
         )
-        applyIntent(intent, stroke.density)
+        applyIntent(intent, stroke.density, stroke.points.first())
     }
 
     Canvas(modifier.pointerInput(viewport, screen) {
@@ -309,8 +322,9 @@ internal fun SelectableTextLayer(
                     )
                     if (released && pendingState && intent !is GestureIntent.ImageCrop) {
                         queue.queue(rawPoints, density, intent)
+                        if (queue.stroke != null) queued()
                     } else {
-                        applyIntent(intent, density)
+                        applyIntent(intent, density, rawPoints.first())
                     }
                 } finally {
                     trail.clear()
@@ -318,7 +332,7 @@ internal fun SelectableTextLayer(
                 }
             }
         }
-    }) {
+    }.then(priorityGestures)) {
         val corner = CornerRadius(3.dp.toPx())
         when (val preview = livePreview) {
             GesturePreview.None -> {
@@ -356,6 +370,13 @@ internal fun SelectableTextLayer(
         trail.draw(this)
     }
 }
+
+/** Side of the square a tap away from text selects, like circling a small area. */
+internal const val TAP_SQUARE_DP = 100f
+
+/** A [TAP_SQUARE_DP] square of image pixels centred on [tap], moved inside the image at its edges. */
+internal fun tapSquare(viewport: CropViewport, tap: Offset, density: Float): PixelRegion =
+    viewport.selection(Rect(tap, tap), 0f, TAP_SQUARE_DP * density)
 
 private fun Rect.clampedTo(frame: Rect): Rect {
     val leftEdge = left.coerceIn(frame.left, frame.right)

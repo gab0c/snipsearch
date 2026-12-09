@@ -9,6 +9,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Text
@@ -20,12 +24,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -37,6 +47,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.snipsearch.R
 import com.snipsearch.extraction.DetectedEntity
+import com.snipsearch.extraction.PixelRegion
 import kotlin.math.roundToInt
 
 /** Prefer below the selection, fall back above, then clamp to the safe viewport. */
@@ -51,6 +62,26 @@ internal fun selectionToolbarPosition(anchor: Offset?, canvas: IntSize, toolbar:
     val y = if (anchor.y + gap + toolbar.height <= canvas.height - bottomInset - inset) anchor.y + gap
         else anchor.y - gap - toolbar.height
     return IntOffset(x.coerceIn(inset, (canvas.width - toolbar.width - inset).coerceAtLeast(inset)).roundToInt(), y.coerceIn(minY, maxY).roundToInt())
+}
+
+/**
+ * Centres an image selection's toolbar under [box], or above it when there is no room below, and
+ * keeps it inside the safe viewport. A box that leaves room on neither side gets the toolbar over
+ * its own bottom edge.
+ */
+internal fun imageToolbarPosition(box: Rect, canvas: IntSize, toolbar: IntSize, gap: Float,
+    inset: Float, topInset: Float, bottomInset: Float): IntOffset {
+    val minY = topInset + inset
+    val maxY = (canvas.height - bottomInset - toolbar.height - inset).coerceAtLeast(minY)
+    val below = box.bottom + gap
+    val above = box.top - gap - toolbar.height
+    val y = when {
+        below <= maxY -> below
+        above >= minY -> above
+        else -> maxY
+    }
+    val x = (box.center.x - toolbar.width / 2f).coerceIn(inset, (canvas.width - toolbar.width - inset).coerceAtLeast(inset))
+    return IntOffset(x.roundToInt(), y.coerceIn(minY, maxY).roundToInt())
 }
 
 @Composable
@@ -105,6 +136,8 @@ internal fun SelectionActionsBubble(
     onExternalAction: () -> Unit,
     modifier: Modifier = Modifier,
     onCopied: () -> Unit = {},
+    searchLabel: String = stringResource(R.string.overlay_search_text),
+    copyLabel: String = stringResource(R.string.overlay_copy_text),
 ) {
     Surface(
         modifier.semantics { isTraversalGroup = true },
@@ -115,14 +148,55 @@ internal fun SelectionActionsBubble(
     ) {
         FlowRow {
             Row(Modifier.width(primaryActionsWidth), verticalAlignment = Alignment.CenterVertically) {
-                SelectionIconButton(true, stringResource(R.string.overlay_search_text), onSearch)
+                SelectionIconButton(true, searchLabel, onSearch)
                 VerticalDivider(
                     Modifier.padding(horizontal = 4.dp).height(24.dp).width(1.dp),
                     color = MaterialTheme.colorScheme.outlineVariant,
                 )
-                SelectionIconButton(false, stringResource(R.string.overlay_copy_text), onCopy)
+                SelectionIconButton(false, copyLabel, onCopy)
             }
             entities.forEach { entity -> EntityActionIcon(entity, onExternalAction, onCopied) }
         }
     }
+}
+
+/**
+ * The image selection's Search and Copy actions, and any codes found inside it, in the same
+ * bubble as a text selection's, below the selected area or above it when there is no room.
+ */
+@Composable
+internal fun ImageSelectionActions(
+    region: PixelRegion,
+    viewport: CropViewport,
+    entities: List<DetectedEntity>,
+    onSearch: () -> Unit,
+    onCopy: () -> Unit,
+    onExternalAction: () -> Unit,
+    onCopied: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    val insets = WindowInsets.safeDrawing
+    // Clear of the corner handles, the session's top controls and the system bars.
+    val gap = with(density) { 20.dp.toPx() }
+    val inset = with(density) { 12.dp.toPx() }
+    val topInset = insets.getTop(density) + with(density) { 60.dp.toPx() }
+    val bottomInset = insets.getBottom(density).toFloat()
+    val measured = if (size == IntSize.Zero) IntSize(with(density) { primaryActionsWidth.roundToPx() }, 0) else size
+    val position = imageToolbarPosition(viewport.toCanvas(region), viewport.canvas, measured, gap, inset, topInset, bottomInset)
+    val maxWidth = with(density) { (viewport.canvas.width - 2 * inset).coerceAtLeast(0f).toDp() }
+    SelectionActionsBubble(
+        entities = entities,
+        onSearch = onSearch,
+        onCopy = onCopy,
+        onExternalAction = onExternalAction,
+        onCopied = onCopied,
+        searchLabel = stringResource(R.string.visual_search_description),
+        copyLabel = stringResource(R.string.overlay_copy_image),
+        modifier = modifier
+            .offset { position }
+            .widthIn(max = maxWidth)
+            .onSizeChanged { size = it },
+    )
 }
