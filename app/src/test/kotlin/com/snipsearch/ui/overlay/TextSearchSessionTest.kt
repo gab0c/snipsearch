@@ -436,6 +436,10 @@ class TextSearchSessionTest {
         assertEquals(androidx.compose.ui.unit.IntOffset(130, 411), at(Rect(250f, 80f, 300f, 790f)))
         // ...or over the middle of a box that fills the screen, away from its corners.
         assertEquals(androidx.compose.ui.unit.IntOffset(150, 411), at(Rect(0f, 80f, 400f, 790f)))
+        // A navigation bar on the right leaves no room on that side, so the bubble goes left.
+        assertEquals(androidx.compose.ui.unit.IntOffset(220, 411), at(Rect(150f, 80f, 200f, 790f)))
+        assertEquals(androidx.compose.ui.unit.IntOffset(30, 411),
+            imageToolbarPosition(Rect(150f, 80f, 200f, 790f), size, toolbar, 20f, 12f, 60f, 24f, rightInset = 80f))
         // Near a side edge: kept inside the inset.
         assertEquals(12, at(Rect(0f, 200f, 60f, 300f)).x)
         assertEquals(288, at(Rect(340f, 200f, 400f, 300f)).x)

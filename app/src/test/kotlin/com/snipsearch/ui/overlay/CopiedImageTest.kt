@@ -47,9 +47,15 @@ class CopiedImageTest {
         assertArrayEquals(byteArrayOf(0, 0), second)
 
         val third = byteArrayOf(7)
-        CopiedImageStore.put(context, third)
-        CopiedImageStore.clear()
+        CopiedImageStore.put(context, third, now = 10L)
+        CopiedImageStore.expireIfDue(now = 11L)
+        assertArrayEquals("a late expiry leaves a newer image alone", byteArrayOf(7), third)
+        CopiedImageStore.expireIfDue(now = 10L + CopiedImageStore.LIFETIME_MS)
         assertArrayEquals(byteArrayOf(0), third)
+        val fourth = byteArrayOf(9)
+        CopiedImageStore.put(context, fourth)
+        CopiedImageStore.clear()
+        assertArrayEquals(byteArrayOf(0), fourth)
     }
 
     @Test fun copyingPutsAFreshPngOnTheClipboardWithoutWritingFiles() {

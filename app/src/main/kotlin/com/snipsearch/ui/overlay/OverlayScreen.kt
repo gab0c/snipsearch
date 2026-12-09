@@ -167,6 +167,7 @@ internal fun OverlayScreen(
         announce(copiedMessage)
     }
     val copyScope = rememberCoroutineScope()
+    LaunchedEffect(Unit) { CopiedImageStore.expireIfDue() }
     val clipLabel = stringResource(R.string.overlay_clip_label)
     val search = rememberTextSearchSession(onHandoff = onDismiss)
     val visual = remember(sessionContext) { VisualSearchSession(sessionContext, onDismiss = onDismiss) }

@@ -33,8 +33,9 @@ import java.util.concurrent.atomic.AtomicInteger
  * only a `content://` link to it, so the bytes must outlive the overlay for a paste in another app
  * to work. They are zeroed when the next image is copied or [clear] is called. After
  * [LIFETIME_MS], the time after which Android clears the clipboard itself, reads are refused, and
- * an inexact alarm on the elapsed-time clock zeroes them within its window, or when the phone
- * next wakes. Nothing is written to disk; a process restart loses the image.
+ * an inexact alarm on the elapsed-time clock zeroes them, usually within its window; Android can
+ * defer it, so the next overlay also clears an expired image. Nothing is written to disk; a
+ * process restart loses the image.
  */
 internal object CopiedImageStore {
     const val LIFETIME_MS = 60 * 60 * 1000L
@@ -51,7 +52,8 @@ internal object CopiedImageStore {
     private var entry: Entry? = null
     private val random = SecureRandom()
     private var alarms: AlarmManager? = null
-    private val expire = AlarmManager.OnAlarmListener { clear() }
+    // A callback queued before a newer copy replaced its image leaves that image alone.
+    private val expire = AlarmManager.OnAlarmListener { expireIfDue() }
 
     /**
      * Takes ownership of [png], drops any earlier image, and returns the token that reads it. An
@@ -77,6 +79,19 @@ internal object CopiedImageStore {
 
     fun size(token: String, now: Long = SystemClock.elapsedRealtime()): Int? = synchronized(lock) {
         current(token, now)?.bytes?.size
+    }
+
+    /**
+     * Zeroes an image past its hour. Alarm delivery can be deferred, for example by battery
+     * restrictions, so opening the overlay checks too.
+     */
+    fun expireIfDue(now: Long = SystemClock.elapsedRealtime()) {
+        synchronized(lock) {
+            val held = entry ?: return
+            if (now < held.expiresAt) return
+            MemoryScrubber.zero(held.bytes)
+            entry = null
+        }
     }
 
     fun clear() {

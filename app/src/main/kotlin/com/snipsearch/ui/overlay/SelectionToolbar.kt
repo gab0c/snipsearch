@@ -44,6 +44,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.snipsearch.R
 import com.snipsearch.extraction.DetectedEntity
@@ -70,10 +71,11 @@ internal fun selectionToolbarPosition(anchor: Offset?, canvas: IntSize, toolbar:
  * beside it, level with its middle, or over its middle, away from the corner handles.
  */
 internal fun imageToolbarPosition(box: Rect, canvas: IntSize, toolbar: IntSize, gap: Float,
-    inset: Float, topInset: Float, bottomInset: Float): IntOffset {
+    inset: Float, topInset: Float, bottomInset: Float, leftInset: Float = 0f, rightInset: Float = 0f): IntOffset {
     val minY = topInset + inset
     val maxY = (canvas.height - bottomInset - toolbar.height - inset).coerceAtLeast(minY)
-    val maxX = (canvas.width - toolbar.width - inset).coerceAtLeast(inset)
+    val minX = leftInset + inset
+    val maxX = (canvas.width - rightInset - toolbar.width - inset).coerceAtLeast(minX)
     val below = box.bottom + gap
     val above = box.top - gap - toolbar.height
     val centredX = box.center.x - toolbar.width / 2f
@@ -83,13 +85,13 @@ internal fun imageToolbarPosition(box: Rect, canvas: IntSize, toolbar: IntSize, 
         else -> {
             val middle = box.center.y - toolbar.height / 2f
             when {
-                box.right + gap + toolbar.width <= canvas.width - inset -> box.right + gap to middle
-                box.left - gap - toolbar.width >= inset -> box.left - gap - toolbar.width to middle
+                box.right + gap + toolbar.width <= maxX + toolbar.width -> box.right + gap to middle
+                box.left - gap - toolbar.width >= minX -> box.left - gap - toolbar.width to middle
                 else -> centredX to middle
             }
         }
     }
-    return IntOffset(x.coerceIn(inset, maxX).roundToInt(), y.coerceIn(minY, maxY).roundToInt())
+    return IntOffset(x.coerceIn(minX, maxX).roundToInt(), y.coerceIn(minY, maxY).roundToInt())
 }
 
 @Composable
@@ -191,9 +193,14 @@ internal fun ImageSelectionActions(
     val inset = with(density) { 12.dp.toPx() }
     val topInset = insets.getTop(density) + with(density) { 60.dp.toPx() }
     val bottomInset = insets.getBottom(density).toFloat()
+    // Physical sides, like the canvas: a landscape navigation bar can sit on either.
+    val leftInset = insets.getLeft(density, LayoutDirection.Ltr).toFloat()
+    val rightInset = insets.getRight(density, LayoutDirection.Ltr).toFloat()
     val measured = if (size == IntSize.Zero) IntSize(with(density) { primaryActionsWidth.roundToPx() }, 0) else size
-    val position = imageToolbarPosition(viewport.toCanvas(region), viewport.canvas, measured, gap, inset, topInset, bottomInset)
-    val maxWidth = with(density) { (viewport.canvas.width - 2 * inset).coerceAtLeast(0f).toDp() }
+    val position = imageToolbarPosition(
+        viewport.toCanvas(region), viewport.canvas, measured, gap, inset, topInset, bottomInset, leftInset, rightInset,
+    )
+    val maxWidth = with(density) { (viewport.canvas.width - leftInset - rightInset - 2 * inset).coerceAtLeast(0f).toDp() }
     SelectionActionsBubble(
         entities = entities,
         onSearch = onSearch,
