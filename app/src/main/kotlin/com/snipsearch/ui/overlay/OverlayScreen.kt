@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
@@ -98,6 +99,9 @@ import kotlin.math.roundToInt
  *
  * [screenshotScreenBounds] can describe a scaled or offset capture in AssistStructure coordinates.
  * By default the bitmap covers a display starting at (0, 0) with the same pixel dimensions.
+ *
+ * [onClose] serves the Close button, so the session can fade the overlay out first; it defaults
+ * to [onDismiss]. [emphasis] scales the dim and border glow, from 0 to 1, and is read at draw time.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -114,6 +118,8 @@ internal fun OverlayScreen(
     timing: OcrTiming? = null,
     onUserInteraction: () -> Unit = {},
     onSearchResultsVisibilityChanged: (Boolean) -> Unit = {},
+    onClose: () -> Unit = onDismiss,
+    emphasis: () -> Float = { 1f },
 ) {
     val sessionContext = LocalContext.current
     val appContext = sessionContext.applicationContext
@@ -280,6 +286,7 @@ internal fun OverlayScreen(
                 activeRegion,
                 Modifier.fillMaxSize(),
                 screenshotDescription = cropViewportDescription,
+                dimAlpha = emphasis,
             ) { viewport ->
                 if (crop != null && !visual.isOpen) {
                     val codes = codeScans.codesIn(crop.region)
@@ -459,7 +466,7 @@ internal fun OverlayScreen(
                     )
                 }
             }
-            BorderGlow(ocrLoading, Modifier.fillMaxSize())
+            BorderGlow(ocrLoading, Modifier.fillMaxSize().graphicsLayer { alpha = emphasis() })
         }
         if (visual.isOpen) VisualSearchPane(visual, Modifier.align(Alignment.BottomCenter))
         if (search.isOpen) TextSearchPane(search, onDismiss, Modifier.align(Alignment.BottomCenter))
@@ -491,7 +498,7 @@ internal fun OverlayScreen(
                 shape = MaterialTheme.shapes.extraLarge,
             ) {
                 TextButton(
-                    onClick = onDismiss,
+                    onClick = onClose,
                     modifier = Modifier
                         .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                         .semantics {
@@ -770,6 +777,7 @@ private fun ImageViewport(
     imageRegion: PixelRegion,
     modifier: Modifier = Modifier,
     screenshotDescription: String? = null,
+    dimAlpha: () -> Float = { 1f },
     content: @Composable BoxScope.(CropViewport) -> Unit,
 ) {
     val image = remember(bitmap) { bitmap.asImageBitmap() }
@@ -816,7 +824,7 @@ private fun ImageViewport(
                 )
                 clipRect {
                     scale(scaleX = scaleX, scaleY = scaleY, pivot = center) {
-                        drawRect(brush)
+                        drawRect(brush, alpha = dimAlpha().coerceIn(0f, 1f))
                     }
                 }
             }
@@ -829,10 +837,10 @@ private fun ImageViewport(
 }
 
 /** Subtle screenshot dimming beneath selection/lasso/cards, slightly brighter at center than edges. */
-private const val DIM_CENTER_ALPHA = 0.06f
-private const val DIM_MID_ALPHA = 0.075f
-private const val DIM_EDGE_ALPHA = 0.115f
-private const val DIM_CORNER_ALPHA = 0.15f
+private const val DIM_CENTER_ALPHA = 0.045f
+private const val DIM_MID_ALPHA = 0.055f
+private const val DIM_EDGE_ALPHA = 0.085f
+private const val DIM_CORNER_ALPHA = 0.11f
 
 private data class LockedCrop(
     val bitmap: Bitmap,
