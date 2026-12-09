@@ -44,7 +44,8 @@ internal class ShadeWatchGate {
         CLOSED,
     }
 
-    private var focused = false
+    // Unknown until the first report: a watcher that starts without focus lost it to the shade.
+    private var focused: Boolean? = null
     private var settling = false
     private var shadeHadFocus = false
     private var done = false
@@ -66,7 +67,7 @@ internal class ShadeWatchGate {
     }
 
     fun onSettled(): Step {
-        if (done || !focused || shadeHadFocus) return Step.NONE
+        if (done || focused != true || shadeHadFocus) return Step.NONE
         done = true
         return Step.CLOSED
     }
@@ -88,6 +89,8 @@ internal object ShadeWatch {
 
     var listener: Listener? = null
     var activity: ShadeWatchActivity? = null
+    /** Counts shade pulls, so a watcher from an earlier pull cannot act on a later one. */
+    var watch = 0
 
     /** Ends the watch without reporting anything. */
     fun stop() {

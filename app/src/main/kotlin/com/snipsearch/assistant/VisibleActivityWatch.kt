@@ -11,11 +11,10 @@ internal class VisibleActivityWatch<T : Any> {
     fun stop() { active = false; armed = false; paused = false; visible.clear() }
 
     /**
-     * Ignores activities that come and go meanwhile, such as the shade watcher. The watcher itself
-     * reports an app opened from the shade.
+     * Ignores activities that come and go until the next [start], such as the shade watcher. The
+     * watcher itself reports an app opened from the shade.
      */
     fun pause() { paused = true }
-    fun resume() { paused = false }
 
     // Initial visible-activity callbacks form the baseline before the user touches the overlay.
     fun onUserInteraction() { if (active && visible.isNotEmpty()) armed = true }

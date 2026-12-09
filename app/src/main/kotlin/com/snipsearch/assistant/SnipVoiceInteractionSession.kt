@@ -435,6 +435,7 @@ class SnipVoiceInteractionSession(
         if (hiddenForShade || motion.exiting || composeView?.visibility != View.VISIBLE) return
         hiddenForShade = true
         activityWatch.pause()
+        ShadeWatch.watch++
         ShadeWatch.listener = shadeListener
         decor.visibility = View.INVISIBLE
         try {
@@ -445,13 +446,13 @@ class SnipVoiceInteractionSession(
         }
     }
 
-    /** Shows the overlay again, unless the user opened an app or page from the shade. */
     private fun showAfterShade() {
         if (!hiddenForShade) return
         hiddenForShade = false
         ShadeWatch.listener = null
         sessionWindow?.decorView?.visibility = View.VISIBLE
-        activityWatch.resume()
+        // A fresh baseline: the watcher's own visibility changes are not the user leaving.
+        startActivityWatch(showGeneration)
     }
 
     /** Stops a shade watch. [restoreWindow] shows the window again for a session that stays up. */
@@ -460,8 +461,9 @@ class SnipVoiceInteractionSession(
         ShadeWatch.stop()
         if (!hiddenForShade) return
         hiddenForShade = false
-        activityWatch.resume()
-        if (restoreWindow) sessionWindow?.decorView?.visibility = View.VISIBLE
+        if (!restoreWindow) return
+        sessionWindow?.decorView?.visibility = View.VISIBLE
+        startActivityWatch(showGeneration)
     }
 
     private fun showNotice(message: Int) {
@@ -490,11 +492,14 @@ class SnipVoiceInteractionSession(
         stopActivityWatch()
         activityWatch.start()
         val callback = object : VisibleActivityCallback {
+            // Callbacks already queued for a replaced registration are ignored.
+            private fun current() = overlayApproved && generation == showGeneration && visibleActivityCallback === this
+
             override fun onVisible(activityInfo: VisibleActivityInfo) {
-                if (overlayApproved && generation == showGeneration && activityWatch.onVisible(activityInfo.activityId)) hide()
+                if (current() && activityWatch.onVisible(activityInfo.activityId)) hide()
             }
             override fun onInvisible(activityId: ActivityId) {
-                if (overlayApproved && generation == showGeneration && activityWatch.onInvisible(activityId)) hide()
+                if (current() && activityWatch.onInvisible(activityId)) hide()
             }
         }
         visibleActivityCallback = callback

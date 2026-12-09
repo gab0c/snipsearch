@@ -54,15 +54,14 @@ class ShadeWatchTest {
         assertEquals(Step.NONE, gate.onWindowFocusChanged(false))
     }
 
-    @Test fun theWatcherComingAndGoingWhilePausedKeepsTheOverlay() {
+    @Test fun nothingClosesTheOverlayWhileTheShadeIsOpen() {
         val watch = VisibleActivityWatch<String>()
         watch.start()
         watch.onVisible("app")
         watch.onUserInteraction()
         watch.pause()
         assertFalse(watch.onVisible("watcher"))
-        watch.resume()
-        assertFalse("the watcher was never counted", watch.onInvisible("watcher"))
-        assertTrue("a new app still closes it", watch.onVisible("other"))
+        assertFalse(watch.onVisible("other"))
+        assertFalse(watch.onInvisible("app"))
     }
 }

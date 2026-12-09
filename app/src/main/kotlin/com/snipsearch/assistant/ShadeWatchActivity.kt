@@ -17,6 +17,7 @@ class ShadeWatchActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private val settled = Runnable { apply(gate.onSettled()) }
     private var quiet = false
+    private var watch = -1
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -27,13 +28,21 @@ class ShadeWatchActivity : Activity() {
             finishQuietly()
             return
         }
+        watch = ShadeWatch.watch
         ShadeWatch.activity?.finishQuietly()
         ShadeWatch.activity = this
     }
 
     override fun onResume() {
         super.onResume()
-        if (hasWindowFocus()) apply(gate.onWindowFocusChanged(true))
+        apply(gate.onWindowFocusChanged(hasWindowFocus()))
+    }
+
+    // Opening an app from the shade, even a translucent one, takes the top resumed spot. The
+    // shade itself does not.
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        if (!isTopResumedActivity) leave()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -43,11 +52,17 @@ class ShadeWatchActivity : Activity() {
 
     override fun onStop() {
         super.onStop()
+        leave()
+    }
+
+    private fun leave() {
         if (quiet || isChangingConfigurations) return
-        val listener = ShadeWatch.listener
+        val listener = currentListener()
         finishQuietly()
         listener?.onShadeLeft()
     }
+
+    private fun currentListener() = ShadeWatch.listener.takeIf { ShadeWatch.watch == watch }
 
     override fun onDestroy() {
         handler.removeCallbacks(settled)
@@ -63,7 +78,7 @@ class ShadeWatchActivity : Activity() {
                 handler.postDelayed(settled, ShadeWatchGate.SETTLE_MS)
             }
             ShadeWatchGate.Step.CLOSED -> {
-                val listener = ShadeWatch.listener
+                val listener = currentListener()
                 finishQuietly()
                 listener?.onShadeClosed()
             }
