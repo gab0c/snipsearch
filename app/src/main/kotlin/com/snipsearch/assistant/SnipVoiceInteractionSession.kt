@@ -148,9 +148,12 @@ class SnipVoiceInteractionSession @VisibleForTesting internal constructor(
         overlayApproved = open
         // A show while the overlay is up would capture the overlay itself. The overlay stays as
         // it is, with any crop and results, and this show's capture and assist data are dropped.
-        // An overlay that is fading out still closes.
+        // One that is fading out stays open.
         keepOverlay = open && activity != null && screen == SessionController.Ui.OVERLAY
-        if (keepOverlay) return
+        if (keepOverlay) {
+            if (motion.exiting) stayOpen()
+            return
+        }
         if (open && currentTiming == null) {
             val timing = OcrTiming.start(invocationType)
             currentTiming = timing
@@ -470,6 +473,12 @@ class SnipVoiceInteractionSession @VisibleForTesting internal constructor(
         rootLayout?.acceptsInput = false
         val animatorScale = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
         mainHandler.postDelayed(exitFallback, OverlayMotion.exitFallbackMillis(animatorScale))
+    }
+
+    private fun stayOpen() {
+        mainHandler.removeCallbacks(exitFallback)
+        rootLayout?.acceptsInput = true
+        motion.stayOpen()
     }
 
     /** Back fades the overlay; a back swipe ducks its dim and border while it is in progress. */

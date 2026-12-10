@@ -46,6 +46,17 @@ class OverlayMotionTest {
         assertEquals(ducked, motion.emphasisTarget)
     }
 
+    @Test fun showingAgainWhileFadingOutKeepsTheOverlayWithoutTheDuck() {
+        val motion = OverlayMotion()
+        motion.onBackStarted()
+        motion.onBackProgressed(0.8f)
+        motion.exit()
+        motion.stayOpen()
+        assertFalse(motion.exiting)
+        assertFalse(motion.backActive)
+        assertEquals(1f, motion.emphasisTarget)
+    }
+
     @Test fun theExitFallbackOutlastsTheFadeAtTheSystemAnimationSpeed() {
         val fade = OverlayMotion.FADE_OUT_MILLIS.toLong()
         assertTrue(OverlayMotion.exitFallbackMillis(1f) > fade)
