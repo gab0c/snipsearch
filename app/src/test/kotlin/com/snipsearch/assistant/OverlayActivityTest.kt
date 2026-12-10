@@ -53,6 +53,8 @@ class OverlayActivityTest {
         assertTrue(launch.flags and Intent.FLAG_ACTIVITY_MULTIPLE_TASK != 0)
         // Without it the window slides up from the bottom before the overlay can fade in.
         assertTrue(launch.flags and Intent.FLAG_ACTIVITY_NO_ANIMATION != 0)
+        // Without it the app underneath gets onUserLeaveHint and may stop playback.
+        assertTrue(launch.flags and Intent.FLAG_ACTIVITY_NO_USER_ACTION != 0)
         assertFalse(shadowOf(session).isWindowShowing)
 
         val screenshot = capture().apply { eraseColor(Color.WHITE) }

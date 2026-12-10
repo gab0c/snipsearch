@@ -334,11 +334,14 @@ class SnipVoiceInteractionSession @VisibleForTesting internal constructor(
             // A new task each time, so an outdated launch's task is never brought back instead.
             // Without NO_ANIMATION the new task slides up from the bottom, which neither the window
             // animation style nor overrideActivityTransition() changes; the overlay fades in itself.
+            // NO_USER_ACTION keeps the app underneath from treating the overlay as the user leaving
+            // it (onUserLeaveHint), which apps use to stop playback or enter picture-in-picture.
             startAssistantActivity(
                 Intent(context, OverlayActivity::class.java)
                     .putExtra(OverlayActivity.EXTRA_LAUNCH, launch)
                     .addFlags(
-                        Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION,
+                        Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or
+                            Intent.FLAG_ACTIVITY_NO_USER_ACTION,
                     ),
             )
         } catch (e: RuntimeException) {
