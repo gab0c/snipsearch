@@ -24,6 +24,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.ConscryptMode
 import org.robolectric.annotation.LooperMode
+import java.io.File
 
 /**
  * The session keeps the capture; [OverlayActivity] only shows it. Whichever side ends first,
@@ -69,6 +70,20 @@ class OverlayActivityTest {
         session.onHandleScreenshot(overOverlay)
         assertTrue(overOverlay.isRecycled)
         assertFalse(screenshot.isRecycled)
+    }
+
+    @Test
+    fun staysOutOfRecentsAndOtherApps() {
+        val manifest = File("src/main/AndroidManifest.xml").takeIf { it.exists() }
+            ?: File("app/src/main/AndroidManifest.xml")
+        val element = Regex("""<activity\s+android:name="\.assistant\.OverlayActivity"[^>]*>""")
+            .find(manifest.readText())
+            ?.value
+            ?: error("OverlayActivity is not declared")
+        assertTrue(element.contains("""android:exported="false""""))
+        assertTrue(element.contains("""android:excludeFromRecents="true""""))
+        // Each overlay is a new task; without this every closed one keeps a hidden recents entry.
+        assertTrue(element.contains("""android:autoRemoveFromRecents="true""""))
     }
 
     @Test

@@ -88,12 +88,15 @@
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <!-- Shows the assistant session's screens below the notification shade. Only the
-             session starts it. It handles every configuration change, so it is never recreated. -->
+             session starts it, in a new task each time; autoRemoveFromRecents drops each task's
+             hidden recents entry when it closes. It handles every configuration change, so it
+             is never recreated. -->
         <activity
             android:name=".assistant.OverlayActivity"
             android:exported="false"
             android:taskAffinity=""
             android:excludeFromRecents="true"
+            android:autoRemoveFromRecents="true"
             android:noHistory="true"
             android:resumeWhilePausing="true"
             android:screenOrientation="locked"
