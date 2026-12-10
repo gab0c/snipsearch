@@ -1,5 +1,6 @@
 package com.snipsearch.ui.overlay
 
+import android.graphics.ComposeShader
 import android.provider.Settings
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
@@ -12,18 +13,18 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Paint
+import androidx.compose.ui.graphics.LinearGradientShader
+import androidx.compose.ui.graphics.RadialGradientShader
+import androidx.compose.ui.graphics.Shader
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.SweepGradientShader
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.platform.LocalContext
 import com.snipsearch.ui.theme.SnipColors
-import kotlin.math.floor
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 internal const val AMBIENT_GLOW_IN_MILLIS = 600
@@ -41,29 +42,38 @@ internal const val AMBIENT_GLOW_LONG_EDGE_DP = 44f
 /** Neither band covers more than this fraction of the screen side it runs across. */
 internal const val AMBIENT_GLOW_MAX_FRACTION = 0.2f
 
-private const val AMBIENT_GLOW_PEAK_ALPHA = 0.55f
+internal const val AMBIENT_GLOW_PEAK_ALPHA = 0.55f
 
 /** Away from every pool of light the band keeps this share of its strength. */
-private const val AMBIENT_GLOW_FLOOR = 0.45f
+internal const val AMBIENT_GLOW_FLOOR = 0.45f
 
-/** Pool radius as a fraction of the screen's shorter side: wide, so neighbouring pools blend. */
-private const val POOL_RADIUS_FRACTION = 0.55f
+/** How far along the edge a pool's light reaches, as a fraction of the screen's shorter side. */
+private const val POOL_REACH_FRACTION = 0.55f
 private const val GLOW_STOPS = 8
+
+/** Points sampled along each edge for the pools' brightness. */
+private const val MASK_SAMPLES = 16
 
 /** Depth of the glow band, in pixels, along the top and bottom edges and along the left and right edges. */
 internal data class AmbientGlowBands(val topBottom: Float, val leftRight: Float)
 
 /**
- * A pool of brighter light that drifts along the screen edges. [start] is its place on the
- * perimeter in edge units (see [perimeterPoint]) and [travel] how far it moves over the drift.
+ * A pool of brighter light that drifts along one screen edge. [start] is its place on the
+ * perimeter in edge units, clockwise from the top-left corner with each edge one unit long and
+ * edges 0 and 2 the short ones; [travel] is how far it moves over the drift and [weight] how
+ * bright it is.
  */
-internal data class GlowPool(val start: Float, val travel: Float)
+internal data class GlowPool(val start: Float, val travel: Float, val weight: Float)
 
-/** Two pools start on the short edges, so the glow is fullest at the top and bottom in portrait. */
+/**
+ * Full-strength pools ride the two short edges and never leave them; half-strength ones drift on
+ * the long edges. So the short edges stay the brightest however far the light has drifted.
+ */
 internal val ambientGlowPools = listOf(
-    GlowPool(start = 0.45f, travel = 0.9f),
-    GlowPool(start = 2.55f, travel = -0.8f),
-    GlowPool(start = 3.4f, travel = 0.6f),
+    GlowPool(start = 0.2f, travel = 0.6f, weight = 1f),
+    GlowPool(start = 2.25f, travel = 0.5f, weight = 1f),
+    GlowPool(start = 3.35f, travel = 0.3f, weight = 0.5f),
+    GlowPool(start = 1.65f, travel = -0.3f, weight = 0.5f),
 )
 
 /**
@@ -82,19 +92,20 @@ internal fun ambientGlowBands(width: Float, height: Float, density: Float, reach
 }
 
 /**
- * The point at [position] along the edge of a [width] by [height] canvas, clockwise from the
- * top-left corner. Each edge spans one unit whatever its length, so a pool spends as long on a
- * short edge as on a long one; the position wraps every four units.
+ * Distance along the screen edge, in pixels, clockwise from the top-left corner, of the point at
+ * edge-unit [position] (see [GlowPool]). In landscape the units turn one edge clockwise, so edges
+ * 0 and 2 are still the short ones.
  */
-internal fun perimeterPoint(position: Float, width: Float, height: Float): Offset {
-    val wrapped = position - 4f * floor(position / 4f)
+internal fun perimeterArc(position: Float, width: Float, height: Float): Float {
+    val turned = if (width > height) position + 1f else position
+    val wrapped = turned - 4f * kotlin.math.floor(turned / 4f)
     val edge = wrapped.toInt().coerceIn(0, 3)
     val f = wrapped - edge
     return when (edge) {
-        0 -> Offset(f * width, 0f)
-        1 -> Offset(width, f * height)
-        2 -> Offset((1f - f) * width, height)
-        else -> Offset(0f, (1f - f) * height)
+        0 -> f * width
+        1 -> width + f * height
+        2 -> width + height + f * width
+        else -> 2 * width + height + f * height
     }
 }
 
@@ -105,9 +116,28 @@ internal fun ambientFalloff(depth: Float): Float {
     return falloff * falloff
 }
 
+/** The pools' places along the edge, in pixels (see [perimeterArc]), after [drift] of the drift. */
+internal fun ambientGlowPoolArcs(width: Float, height: Float, drift: Float): FloatArray =
+    FloatArray(ambientGlowPools.size) { perimeterArc(ambientGlowPools[it].start + ambientGlowPools[it].travel * drift, width, height) }
+
+/**
+ * Share of the band's strength at [arc] along the edge: [AMBIENT_GLOW_FLOOR] away from the pools,
+ * rising smoothly to 1 at a full-strength pool's centre.
+ */
+internal fun ambientGlowMask(arc: Float, poolArcs: FloatArray, width: Float, height: Float): Float {
+    val perimeter = 2 * (width + height)
+    val reach = POOL_REACH_FRACTION * minOf(width, height)
+    var light = 0f
+    for (i in poolArcs.indices) {
+        val gap = abs(arc - poolArcs[i]).let { minOf(it, perimeter - it) }
+        light += ambientGlowPools[i].weight * ambientFalloff(gap / reach)
+    }
+    return AMBIENT_GLOW_FLOOR + (1f - AMBIENT_GLOW_FLOOR) * light.coerceAtMost(1f)
+}
+
 /**
  * Soft blue light that blooms in along every screen edge when the overlay opens and has no visible
- * edge. Wide pools of brighter light drift slowly through it, then settle. It ducks out for good
+ * edge. Wide pools of brighter light drift slowly along it, then settle. It ducks out for good
  * once [touched] turns true, so the screenshot is clear while the user selects. [emphasis] dims it
  * during a back swipe, read at draw time. Draws nothing and takes no input or semantics.
  */
@@ -135,84 +165,125 @@ internal fun AmbientGlow(touched: Boolean, emphasis: () -> Float, modifier: Modi
             presence.snapTo(0f)
         }
     }
-    val layerPaint = remember { Paint() }
-    val maskPaint = remember { Paint().apply { blendMode = BlendMode.DstIn } }
+    val shaders = remember { AmbientGlowShaders() }
     Canvas(modifier) {
         val strength = bloom.value * presence.value * emphasis().coerceIn(0f, 1f)
         if (strength <= 0.004f || size.width <= 0f || size.height <= 0f) return@Canvas
         // The band grows in from the edges as it blooms.
         val bands = ambientGlowBands(size.width, size.height, density, reach = 0.6f + 0.4f * bloom.value)
-        val bounds = Rect(Offset.Zero, size)
-        // Draw the band in its own layer, then keep only as much of it as the pools' mask allows,
-        // so the pools brighten the band where they pass and never show up as shapes of their own.
-        drawIntoCanvas { it.saveLayer(bounds, layerPaint) }
-        drawEdgeGlow(bands, SnipColors.SnipBlueGlow, AMBIENT_GLOW_PEAK_ALPHA * strength)
-        drawIntoCanvas { it.saveLayer(bounds, maskPaint) }
-        drawRect(Color.Black.copy(alpha = AMBIENT_GLOW_FLOOR))
-        drawPools(drift.value)
-        drawIntoCanvas {
-            it.restore()
-            it.restore()
-        }
-    }
-}
-
-/** The pools' mask: opaque at each pool's centre, fading smoothly to nothing at its radius. */
-private fun DrawScope.drawPools(drift: Float) {
-    val radius = POOL_RADIUS_FRACTION * minOf(size.width, size.height)
-    val stops = Array(GLOW_STOPS + 1) { i ->
-        val t = i.toFloat() / GLOW_STOPS
-        t to Color.Black.copy(alpha = ambientFalloff(t))
-    }
-    for (pool in ambientGlowPools) {
-        val centre = perimeterPoint(pool.start + pool.travel * drift, size.width, size.height)
-        drawCircle(Brush.radialGradient(*stops, center = centre, radius = radius), radius, centre)
+        drawAmbientGlow(bands, AMBIENT_GLOW_PEAK_ALPHA * strength, drift.value, shaders)
     }
 }
 
 /**
- * Fills each edge band with a gradient that fades inward and each corner with an elliptical one
- * centred where the two bands end, so the glow's contours are rounded rectangles: even along every
- * edge, with no bright spot where two bands overlap.
+ * The band's own gradients for one canvas size and band depth, kept across frames: only the
+ * pools' brightness changes while the light drifts.
  */
-private fun DrawScope.drawEdgeGlow(bands: AmbientGlowBands, color: Color, peak: Float) {
+internal class AmbientGlowShaders {
+    private var key: List<Float> = emptyList()
+    lateinit var top: Shader
+    lateinit var bottom: Shader
+    lateinit var left: Shader
+    lateinit var right: Shader
+
+    /** Corner gradients in each corner's squashed space, clockwise from the top-left. */
+    lateinit var corners: List<Shader>
+
+    fun update(width: Float, height: Float, bands: AmbientGlowBands, color: Color) {
+        val newKey = listOf(width, height, bands.topBottom, bands.leftRight, color.value.toFloat())
+        if (newKey == key) return
+        key = newKey
+        val tb = bands.topBottom
+        val lr = bands.leftRight
+        val depths = List(GLOW_STOPS + 1) { it.toFloat() / GLOW_STOPS }
+        // Opaque at the screen edge, fading to nothing at the band's inner end.
+        val inward = depths.map { color.copy(alpha = ambientFalloff(it)) }
+        top = LinearGradientShader(Offset(0f, 0f), Offset(0f, tb), inward, depths)
+        bottom = LinearGradientShader(Offset(0f, height), Offset(0f, height - tb), inward, depths)
+        left = LinearGradientShader(Offset(0f, 0f), Offset(lr, 0f), inward, depths)
+        right = LinearGradientShader(Offset(width, 0f), Offset(width - lr, 0f), inward, depths)
+        // From the band's inner corner (radius 0) out to the edge (radius lr), squashed to lr by tb.
+        val outward = depths.map { color.copy(alpha = ambientFalloff(1f - it)) }
+        corners = cornerCentres(width, height, bands).map { RadialGradientShader(it, lr, outward, depths) }
+    }
+}
+
+/** Where each corner piece's ellipse is centred: the inner corner of the two bands, clockwise from the top-left. */
+private fun cornerCentres(width: Float, height: Float, bands: AmbientGlowBands) = listOf(
+    Offset(bands.leftRight, bands.topBottom),
+    Offset(width - bands.leftRight, bands.topBottom),
+    Offset(width - bands.leftRight, height - bands.topBottom),
+    Offset(bands.leftRight, height - bands.topBottom),
+)
+
+/**
+ * Draws the glow: each edge band fades inward and each corner piece is an elliptical gradient
+ * centred where the two bands end, so the contours are rounded rectangles with no bright spot
+ * where bands meet. The pools' brightness along the edge is folded into each piece's own shader
+ * (a [ComposeShader] in DST_IN mode), so nothing else on the canvas is touched and no offscreen
+ * layer is needed. [alpha] is the band's opacity at the screen edge under a full pool.
+ */
+internal fun DrawScope.drawAmbientGlow(bands: AmbientGlowBands, alpha: Float, drift: Float, shaders: AmbientGlowShaders) {
     val w = size.width
     val h = size.height
     val tb = bands.topBottom
     val lr = bands.leftRight
-    if (tb <= 0f || lr <= 0f) return
-    // Stop i sits at depth i/GLOW_STOPS into the band.
-    val inward = Array(GLOW_STOPS + 1) { i ->
-        val t = i.toFloat() / GLOW_STOPS
-        t to color.copy(alpha = peak * ambientFalloff(t))
+    if (tb <= 0f || lr <= 0f || alpha <= 0f) return
+    shaders.update(w, h, bands, SnipColors.SnipBlueGlow)
+    val pools = ambientGlowPoolArcs(w, h, drift)
+    fun mask(arc: Float) = Color.Black.copy(alpha = ambientGlowMask(arc, pools, w, h))
+
+    // Each edge's brightness, sampled between its two corner pieces. Arcs run clockwise.
+    fun alongEdge(from: Offset, to: Offset, arcFrom: Float, arcTo: Float): Shader {
+        val stops = List(MASK_SAMPLES) { it.toFloat() / (MASK_SAMPLES - 1) }
+        return LinearGradientShader(from, to, stops.map { mask(arcFrom + (arcTo - arcFrom) * it) }, stops)
     }
-    // Corner gradients run from the band's inner end (radius 0) out to the edge (radius 1).
-    val outward = Array(GLOW_STOPS + 1) { i ->
-        val t = i.toFloat() / GLOW_STOPS
-        t to color.copy(alpha = peak * ambientFalloff(1f - t))
-    }
+    fun brush(band: Shader, brightness: Shader) = ShaderBrush(ComposeShader(band, brightness, android.graphics.BlendMode.DST_IN))
+
     val middleWidth = w - 2 * lr
     val middleHeight = h - 2 * tb
     if (middleWidth > 0f) {
-        drawRect(Brush.verticalGradient(*inward, startY = 0f, endY = tb), Offset(lr, 0f), Size(middleWidth, tb))
-        drawRect(Brush.verticalGradient(*inward, startY = h, endY = h - tb), Offset(lr, h - tb), Size(middleWidth, tb))
+        val top = alongEdge(Offset(lr, 0f), Offset(w - lr, 0f), lr, w - lr)
+        drawRect(brush(shaders.top, top), Offset(lr, 0f), Size(middleWidth, tb), alpha)
+        // The bottom edge runs right to left along the perimeter.
+        val bottom = alongEdge(Offset(w - lr, h), Offset(lr, h), w + h + lr, 2 * w + h - lr)
+        drawRect(brush(shaders.bottom, bottom), Offset(lr, h - tb), Size(middleWidth, tb), alpha)
     }
     if (middleHeight > 0f) {
-        drawRect(Brush.horizontalGradient(*inward, startX = 0f, endX = lr), Offset(0f, tb), Size(lr, middleHeight))
-        drawRect(Brush.horizontalGradient(*inward, startX = w, endX = w - lr), Offset(w - lr, tb), Size(lr, middleHeight))
+        val right = alongEdge(Offset(w, tb), Offset(w, h - tb), w + tb, w + h - tb)
+        drawRect(brush(shaders.right, right), Offset(w - lr, tb), Size(lr, middleHeight), alpha)
+        // The left edge runs bottom to top along the perimeter.
+        val left = alongEdge(Offset(0f, h - tb), Offset(0f, tb), 2 * w + h + tb, 2 * w + 2 * h - tb)
+        drawRect(brush(shaders.left, left), Offset(0f, tb), Size(lr, middleHeight), alpha)
     }
-    // Each corner: a circular gradient of radius lr, squashed vertically to an ellipse lr by tb.
+
+    // Each corner's brightness turns from one band's end to the other's around the ellipse centre.
+    // Sweep positions count clockwise from 3 o'clock: 0.25 is down, 0.5 left, 0.75 up.
+    val leftTop = mask(2 * w + 2 * h - tb)
+    val topLeft = mask(lr)
+    val topRight = mask(w - lr)
+    val rightTop = mask(w + tb)
+    val rightBottom = mask(w + h - tb)
+    val bottomRight = mask(w + h + lr)
+    val bottomLeft = mask(2 * w + h - lr)
+    val leftBottom = mask(2 * w + h + tb)
+    val centres = cornerCentres(w, h, bands)
+    val sweeps = listOf(
+        listOf(0f to leftTop, 0.5f to leftTop, 0.75f to topLeft, 1f to topLeft),
+        listOf(0f to rightTop, 0.75f to topRight, 1f to rightTop),
+        listOf(0f to rightBottom, 0.25f to bottomRight, 0.5f to bottomRight, 1f to rightBottom),
+        listOf(0f to bottomLeft, 0.25f to bottomLeft, 0.5f to leftBottom, 1f to leftBottom),
+    )
     val squash = tb / lr
-    for ((cornerX, cornerY) in listOf(0f to 0f, w - lr to 0f, 0f to h - tb, w - lr to h - tb)) {
-        val centre = Offset(if (cornerX == 0f) lr else w - lr, if (cornerY == 0f) tb else h - tb)
+    for (i in 0..3) {
+        val centre = centres[i]
+        val sweep = SweepGradientShader(centre, sweeps[i].map { it.second }, sweeps[i].map { it.first })
+        val cornerX = if (i == 0 || i == 3) 0f else w - lr
+        val cornerY = if (i < 2) 0f else h - tb
         scale(scaleX = 1f, scaleY = squash, pivot = centre) {
             // In the squashed space the corner box is lr square, with its inner corner at centre.
             val top = centre.y - (centre.y - cornerY) / squash
-            drawRect(
-                Brush.radialGradient(*outward, center = centre, radius = lr),
-                Offset(cornerX, top),
-                Size(lr, lr),
-            )
+            drawRect(brush(shaders.corners[i], sweep), Offset(cornerX, top), Size(lr, lr), alpha)
         }
     }
 }

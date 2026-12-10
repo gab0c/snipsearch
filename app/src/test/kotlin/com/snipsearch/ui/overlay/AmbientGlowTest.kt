@@ -1,6 +1,5 @@
 package com.snipsearch.ui.overlay
 
-import androidx.compose.ui.geometry.Offset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -31,29 +30,35 @@ class AmbientGlowTest {
     }
 
     @Test
-    fun poolsTravelClockwiseAroundTheEdgesWithoutJumping() {
+    fun edgeUnitsRunClockwiseAndTurnWithTheScreen() {
         val w = 1000f
         val h = 2000f
-        assertEquals(Offset(0f, 0f), perimeterPoint(0f, w, h))
-        assertEquals(Offset(500f, 0f), perimeterPoint(0.5f, w, h))
-        assertEquals(Offset(w, 1000f), perimeterPoint(1.5f, w, h))
-        assertEquals(Offset(500f, h), perimeterPoint(2.5f, w, h))
-        assertEquals(Offset(0f, 1000f), perimeterPoint(3.5f, w, h))
-        // Wraps both ways.
-        assertEquals(perimeterPoint(3.5f, w, h), perimeterPoint(-0.5f, w, h))
-        assertEquals(perimeterPoint(0.25f, w, h), perimeterPoint(4.25f, w, h))
-        // Continuous across every corner.
-        for (corner in 1..4) {
-            val before = perimeterPoint(corner - 0.0001f, w, h)
-            val after = perimeterPoint(corner + 0.0001f, w, h)
-            assertTrue("corner $corner", (before - after).getDistance() < 1f)
-        }
+        assertEquals(500f, perimeterArc(0.5f, w, h))
+        assertEquals(w + 1000f, perimeterArc(1.5f, w, h))
+        assertEquals(w + h + 500f, perimeterArc(2.5f, w, h))
+        assertEquals(2 * w + h + 1000f, perimeterArc(3.5f, w, h))
+        assertEquals(perimeterArc(3.5f, w, h), perimeterArc(-0.5f, w, h))
+        // In landscape edge 0 is the right-hand side, a short edge.
+        assertEquals(2000f + 500f, perimeterArc(0.5f, 2000f, 1000f))
     }
 
     @Test
-    fun twoPoolsStartOnTheShortEdges() {
-        val edges = ambientGlowPools.map { it.start.toInt() }
-        assertTrue(edges.count { it == 0 || it == 2 } >= 2)
+    fun shortEdgesStayBrightestThroughoutTheDrift() {
+        for ((w, h) in listOf(1080f to 2340f, 2340f to 1080f)) {
+            for (drift in listOf(0f, 0.5f, 1f)) {
+                val pools = ambientGlowPoolArcs(w, h, drift)
+                // Brightest point in the middle half of the edge starting at arc [start].
+                fun edgeMax(start: Float, length: Float) =
+                    (0..40).maxOf { ambientGlowMask(start + length * (0.25f + 0.5f * it / 40), pools, w, h) }
+                val top = edgeMax(0f, w)
+                val right = edgeMax(w, h)
+                val bottom = edgeMax(w + h, w)
+                val left = edgeMax(2 * w + h, h)
+                val (short, long) = if (h >= w) listOf(top, bottom) to listOf(left, right) else listOf(left, right) to listOf(top, bottom)
+                assertTrue("${w}x$h drift $drift: short $short, long $long", short.min() > long.max())
+                assertTrue(short.max() <= 1f && long.min() >= AMBIENT_GLOW_FLOOR)
+            }
+        }
     }
 
     @Test
