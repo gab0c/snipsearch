@@ -499,7 +499,7 @@ internal fun OverlayScreen(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .safeDrawingPadding()
-                    .padding(12.dp)
+                    .padding(horizontal = TOP_CONTROL_SIDE_MARGIN, vertical = TOP_CONTROL_TOP_MARGIN)
                     .semantics { traversalIndex = 0.5f },
                 shape = MaterialTheme.shapes.extraLarge,
             ) {
@@ -517,7 +517,7 @@ internal fun OverlayScreen(
                 Modifier
                     .align(Alignment.TopStart)
                     .safeDrawingPadding()
-                    .padding(8.dp)
+                    .padding(horizontal = TOP_CONTROL_SIDE_MARGIN, vertical = TOP_CONTROL_TOP_MARGIN)
                     .semantics { traversalIndex = 0f },
             )
         }
@@ -782,6 +782,12 @@ private fun LiveAnnouncement(message: String, modifier: Modifier = Modifier) {
             },
     )
 }
+
+/** The standard 16 dp screen margin, so the corner controls clear the display's rounded corners. */
+private val TOP_CONTROL_SIDE_MARGIN = 16.dp
+
+/** Space between the status bar and the corner controls. */
+private val TOP_CONTROL_TOP_MARGIN = 12.dp
 
 /** A round X in the top-left corner, like other full-screen search overlays. */
 @Composable
