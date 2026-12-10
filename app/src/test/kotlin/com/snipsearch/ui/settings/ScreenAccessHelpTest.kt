@@ -29,8 +29,8 @@ import java.time.Duration
 @ConscryptMode(ConscryptMode.Mode.OFF)
 @LooperMode(LooperMode.Mode.PAUSED)
 class ScreenAccessHelpTest {
-    /** Tap handling on the card once merged it into one node, hiding the heading and each step from TalkBack. */
-    @Test fun eachStepPictureAndActionIsItsOwnAccessibleNode() {
+    /** Tap handling on the card once merged it into one node, hiding the heading and the text from TalkBack. */
+    @Test fun headingTextPictureAndActionsAreSeparateAccessibleNodes() {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
         try {
             val activity = controller.get()
@@ -40,12 +40,10 @@ class ScreenAccessHelpTest {
             val nodes = activity.semantics()
             fun node(text: Int) = nodes.single { it.label == activity.getString(text) }
             assertTrue(SemanticsProperties.Heading in node(R.string.screen_help_title).config)
-            for (step in listOf(R.string.screen_help_body, R.string.screen_help_step_open, R.string.screen_help_step_choose, R.string.screen_help_step_switch)) {
-                node(step)
-            }
-            for (picture in listOf(R.string.app_name, R.string.screen_help_settings_photo, R.string.setup_screen_photo)) {
-                assertEquals(1, nodes.count { it.config.getOrNull(SemanticsProperties.ContentDescription)?.singleOrNull() == activity.getString(picture) })
-            }
+            node(R.string.screen_help_body)
+            // Only the switch is pictured; the steps through the SnipSearch app are gone.
+            val pictures = nodes.mapNotNull { it.config.getOrNull(SemanticsProperties.ContentDescription)?.singleOrNull() }
+            assertEquals(listOf(activity.getString(R.string.setup_screen_photo)), pictures)
             requireNotNull(node(R.string.setup_screen_button).config[SemanticsActions.OnClick].action).invoke()
             requireNotNull(node(R.string.overlay_close).config[SemanticsActions.OnClick].action).invoke()
             assertEquals(1 to 1, opened to closed)
