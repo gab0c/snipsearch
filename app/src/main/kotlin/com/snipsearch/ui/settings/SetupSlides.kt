@@ -78,6 +78,11 @@ private val RoleRow = Rect(0.039f, 0.166f, 0.961f, 0.385f)
 internal val ScreenDataSwitch = Rect(0.039f, 0.694f, 0.961f, 0.966f)
 private val AddTileButton = Rect(0.730f, 0.827f, 0.937f, 0.932f)
 
+/**
+ * [active] is true while this slide is the one the pager rests on. The pager composes the next
+ * slide before it scrolls into view, so its animations wait for [active] rather than playing
+ * off screen.
+ */
 @Composable
 internal fun SetupSlideContent(
     slide: SetupSlide,
@@ -85,6 +90,7 @@ internal fun SetupSlideContent(
     count: Int,
     roleHeld: Boolean,
     onOpenAssistantSettings: () -> Unit,
+    active: Boolean = true,
 ) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 16.dp),
@@ -97,17 +103,17 @@ internal fun SetupSlideContent(
         )
         Text(stringResource(slide.title), Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
         when (slide) {
-            SetupSlide.Role -> RoleSlide(roleHeld, onOpenAssistantSettings)
-            SetupSlide.ScreenData -> ScreenDataSlide(onOpenAssistantSettings)
-            SetupSlide.Tile -> TileSlide()
-            SetupSlide.Open -> OpenSlide()
+            SetupSlide.Role -> RoleSlide(roleHeld, onOpenAssistantSettings, active)
+            SetupSlide.ScreenData -> ScreenDataSlide(onOpenAssistantSettings, active)
+            SetupSlide.Tile -> TileSlide(active)
+            SetupSlide.Open -> OpenSlide(active)
         }
     }
 }
 
 @Composable
-private fun ColumnScope.RoleSlide(roleHeld: Boolean, onOpenAssistantSettings: () -> Unit) {
-    ReferencePhoto(R.drawable.setup_assistant_page, RoleRow, R.string.setup_role_photo, Modifier.align(Alignment.CenterHorizontally))
+private fun ColumnScope.RoleSlide(roleHeld: Boolean, onOpenAssistantSettings: () -> Unit, active: Boolean) {
+    ReferencePhoto(R.drawable.setup_assistant_page, RoleRow, R.string.setup_role_photo, Modifier.align(Alignment.CenterHorizontally), active = active)
     Text(stringResource(R.string.setup_role_body))
     Row(
         Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
@@ -130,21 +136,28 @@ private fun ColumnScope.RoleSlide(roleHeld: Boolean, onOpenAssistantSettings: ()
 }
 
 @Composable
-private fun ColumnScope.ScreenDataSlide(onOpenAssistantSettings: () -> Unit) {
-    ReferencePhoto(R.drawable.setup_assistant_page, ScreenDataSwitch, R.string.setup_screen_photo, Modifier.align(Alignment.CenterHorizontally))
+private fun ColumnScope.ScreenDataSlide(onOpenAssistantSettings: () -> Unit, active: Boolean) {
+    ReferencePhoto(R.drawable.setup_assistant_page, ScreenDataSwitch, R.string.setup_screen_photo, Modifier.align(Alignment.CenterHorizontally), active = active)
     Text(stringResource(R.string.setup_screen_body))
     Text(stringResource(R.string.setup_screen_note), style = MaterialTheme.typography.bodySmall)
     OpensElsewhereButton(R.string.setup_screen_button, onClick = onOpenAssistantSettings)
 }
 
 @Composable
-private fun ColumnScope.TileSlide() {
+private fun ColumnScope.TileSlide(active: Boolean) {
     val context = LocalContext.current
     // Already seen in Quick Settings: nothing to add.
     var tile by rememberSaveable {
         mutableStateOf(if (SetupStore(context).tileAdded) TileStatus.AlreadyAdded else TileStatus.Idle)
     }
-    ReferencePhoto(R.drawable.setup_tile_dialog, AddTileButton, R.string.setup_tile_photo, Modifier.align(Alignment.CenterHorizontally), framed = false)
+    ReferencePhoto(
+        R.drawable.setup_tile_dialog,
+        AddTileButton,
+        R.string.setup_tile_photo,
+        Modifier.align(Alignment.CenterHorizontally),
+        framed = false,
+        active = active,
+    )
     Text(stringResource(R.string.setup_tile_body))
     if (tile.canRequest) Text(stringResource(R.string.setup_tile_steps))
     tile.message?.let {
@@ -163,15 +176,18 @@ private fun ColumnScope.TileSlide() {
 }
 
 @Composable
-private fun ColumnScope.OpenSlide() {
-    OpenGestureIllustration(Modifier.align(Alignment.CenterHorizontally))
+private fun ColumnScope.OpenSlide(active: Boolean) {
+    OpenGestureIllustration(active, Modifier.align(Alignment.CenterHorizontally))
     Bullet(R.string.setup_open_gesture)
     Bullet(R.string.setup_open_home)
     Bullet(R.string.setup_open_tile)
     Text(stringResource(R.string.setup_open_gesture_off), style = MaterialTheme.typography.bodySmall)
 }
 
-/** A screenshot of the screen the user will see, with the control to use outlined. */
+/**
+ * A screenshot of the screen the user will see, with the control to use outlined. The outline
+ * closes in on the control each time the photo becomes [active], then stays.
+ */
 @Composable
 internal fun ReferencePhoto(
     @DrawableRes image: Int,
@@ -179,14 +195,19 @@ internal fun ReferencePhoto(
     @StringRes description: Int,
     modifier: Modifier = Modifier,
     framed: Boolean = true,
+    active: Boolean = true,
 ) {
     val painter = painterResource(image)
     val ratio = painter.intrinsicSize.run { if (height > 0f) width / height else 1f }
     val outline = MaterialTheme.colorScheme.primary
     val reducedMotion = rememberReducedMotion()
-    // The outline closes in on the control once, then stays.
     val reveal = remember { Animatable(if (reducedMotion) 1f else 0f) }
-    LaunchedEffect(Unit) { reveal.animateTo(1f, tween(HIGHLIGHT_MILLIS, delayMillis = HIGHLIGHT_DELAY_MILLIS, easing = FastOutSlowInEasing)) }
+    LaunchedEffect(active, reducedMotion) {
+        if (reducedMotion) return@LaunchedEffect
+        // Hidden until the slide is on screen, so it never finishes out of sight.
+        reveal.snapTo(0f)
+        if (active) reveal.animateTo(1f, tween(HIGHLIGHT_MILLIS, delayMillis = HIGHLIGHT_DELAY_MILLIS, easing = FastOutSlowInEasing))
+    }
     val shape = RoundedCornerShape(16.dp)
     Box(modifier.widthIn(max = 480.dp).fillMaxWidth().aspectRatio(ratio)) {
         Image(
@@ -220,15 +241,19 @@ internal fun ReferencePhoto(
 
 /**
  * A phone whose screen is swiped up from the bottom-left corner, after which SnipSearch's glow
- * appears around the edges. It plays a few times and then rests on the opened state.
+ * appears around the edges. Once [active], it plays a few times and then rests on the opened state.
  */
 @Composable
-private fun OpenGestureIllustration(modifier: Modifier = Modifier) {
+private fun OpenGestureIllustration(active: Boolean, modifier: Modifier = Modifier) {
     val description = stringResource(R.string.setup_open_illustration)
     val reducedMotion = rememberReducedMotion()
     val progress = remember { Animatable(if (reducedMotion) 1f else 0f) }
-    LaunchedEffect(reducedMotion) {
+    LaunchedEffect(active, reducedMotion) {
         if (reducedMotion) return@LaunchedEffect
+        if (!active) {
+            progress.snapTo(0f)
+            return@LaunchedEffect
+        }
         repeat(GESTURE_PLAYS) { play ->
             progress.snapTo(0f)
             progress.animateTo(1f, tween(GESTURE_MILLIS, easing = LinearEasing))
