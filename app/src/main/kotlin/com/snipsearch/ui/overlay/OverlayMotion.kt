@@ -59,6 +59,13 @@ internal class OverlayMotion {
         exiting = true
     }
 
+    /** Showing again while fading out keeps the overlay: it fades back in, without the duck. */
+    fun stayOpen() {
+        exiting = false
+        backActive = false
+        backProgress = 0f
+    }
+
     /** How strongly the dim and border show, from [MIN_EMPHASIS] at a full back swipe to 1. */
     val emphasisTarget: Float
         get() = if (backActive) 1f - (1f - MIN_EMPHASIS) * backProgress else 1f
