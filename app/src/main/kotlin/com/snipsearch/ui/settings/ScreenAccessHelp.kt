@@ -30,7 +30,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -117,13 +116,14 @@ private fun HelpStep(number: Int, @StringRes text: Int, picture: @Composable Col
 @Composable
 private fun AppIcon() {
     Box(
-        Modifier.padding(start = 24.dp).size(48.dp).clip(CircleShape).background(colorResource(R.color.ic_launcher_background)),
+        Modifier.padding(start = 24.dp).size(48.dp).clip(CircleShape),
         contentAlignment = Alignment.Center,
     ) {
+        // An adaptive icon's 108 dp layers show their middle 72 dp.
+        Image(painterResource(R.drawable.ic_launcher_background), contentDescription = null, Modifier.requiredSize(72.dp))
         Image(
             painterResource(R.drawable.ic_launcher_foreground),
             contentDescription = stringResource(R.string.app_name),
-            // An adaptive icon's 108 dp foreground shows its middle 72 dp.
             modifier = Modifier.requiredSize(72.dp),
         )
     }
