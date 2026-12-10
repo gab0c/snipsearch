@@ -44,9 +44,5 @@
     <string name="setup_open_illustration">A phone screen swiped up from its bottom-left corner, which opens SnipSearch</string>
     <string name="settings_open_setup">Open SnipSearch Setup</string>
     <string name="screen_help_title">SnipSearch can’t see your screen</string>
-    <string name="screen_help_body">“Use screen and app data” is probably off. To turn it on:</string>
-    <string name="screen_help_step_open">Open the SnipSearch app.</string>
-    <string name="screen_help_step_choose">Scroll to the bottom and tap Choose digital assistant.</string>
-    <string name="screen_help_step_switch">Turn on “Use screen and app data”.</string>
-    <string name="screen_help_settings_photo">The bottom of SnipSearch’s settings, with Choose digital assistant above Open SnipSearch Setup</string>
+    <string name="screen_help_body">“Use screen and app data” is probably off. Turn it on in your assistant settings.</string>
 </resources>
