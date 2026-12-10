@@ -83,8 +83,7 @@ class SnipVoiceInteractionSession @VisibleForTesting internal constructor(
     private var activity: OverlayActivity? = null
     private var pendingLaunch = 0
     private var screen = SessionController.Ui.HIDDEN
-    // A repeated show while the overlay is up would capture the overlay itself, so it keeps the
-    // overlay and drops that show's capture and assist data.
+    // The current show came while the overlay was up; see onShow.
     private var keepOverlay = false
     // Whether the latest capture's status bar is light; null until one is measured.
     private var lightStatusBar: Boolean? = null
@@ -147,13 +146,17 @@ class SnipVoiceInteractionSession @VisibleForTesting internal constructor(
             policy.delegatedPackage(),
         )
         overlayApproved = open
+        // A show while the overlay is up would capture the overlay itself. The overlay stays as
+        // it is, with any crop and results, and this show's capture and assist data are dropped.
+        // An overlay that is fading out still closes.
+        keepOverlay = open && activity != null && screen == SessionController.Ui.OVERLAY
+        if (keepOverlay) return
         if (open && currentTiming == null) {
             val timing = OcrTiming.start(invocationType)
             currentTiming = timing
             ocrRunner.warmUp(timing)
         }
         val screenshotRequested = (showFlags and SHOW_WITH_SCREENSHOT) != 0
-        keepOverlay = open && activity != null && screen == SessionController.Ui.OVERLAY
         Log.i(TAG, "onShow type=$invocationType screenshotRequested=$screenshotRequested")
         val effect = controller.onShow(invocationType, screenshotRequested)
         if (effect.hideImmediately || effect.delegation != null) {
@@ -313,8 +316,6 @@ class SnipVoiceInteractionSession @VisibleForTesting internal constructor(
             ocrRunner.startScan(scanId, screenshot, currentTiming, ::measureStatusBar)
         }
         overlayScreenshot.value = screenshot
-        // Showing again while the overlay fades out keeps it, as any repeated show does.
-        if (motion.exiting) cancelExit()
         display(SessionController.Ui.OVERLAY)
     }
 
@@ -333,14 +334,11 @@ class SnipVoiceInteractionSession @VisibleForTesting internal constructor(
             // A new task each time, so an outdated launch's task is never brought back instead.
             // Without NO_ANIMATION the new task slides up from the bottom, which neither the window
             // animation style nor overrideActivityTransition() changes; the overlay fades in itself.
-            // Recents hides an assistant task only when its base intent carries NO_HISTORY; the
-            // manifest attribute does not set it.
             startAssistantActivity(
                 Intent(context, OverlayActivity::class.java)
                     .putExtra(OverlayActivity.EXTRA_LAUNCH, launch)
                     .addFlags(
-                        Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_NO_HISTORY or
-                            Intent.FLAG_ACTIVITY_NO_ANIMATION,
+                        Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION,
                     ),
             )
         } catch (e: RuntimeException) {
@@ -469,12 +467,6 @@ class SnipVoiceInteractionSession @VisibleForTesting internal constructor(
         rootLayout?.acceptsInput = false
         val animatorScale = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
         mainHandler.postDelayed(exitFallback, OverlayMotion.exitFallbackMillis(animatorScale))
-    }
-
-    private fun cancelExit() {
-        mainHandler.removeCallbacks(exitFallback)
-        rootLayout?.acceptsInput = true
-        motion = OverlayMotion()
     }
 
     /** Back fades the overlay; a back swipe ducks its dim and border while it is in progress. */
