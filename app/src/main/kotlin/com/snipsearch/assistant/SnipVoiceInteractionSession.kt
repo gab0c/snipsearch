@@ -407,8 +407,8 @@ class SnipVoiceInteractionSession @VisibleForTesting internal constructor(
             val launchContext = remember(view.context) { SessionActivityContext(view.context, ::hide) }
             CompositionLocalProvider(LocalContext provides launchContext) {
                 SnipTheme {
-                    // A fade that a later show replaced must not hide that show.
-                    OverlayMotionHost(overlayMotion, onExited = { if (motion === overlayMotion) hide() }) { fade, emphasis ->
+                    // A fade that a later show replaced or cancelled must not hide that show.
+                    OverlayMotionHost(overlayMotion, onExited = { if (motion === overlayMotion && overlayMotion.exiting) hide() }) { fade, emphasis ->
                         OverlayScreen(
                             screenshot = overlayScreenshot.value,
                             assistStructures = overlayAssist.value,
