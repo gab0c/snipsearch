@@ -49,8 +49,8 @@ internal const val COMET_TAIL_SAMPLES = 52
 internal const val COMET_SLOWDOWN = 0.75f
 internal const val TRACE_LEAD_FRACTION = 0.05f
 internal const val GLOW_LAYER_COUNT = 16
-internal const val GLOW_EXTENT_DP = 14f
-internal const val GLOW_PEAK_ALPHA = 0.66f
+internal const val GLOW_EXTENT_DP = 24f
+internal const val GLOW_PEAK_ALPHA = 0.72f
 
 private const val LAP_NANOS = COMET_LAP_MILLIS * 1_000_000L
 private const val TAIL_FEATHER_MAX_LAP = 0.035f
@@ -75,11 +75,12 @@ internal fun mergeDurationMillis(gapLap: Float): Long =
  * Soft glow that hugs all four screen edges and follows the display's rounded corners. While
  * [loading] is true, two luminous traces grow progressively along the edges they have swept;
  * when loading completes, their fronts quickly sweep the remaining gap while the feathered tails
- * grow smoothly into the settled border glow. The composable is non-interactive and stops its
- * frame loop once settled.
+ * grow smoothly into the settled border glow. [widthFactor] scales the glow's reach, read at draw
+ * time, so a back swipe can thin it without recomposing. The composable is non-interactive and
+ * stops its frame loop once settled.
  */
 @Composable
-internal fun BorderGlow(loading: Boolean, modifier: Modifier = Modifier) {
+internal fun BorderGlow(loading: Boolean, modifier: Modifier = Modifier, widthFactor: () -> Float = { 1f }) {
     val view = LocalView.current
     val context = LocalContext.current
     val reducedMotion = remember(context) {
@@ -205,7 +206,7 @@ internal fun BorderGlow(loading: Boolean, modifier: Modifier = Modifier) {
         val closedPath = borderPath ?: return@Canvas
         // Strokes are centered on the display edge: increasing their width reveals the
         // halo inward without moving the outline away from the physical corners.
-        val widthScale = entrance.value
+        val widthScale = entrance.value * widthFactor().coerceIn(0f, 1f)
         if (widthScale <= 0f) return@Canvas
 
         when (phase) {

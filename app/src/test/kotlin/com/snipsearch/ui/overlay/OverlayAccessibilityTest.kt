@@ -63,7 +63,6 @@ class OverlayAccessibilityTest {
         selectionToolbarLabelsRolesAndCopyConfirmation()
         qrLinkChipExposesCopyCustomActionAndBarcodeCopiesOnTap()
         cropBoxAndCornerHandlesExposeLabelsRolesTargetsAndNudgeActions()
-        lassoCanvasExposesDescriptionAndSelectRegionAction()
         visualSearchStatusUsesPoliteLiveRegionAndMinimumRetryTarget()
         resultsSheetHeaderFailureAndLoadingSemanticsAndLargeFontLayout()
         sessionNoticeUsesPoliteLiveRegion()
@@ -163,12 +162,14 @@ class OverlayAccessibilityTest {
         val viewport = CropViewport(IntSize(1000, 2000), IntSize(1000, 2000))
         val initial = PixelRegion(200, 400, 700, 1100)
         var latest = initial
+        var cleared = false
         withMountedCompose({
             AdjustableCropBox(
                 region = initial,
                 viewport = viewport,
                 onChange = { latest = it },
                 modifier = Modifier.fillMaxSize(),
+                onClear = { cleared = true },
             )
         }) { activity, nodes ->
             val minPx = (48f * activity.resources.displayMetrics.density).toInt()
@@ -194,22 +195,11 @@ class OverlayAccessibilityTest {
                 .single { it.label == activity.getString(R.string.overlay_crop_move_down) }
             assertTrue(moveDown.action())
             assertTrue("Top-left handle move down increased top", latest.top > initial.top)
-        }
-    }
 
-    private fun lassoCanvasExposesDescriptionAndSelectRegionAction() {
-        val viewport = CropViewport(IntSize(1000, 2000), IntSize(1000, 2000))
-        var selected: PixelRegion? = null
-        withMountedCompose({
-            GestureLassoCanvas(viewport, onSelect = { selected = it }, modifier = Modifier.fillMaxSize())
-        }) { activity, nodes ->
-            val canvas = nodes.single { it.description == activity.getString(R.string.overlay_lasso_description) }
-            val selectAction = canvas.config[SemanticsActions.CustomActions]
-                .single { it.label == activity.getString(R.string.overlay_select_image_action) }
-            assertTrue(selectAction.action())
-            val region = selected
-            assertNotNull(region)
-            assertTrue(region!!.width > 0 && region.height > 0)
+            val clear = boxNode.config[SemanticsActions.CustomActions]
+                .single { it.label == activity.getString(R.string.overlay_clear_image_selection) }
+            assertTrue(clear.action())
+            assertTrue("Clearing ends the image selection", cleared)
         }
     }
 

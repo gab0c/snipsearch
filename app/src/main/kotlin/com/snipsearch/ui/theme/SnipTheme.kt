@@ -16,7 +16,7 @@ internal object SnipColors {
     /** Icon blue, the brand core. */
     val SnipBlue = Color(0xFF0E5794)
 
-    /** Matches `ic_launcher_background`. */
+    /** The middle of the launcher icon's gradient background. */
     val SnipBlueDeep = Color(0xFF083A72)
 
     /** Light tint of the same hue for glows and highlights over dark imagery. */

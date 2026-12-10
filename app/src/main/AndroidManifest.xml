@@ -79,6 +79,18 @@
                 android:value="android.service.quicksettings.CATEGORY_UTILITIES" />
         </service>
 
+        <!-- Serves an image the user copied from the overlay to the app that pastes it, from RAM.
+             Only the clipboard's own grant opens it. -->
+        <provider
+            android:name=".ui.overlay.CopiedImageProvider"
+            android:authorities="${applicationId}.copiedimage"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
+        <receiver
+            android:name=".ui.overlay.CopiedImageExpiry"
+            android:exported="false" />
+
         <activity
             android:name=".assistant.TileCaptureActivity"
             android:exported="false"

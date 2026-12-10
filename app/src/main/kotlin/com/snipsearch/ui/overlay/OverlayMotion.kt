@@ -71,10 +71,18 @@ internal class OverlayMotion {
         get() = if (backActive) 1f - (1f - MIN_EMPHASIS) * backProgress else 1f
 
     companion object {
-        const val FADE_IN_MILLIS = 220
+        const val FADE_IN_MILLIS = 320
         const val FADE_OUT_MILLIS = 180
         const val DUCK_RETURN_MILLIS = 200
         const val MIN_EMPHASIS = 0.3f
+        /** How thick the border glow stays at a full back swipe, relative to its resting width. */
+        const val MIN_BORDER_WIDTH = 0.35f
+
+        /** The border glow thins with the back swipe, from full width at rest to [MIN_BORDER_WIDTH]. */
+        fun borderWidth(emphasis: Float): Float {
+            val swipe = ((1f - emphasis) / (1f - MIN_EMPHASIS)).coerceIn(0f, 1f)
+            return 1f - (1f - MIN_BORDER_WIDTH) * swipe
+        }
 
         /**
          * How long to wait before hiding anyway, for a window that stops drawing before the fade

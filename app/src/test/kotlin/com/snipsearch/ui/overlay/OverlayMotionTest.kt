@@ -22,8 +22,10 @@ class OverlayMotionTest {
         assertEquals(1f, motion.emphasisTarget)
         motion.onBackProgressed(0.5f)
         assertEquals(0.65f, motion.emphasisTarget, 1e-6f)
+        assertEquals("the border glow thins halfway", 0.675f, OverlayMotion.borderWidth(motion.emphasisTarget), 1e-6f)
         motion.onBackProgressed(2f)
         assertEquals(OverlayMotion.MIN_EMPHASIS, motion.emphasisTarget, 1e-6f)
+        assertEquals(OverlayMotion.MIN_BORDER_WIDTH, OverlayMotion.borderWidth(motion.emphasisTarget), 1e-6f)
 
         motion.onBackCancelled()
         assertFalse(motion.backActive)
