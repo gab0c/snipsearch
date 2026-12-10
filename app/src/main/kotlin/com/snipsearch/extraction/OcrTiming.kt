@@ -19,6 +19,7 @@ internal class OcrTiming private constructor(
     private val engineReadyLogged = AtomicBoolean(false)
     private val firstSelectableLogged = AtomicBoolean(false)
     private val firstOcrSelectableLogged = AtomicBoolean(false)
+    private val overlayDrawnLogged = AtomicBoolean(false)
 
     fun elapsedMs(): Long = (clock() - startedAtMs).coerceAtLeast(0L)
 
@@ -35,6 +36,17 @@ internal class OcrTiming private constructor(
     fun logAssistArrived(structureCount: Int) {
         if (assistLogged.compareAndSet(false, true)) {
             logger("id=$invocationId event=assist_arrived +${elapsedMs()}ms structures=$structureCount")
+        }
+    }
+
+    fun logOverlayAttached() {
+        logger("id=$invocationId event=overlay_attached +${elapsedMs()}ms")
+    }
+
+    /** The first frame with the overlay's content; its fade-in starts here. */
+    fun logOverlayDrawn() {
+        if (overlayDrawnLogged.compareAndSet(false, true)) {
+            logger("id=$invocationId event=overlay_first_frame +${elapsedMs()}ms")
         }
     }
 

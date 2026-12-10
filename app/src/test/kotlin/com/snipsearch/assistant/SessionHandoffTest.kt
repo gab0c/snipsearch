@@ -4,9 +4,6 @@ import android.content.ActivityNotFoundException
 import android.content.ContextWrapper
 import android.content.Intent
 import android.os.Bundle
-import android.view.MotionEvent
-import android.view.View
-import android.widget.Button
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -52,64 +49,5 @@ class SessionHandoffTest {
         assertEquals(0, yields)
         context.startActivity(Intent(Intent.ACTION_VIEW))
         assertEquals(1, yields)
-    }
-
-    @Test fun rootObservesUserDownWithoutStealingButtonTap() {
-        var interactions = 0
-        var clicks = 0
-        val activity = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
-        val root = SessionRootLayout(activity).apply { onUserInteraction = { interactions++ } }
-        val button = Button(activity).apply { setOnClickListener { clicks++ } }
-        root.addView(button, android.widget.FrameLayout.LayoutParams(200, 100))
-        activity.setContentView(root)
-        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-        root.measure(View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY))
-        root.layout(0, 0, 400, 800)
-        for ((action, time) in listOf(MotionEvent.ACTION_DOWN to 1000L, MotionEvent.ACTION_UP to 1100L)) {
-            val event = MotionEvent.obtain(1000L, time, action, 50f, 50f, 0)
-            root.dispatchTouchEvent(event)
-            event.recycle()
-        }
-        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-        assertEquals(1, interactions)
-        assertEquals(1, clicks)
-    }
-
-    @Test fun startupAndDuplicateVisibilityDoNotDismissButClipboardEditorDoes() {
-        val watch = VisibleActivityWatch<String>()
-        watch.start()
-        assertFalse(watch.onVisible("tile-capture"))
-        assertFalse(watch.onInvisible("tile-capture"))
-        assertFalse(watch.onVisible("source-activity"))
-        watch.onUserInteraction()
-        assertFalse(watch.onVisible("source-activity"))
-        assertTrue(watch.onVisible("clipboard-editor"))
-        assertFalse(watch.onInvisible("source-activity")) // Yield once.
-        assertFalse(watch.onVisible("another-activity"))
-    }
-
-    @Test fun replacingSourceActivityYieldsAndHiddenCallbacksCannotAffectNextSession() {
-        val watch = VisibleActivityWatch<String>()
-        watch.start()
-        watch.onVisible("source")
-        watch.onUserInteraction()
-        assertTrue(watch.onInvisible("source"))
-        watch.stop()
-        assertFalse(watch.onVisible("late-editor"))
-        watch.start()
-        assertFalse(watch.onVisible("new-source"))
-        watch.onUserInteraction()
-        assertFalse(watch.onInvisible("old-source"))
-        watch.stop()
-        assertFalse(watch.onInvisible("new-source"))
-    }
-
-    @Test fun interactionBeforeInitialSnapshotDoesNotMistakeFirstActivityForTakeover() {
-        val watch = VisibleActivityWatch<String>()
-        watch.start()
-        watch.onUserInteraction()
-        assertFalse(watch.onVisible("source"))
-        watch.onUserInteraction()
-        assertTrue(watch.onVisible("editor"))
     }
 }

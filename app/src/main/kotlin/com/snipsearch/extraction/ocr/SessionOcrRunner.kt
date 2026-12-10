@@ -83,7 +83,16 @@ internal class SessionOcrRunner(
         }
     }
 
-    fun startScan(scanId: Long, bitmap: Bitmap, timing: OcrTiming? = null) {
+    /**
+     * [inspectPixels] sees the RAM copy on the calling thread before any worker uses it, and
+     * must not keep it.
+     */
+    fun startScan(
+        scanId: Long,
+        bitmap: Bitmap,
+        timing: OcrTiming? = null,
+        inspectPixels: ((OcrCoordinator.CropPixels) -> Unit)? = null,
+    ) {
         val current = ActiveScan(scanId)
         val previous = synchronized(stateLock) {
             if (destroyed) return
@@ -110,6 +119,12 @@ internal class SessionOcrRunner(
             return
         }
         timing?.logPixelsCopied((System.nanoTime() - scanStartNanos) / 1_000_000L, pixels.width, pixels.height)
+        try {
+            inspectPixels?.invoke(pixels)
+        } catch (failure: Throwable) {
+            pixels.close()
+            throw failure
+        }
         val job = scope.launch(workerDispatcher, start = CoroutineStart.LAZY) {
             runScan(current, pixels, timing, scanStartNanos)
         }

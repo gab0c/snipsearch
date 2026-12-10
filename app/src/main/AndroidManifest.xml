@@ -87,6 +87,20 @@
             android:noHistory="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
+        <!-- Shows the assistant session's screens below the notification shade. Only the
+             session starts it. It handles every configuration change, so it is never recreated. -->
+        <activity
+            android:name=".assistant.OverlayActivity"
+            android:exported="false"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:resumeWhilePausing="true"
+            android:screenOrientation="locked"
+            android:configChanges="colorMode|density|fontScale|fontWeightAdjustment|grammaticalGender|keyboard|keyboardHidden|layoutDirection|locale|mcc|mnc|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.SnipSearch.Session" />
+
         <activity android:name=".ui.settings.SetupActivity"
             android:label="@string/setup_title" android:exported="false" />
 

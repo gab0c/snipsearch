@@ -9,30 +9,25 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import android.service.voice.VisibleActivityInfo
 import android.service.voice.VoiceInteractionSession
 import android.util.Log
 import android.view.Display
 import android.view.View
-import android.view.Window
+import android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
 import android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
 import android.widget.TextView
 import android.widget.Toast
 import android.window.BackEvent
 import android.window.OnBackAnimationCallback
 import android.window.OnBackInvokedDispatcher
+import androidx.annotation.VisibleForTesting
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.ComposeView
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleRegistry
-import androidx.lifecycle.setViewTreeLifecycleOwner
-import androidx.savedstate.SavedStateRegistryController
-import androidx.savedstate.SavedStateRegistryOwner
-import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import androidx.core.view.doOnPreDraw
 import com.snipsearch.R
 import com.snipsearch.extraction.OcrTiming
 import com.snipsearch.extraction.ocr.OcrCoordinator
@@ -46,28 +41,33 @@ import com.snipsearch.ui.overlay.OverlayScreen
 import com.snipsearch.ui.settings.ScreenAccessHelp
 import com.snipsearch.ui.settings.launchSettings
 import com.snipsearch.ui.theme.SnipTheme
+import kotlin.math.roundToInt
 
 /**
- * Assistant session window.
+ * Assistant session: capture, routing, and the state of the screens the user sees.
+ *
+ * The session never shows its own window, which Android stacks above the notification
+ * shade. [OverlayActivity] shows its screens instead. The session starts the activity
+ * as soon as a show needs a screen, while the capture is still arriving, and draws into
+ * it once it is attached.
  *
  * A show that already asked for a screenshot displays it. A show that arrived
- * without [SHOW_WITH_SCREENSHOT] requests the capture after the window is up.
+ * without [SHOW_WITH_SCREENSHOT] requests the capture afterwards.
  * Android 17 still strips that follow-up request unless the app is the foreground
  * UID, which is why the tile goes through [TileCaptureActivity]. A refused
  * screenshot that arrived first is remembered by [SessionController] and is not
  * waited on.
  */
-class SnipVoiceInteractionSession(
+class SnipVoiceInteractionSession @VisibleForTesting internal constructor(
     context: Context,
-    private val policy: PowerButtonPolicy = PowerButtonPolicy(),
-) : VoiceInteractionSession(context), SavedStateRegistryOwner {
-    override val lifecycle = LifecycleRegistry(this)
-    private val stateRegistry = SavedStateRegistryController.create(this)
-    override val savedStateRegistry get() = stateRegistry.savedStateRegistry
+    private val policy: PowerButtonPolicy,
+    private val ocrRunner: SessionOcrRunner,
+) : VoiceInteractionSession(context), OverlayActivity.Host {
+    constructor(context: Context, policy: PowerButtonPolicy = PowerButtonPolicy()) :
+        this(context, policy, SessionOcrRunner(OcrCoordinator(context.applicationContext ?: context)))
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private val memory = SessionMemory()
-    private val ocrCoordinator = OcrCoordinator(context.applicationContext ?: context)
-    private val ocrRunner = SessionOcrRunner(ocrCoordinator)
     private val controller = SessionController(
         memory = memory,
         beforeScrub = ::clearOverlay,
@@ -78,13 +78,17 @@ class SnipVoiceInteractionSession(
     // Hides a closing overlay whose fade never finishes; cleared with the overlay.
     private val exitFallback = Runnable { hide() }
 
-    private val activityWatch = VisibleActivityWatch<ActivityId>()
-    private val orientationLock = SessionOrientationLock()
-    private var visibleActivityCallback: VisibleActivityCallback? = null
+    // The activity that shows this session's screens, the launch it is waiting for (0 for
+    // none), and the screen it should show.
+    private var activity: OverlayActivity? = null
+    private var pendingLaunch = 0
+    private var launches = 0
+    private var screen = SessionController.Ui.HIDDEN
+    // Whether the latest capture's status bar is light; null until one is measured.
+    private var lightStatusBar: Boolean? = null
 
     private var rootLayout: SessionRootLayout? = null
     private var composeView: ComposeView? = null
-    private var sessionWindow: Window? = null
     private var searchResultsVisible = false
     private val overlayScreenshot = mutableStateOf<Bitmap?>(null)
     private val assistByIndex = sortedMapOf<Int, AssistStructure>()
@@ -106,23 +110,10 @@ class SnipVoiceInteractionSession(
         override fun onBackInvoked() = backGesture.onInvoked()
     }
 
-    init {
-        stateRegistry.performAttach()
-        stateRegistry.performRestore(null)
-        lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
-        setTheme(R.style.Theme_SnipSearch_Session)
-    }
-
-    override fun onCreateContentView(): View {
-        val root = layoutInflater.inflate(R.layout.session_overlay, null)
-        (root as SessionRootLayout).onUserInteraction = activityWatch::onUserInteraction
-        rootLayout = root
-        root.setViewTreeLifecycleOwner(this)
-        root.setViewTreeSavedStateRegistryOwner(this)
-        composeView = root.findViewById(R.id.session_compose)
-        titleView = root.findViewById(R.id.session_title)
-        noticeView = root.findViewById(R.id.session_notice)
-        return root
+    override fun onCreate() {
+        super.onCreate()
+        // The session window would sit above the notification shade; the activity shows instead.
+        setUiEnabled(false)
     }
 
     override fun onPrepareShow(args: Bundle?, showFlags: Int) {
@@ -133,7 +124,6 @@ class SnipVoiceInteractionSession(
             policy.action(),
             policy.delegatedPackage(),
         )
-        setUiEnabled(open)
         overlayApproved = open
         if (open) {
             val timing = currentTiming ?: OcrTiming.start(invocationType).also { currentTiming = it }
@@ -147,7 +137,6 @@ class SnipVoiceInteractionSession(
 
     override fun onShow(args: Bundle?, showFlags: Int) {
         super.onShow(args, showFlags)
-        lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_START)
         val generation = ++showGeneration
         val invocationType = InvocationRouter.invocationTypeOf(args)
         val open = InvocationRouter.opensOverlay(
@@ -156,15 +145,6 @@ class SnipVoiceInteractionSession(
             policy.delegatedPackage(),
         )
         overlayApproved = open
-        // onPrepareShow enabled the UI for an overlay, so the window exists. getWindow()
-        // throws while the UI is disabled.
-        if (open) window.window?.let {
-            sessionWindow = it
-            orientationLock.lock(it)
-            // Keep the previous app's dismissing keyboard behind the frozen selection screen.
-            // A repeated show can retain an open results page and its keyboard access.
-            setSearchResultsVisible(searchResultsVisible)
-        }
         if (open && currentTiming == null) {
             val timing = OcrTiming.start(invocationType)
             currentTiming = timing
@@ -178,7 +158,6 @@ class SnipVoiceInteractionSession(
             ocrRunner.cancelActiveScan()
             fullScreenScanId.longValue = 0L
         }
-        if (open && !effect.hideImmediately) startActivityWatch(generation)
         apply(effect, generation)
     }
 
@@ -200,7 +179,7 @@ class SnipVoiceInteractionSession(
             if (overlayApproved) {
                 val scanId = ocrRunner.nextScanId()
                 fullScreenScanId.longValue = scanId
-                ocrRunner.startScan(scanId, screenshot, currentTiming)
+                ocrRunner.startScan(scanId, screenshot, currentTiming, ::measureStatusBar)
             }
         }
         apply(effect, showGeneration)
@@ -225,36 +204,53 @@ class SnipVoiceInteractionSession(
     }
 
     override fun onHide() {
-        sessionWindow = null
-        orientationLock.release()
-        stopActivityWatch()
-        showGeneration += 1
-        mainHandler.removeCallbacks(timeoutRunnable)
-        mainHandler.removeCallbacks(hideRunnable)
-        controller.onHide()
-        ocrRunner.onSessionHide()
-        overlayApproved = false
-        currentTiming = null
-        fullScreenScanId.longValue = 0L
-        clearViews()
-        lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+        endShow(destroy = false)
         super.onHide()
     }
 
     override fun onDestroy() {
-        sessionWindow = null
-        orientationLock.release()
-        stopActivityWatch()
-        showGeneration += 1
         mainHandler.removeCallbacksAndMessages(null)
-        controller.onDestroy()
-        ocrRunner.onSessionDestroy()
+        endShow(destroy = true)
+        if (OverlayActivity.host === this) OverlayActivity.host = null
+        super.onDestroy()
+    }
+
+    override fun onActivityCreated(activity: OverlayActivity, launch: Int): Boolean {
+        if (launch == 0 || launch != pendingLaunch || this.activity != null) return false
+        pendingLaunch = 0
+        this.activity = activity
+        rootLayout = activity.findViewById(R.id.session_root)
+        composeView = activity.findViewById(R.id.session_compose)
+        titleView = activity.findViewById(R.id.session_title)
+        noticeView = activity.findViewById(R.id.session_notice)
+        currentTiming?.logOverlayAttached()
+        // Keep the previous app's dismissing keyboard behind the frozen selection screen.
+        setSearchResultsVisible(searchResultsVisible)
+        registerBack()
+        render()
+        return true
+    }
+
+    override fun onActivityLeft(activity: OverlayActivity) {
+        if (activity !== this.activity) return
+        // Scrub now: the hide this asks for arrives later.
+        endShow(destroy = false)
+        hide()
+    }
+
+    /** Ends the current show: drops its timers, buffers, views and activity. Safe to repeat. */
+    private fun endShow(destroy: Boolean) {
+        showGeneration += 1
+        mainHandler.removeCallbacks(timeoutRunnable)
+        mainHandler.removeCallbacks(hideRunnable)
+        if (destroy) controller.onDestroy() else controller.onHide()
+        if (destroy) ocrRunner.onSessionDestroy() else ocrRunner.onSessionHide()
         overlayApproved = false
         currentTiming = null
         fullScreenScanId.longValue = 0L
+        lightStatusBar = null
         clearViews()
-        lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
-        super.onDestroy()
+        releaseActivity()
     }
 
     private fun apply(effect: SessionController.Effect, generation: Int) {
@@ -266,10 +262,17 @@ class SnipVoiceInteractionSession(
             mainHandler.postDelayed(timeoutRunnable, controller.captureWaitMs)
         }
         when (effect.ui) {
-            SessionController.Ui.WAITING -> showWaiting()
+            SessionController.Ui.WAITING -> {
+                clearOverlay()
+                display(SessionController.Ui.WAITING)
+            }
             SessionController.Ui.OVERLAY -> showOverlay()
-            SessionController.Ui.NOTICE_SCREEN_ACCESS_OFF -> showScreenAccessHelp()
-            SessionController.Ui.NOTICE_SECURE_WINDOW -> showNotice(R.string.notice_secure_window)
+            SessionController.Ui.NOTICE_SCREEN_ACCESS_OFF,
+            SessionController.Ui.NOTICE_SECURE_WINDOW,
+            -> {
+                clearAssist()
+                display(effect.ui)
+            }
             SessionController.Ui.HIDDEN,
             SessionController.Ui.UNCHANGED,
             -> Unit
@@ -295,67 +298,133 @@ class SnipVoiceInteractionSession(
         }
     }
 
+    private fun showOverlay() {
+        val screenshot = memory.screenshot
+        if (screenshot == null || screenshot.isRecycled) return
+        if (fullScreenScanId.longValue == 0L && overlayApproved) {
+            val scanId = ocrRunner.nextScanId()
+            fullScreenScanId.longValue = scanId
+            ocrRunner.startScan(scanId, screenshot, currentTiming, ::measureStatusBar)
+        }
+        overlayScreenshot.value = screenshot
+        // Showing again while the overlay fades out keeps it, as any repeated show does.
+        if (motion.exiting) cancelExit()
+        display(SessionController.Ui.OVERLAY)
+    }
+
+    /** Shows [ui] in the activity, starting the activity first if there is none. */
+    private fun display(ui: SessionController.Ui) {
+        screen = ui
+        if (activity != null) render() else launchActivity()
+    }
+
+    private fun launchActivity() {
+        if (pendingLaunch != 0) return
+        val launch = ++launches
+        pendingLaunch = launch
+        OverlayActivity.host = this
+        try {
+            // A new task each time, so an outdated launch's task is never brought back instead.
+            // Without NO_ANIMATION the new task slides up from the bottom, which neither the window
+            // animation style nor overrideActivityTransition() changes; the overlay fades in itself.
+            startAssistantActivity(
+                Intent(context, OverlayActivity::class.java)
+                    .putExtra(OverlayActivity.EXTRA_LAUNCH, launch)
+                    .addFlags(
+                        Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_NO_HISTORY or
+                            Intent.FLAG_ACTIVITY_NO_ANIMATION,
+                    ),
+            )
+        } catch (e: RuntimeException) {
+            // Nothing could show the capture, so let it go.
+            Log.i(TAG, "Overlay activity did not start: ${e.javaClass.simpleName}")
+            pendingLaunch = 0
+            hide()
+        }
+    }
+
+    private fun render() {
+        applyStatusBarTone()
+        when (screen) {
+            SessionController.Ui.WAITING -> showWaiting()
+            SessionController.Ui.OVERLAY -> renderOverlay()
+            SessionController.Ui.NOTICE_SCREEN_ACCESS_OFF -> showScreenAccessHelp()
+            SessionController.Ui.NOTICE_SECURE_WINDOW -> showNotice(R.string.notice_secure_window)
+            SessionController.Ui.HIDDEN,
+            SessionController.Ui.UNCHANGED,
+            -> Unit
+        }
+    }
+
+    private fun measureStatusBar(pixels: OcrCoordinator.CropPixels) {
+        val rows = (STATUS_BAR_SAMPLE_DP * context.resources.displayMetrics.density).roundToInt()
+        lightStatusBar = capturedStatusBarIsLight(pixels, rows)
+        applyStatusBarTone()
+    }
+
+    /**
+     * The live status bar draws over this session's screens. Over a capture, its icons match the
+     * captured app's; over the dark screen access help they are light. Before a capture is
+     * measured, they follow the system theme, as most apps do.
+     */
+    private fun applyStatusBarTone() {
+        val insets = activity?.window?.insetsController ?: return
+        val light = when (screen) {
+            SessionController.Ui.NOTICE_SCREEN_ACCESS_OFF -> false
+            else -> lightStatusBar ?: !context.resources.configuration.isNightModeActive
+        }
+        insets.setSystemBarsAppearance(if (light) APPEARANCE_LIGHT_STATUS_BARS else 0, APPEARANCE_LIGHT_STATUS_BARS)
+    }
+
     private fun showWaiting() {
-        clearOverlay()
         noticeView?.text = ""
         noticeView?.visibility = View.GONE
         titleView?.visibility = View.GONE
     }
 
-    private fun showOverlay() {
+    private fun renderOverlay() {
         noticeView?.text = ""
         noticeView?.visibility = View.GONE
         titleView?.visibility = View.GONE
-        val screenshot = memory.screenshot
-        if (screenshot != null && !screenshot.isRecycled) {
-            val view = composeView ?: return
-            if (fullScreenScanId.longValue == 0L && overlayApproved) {
-                val scanId = ocrRunner.nextScanId()
-                fullScreenScanId.longValue = scanId
-                ocrRunner.startScan(scanId, screenshot, currentTiming)
-            }
-            overlayScreenshot.value = screenshot
-            view.visibility = View.VISIBLE
-            // Showing again while the overlay fades out keeps it, as any repeated show does.
-            if (motion.exiting) cancelExit()
-            registerBack()
-            val overlayMotion = motion
-            view.setContent {
-                val launchContext = remember(view.context) { SessionActivityContext(view.context, ::hide) }
-                CompositionLocalProvider(LocalContext provides launchContext) {
-                    SnipTheme {
-                        // A fade that a later show replaced must not hide that show.
-                        OverlayMotionHost(overlayMotion, onExited = { if (motion === overlayMotion) hide() }) { fade, emphasis ->
-                            OverlayScreen(
-                                screenshot = overlayScreenshot.value,
-                                assistStructures = overlayAssist.value,
-                                onScreenshotConsumed = {
-                                    ocrRunner.cancelActiveScan()
-                                    fullScreenScanId.longValue = 0L
-                                    overlayScreenshot.value = null
-                                    memory.scrub()
-                                },
-                                onDismiss = ::hide,
-                                modifier = fade,
-                                displayId = view.display?.displayId ?: Display.DEFAULT_DISPLAY,
-                                ocrRunner = ocrRunner,
-                                fullScreenScanId = fullScreenScanId.longValue,
-                                timing = currentTiming,
-                                onUserInteraction = activityWatch::onUserInteraction,
-                                onSearchResultsVisibilityChanged = ::setSearchResultsVisible,
-                                onClose = ::closeOverlay,
-                                emphasis = emphasis,
-                            )
-                        }
+        val view = composeView ?: return
+        if (overlayScreenshot.value == null) return
+        view.visibility = View.VISIBLE
+        val overlayMotion = motion
+        val timing = currentTiming
+        view.setContent {
+            val launchContext = remember(view.context) { SessionActivityContext(view.context, ::hide) }
+            CompositionLocalProvider(LocalContext provides launchContext) {
+                SnipTheme {
+                    // A fade that a later show replaced must not hide that show.
+                    OverlayMotionHost(overlayMotion, onExited = { if (motion === overlayMotion) hide() }) { fade, emphasis ->
+                        OverlayScreen(
+                            screenshot = overlayScreenshot.value,
+                            assistStructures = overlayAssist.value,
+                            onScreenshotConsumed = {
+                                ocrRunner.cancelActiveScan()
+                                fullScreenScanId.longValue = 0L
+                                overlayScreenshot.value = null
+                                memory.scrub()
+                            },
+                            onDismiss = ::hide,
+                            modifier = fade,
+                            displayId = view.display?.displayId ?: Display.DEFAULT_DISPLAY,
+                            ocrRunner = ocrRunner,
+                            fullScreenScanId = fullScreenScanId.longValue,
+                            timing = currentTiming,
+                            onSearchResultsVisibilityChanged = ::setSearchResultsVisible,
+                            onClose = ::closeOverlay,
+                            emphasis = emphasis,
+                        )
                     }
                 }
             }
         }
+        if (timing != null) view.doOnPreDraw { timing.logOverlayDrawn() }
     }
 
     /** Pictures the way to "Use screen and app data" until the user closes it or opens settings. */
     private fun showScreenAccessHelp() {
-        clearAssist()
         titleView?.visibility = View.GONE
         noticeView?.text = ""
         noticeView?.visibility = View.GONE
@@ -380,10 +449,11 @@ class SnipVoiceInteractionSession(
     /**
      * Close and Back fade the overlay out before hiding. Launching another app still hides at
      * once, so the overlay never sits over it. The fallback hides even if no frame runs.
+     * Notices close at once.
      */
     private fun closeOverlay() {
         if (motion.exiting) return
-        if (composeView?.visibility != View.VISIBLE) {
+        if (screen != SessionController.Ui.OVERLAY || composeView?.visibility != View.VISIBLE) {
             hide()
             return
         }
@@ -401,7 +471,7 @@ class SnipVoiceInteractionSession(
 
     /** Back fades the overlay; a back swipe ducks its dim and border while it is in progress. */
     private fun registerBack() {
-        val dispatcher = window?.onBackInvokedDispatcher ?: return
+        val dispatcher = activity?.onBackInvokedDispatcher ?: return
         if (backDispatcher === dispatcher) return
         unregisterBack()
         dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback)
@@ -414,7 +484,6 @@ class SnipVoiceInteractionSession(
     }
 
     private fun showNotice(message: Int) {
-        clearAssist()
         titleView?.visibility = View.GONE
         noticeView?.setText(message)
         noticeView?.visibility = View.VISIBLE
@@ -435,27 +504,6 @@ class SnipVoiceInteractionSession(
         }
     }
 
-    private fun startActivityWatch(generation: Int) {
-        stopActivityWatch()
-        activityWatch.start()
-        val callback = object : VisibleActivityCallback {
-            override fun onVisible(activityInfo: VisibleActivityInfo) {
-                if (overlayApproved && generation == showGeneration && activityWatch.onVisible(activityInfo.activityId)) hide()
-            }
-            override fun onInvisible(activityId: ActivityId) {
-                if (overlayApproved && generation == showGeneration && activityWatch.onInvisible(activityId)) hide()
-            }
-        }
-        visibleActivityCallback = callback
-        registerVisibleActivityCallback(context.mainExecutor, callback)
-    }
-
-    private fun stopActivityWatch() {
-        activityWatch.stop()
-        visibleActivityCallback?.let { unregisterVisibleActivityCallback(it) }
-        visibleActivityCallback = null
-    }
-
     private fun clearViews() {
         clearAssist()
         noticeView?.text = ""
@@ -463,10 +511,23 @@ class SnipVoiceInteractionSession(
         titleView?.visibility = View.GONE
     }
 
+    /** Lets the activity go; it finishes without calling back. */
+    private fun releaseActivity() {
+        pendingLaunch = 0
+        screen = SessionController.Ui.HIDDEN
+        unregisterBack()
+        val released = activity ?: return
+        activity = null
+        rootLayout = null
+        composeView = null
+        titleView = null
+        noticeView = null
+        released.release()
+    }
+
     private fun clearOverlay() {
         ocrRunner.cancelActiveScan()
         fullScreenScanId.longValue = 0L
-        unregisterBack()
         mainHandler.removeCallbacks(exitFallback)
         rootLayout?.acceptsInput = true
         composeView?.let {
@@ -480,7 +541,7 @@ class SnipVoiceInteractionSession(
 
     private fun setSearchResultsVisible(visible: Boolean) {
         searchResultsVisible = visible
-        val activeWindow = sessionWindow ?: return
+        val activeWindow = activity?.window ?: return
         // Result pages need keyboard input; selection and notices stay above the IME.
         val flags = if (visible) 0 else FLAG_ALT_FOCUSABLE_IM
         if (activeWindow.attributes.flags and FLAG_ALT_FOCUSABLE_IM != flags) {
@@ -497,5 +558,8 @@ class SnipVoiceInteractionSession(
         private const val TAG = "SnipSession"
 
         private const val CAPTURE_FLAGS = SnipVoiceInteractionService.CAPTURE_FLAGS
+
+        // Every status bar is at least this tall.
+        private const val STATUS_BAR_SAMPLE_DP = 24
     }
 }

@@ -7,7 +7,6 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.view.Display
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -27,6 +26,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +47,8 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -116,7 +118,6 @@ internal fun OverlayScreen(
     ocrRunner: SessionOcrRunner? = null,
     fullScreenScanId: Long = 0L,
     timing: OcrTiming? = null,
-    onUserInteraction: () -> Unit = {},
     onSearchResultsVisibilityChanged: (Boolean) -> Unit = {},
     onClose: () -> Unit = onDismiss,
     emphasis: () -> Float = { 1f },
@@ -158,10 +159,7 @@ internal fun OverlayScreen(
         actionAnnouncement = pendingAnnouncement
     }
     val copiedMessage = stringResource(R.string.overlay_copied)
-    val announceCopied = {
-        onUserInteraction()
-        announce(copiedMessage)
-    }
+    val announceCopied = { announce(copiedMessage) }
     val search = rememberTextSearchSession(onHandoff = onDismiss)
     val visual = remember(sessionContext) { VisualSearchSession(sessionContext, onDismiss = onDismiss) }
     val searchResultsVisible = search.isOpen || visual.isOpen
@@ -186,10 +184,13 @@ internal fun OverlayScreen(
     val source = crop?.bitmap ?: screenshot
     val originalSize = crop?.originalSize ?: screenshot?.let { IntSize(it.width, it.height) }
 
+    // The live status bar draws over the overlay. Its strip shows the paused app beneath instead
+    // of the capture, so frozen and live status bar icons never overlap.
+    val liveStatusBar = WindowInsets.statusBars.getTop(LocalDensity.current)
     Box(
         modifier
             .fillMaxSize()
-            .background(if (source != null) Color.Black else Color.Transparent)
+            .drawBehind { if (source != null) drawRect(Color.Black, Offset(0f, liveStatusBar.toFloat())) }
             .semantics { isTraversalGroup = true },
     ) {
         if (source != null && originalSize != null) {
@@ -287,6 +288,7 @@ internal fun OverlayScreen(
                 Modifier.fillMaxSize(),
                 screenshotDescription = cropViewportDescription,
                 dimAlpha = emphasis,
+                uncoveredTop = liveStatusBar,
             ) { viewport ->
                 if (crop != null && !visual.isOpen) {
                     val codes = codeScans.codesIn(crop.region)
@@ -778,6 +780,7 @@ private fun ImageViewport(
     modifier: Modifier = Modifier,
     screenshotDescription: String? = null,
     dimAlpha: () -> Float = { 1f },
+    uncoveredTop: Int = 0,
     content: @Composable BoxScope.(CropViewport) -> Unit,
 ) {
     val image = remember(bitmap) { bitmap.asImageBitmap() }
@@ -802,14 +805,17 @@ private fun ImageViewport(
             if (bitmap.isRecycled || this.size.width <= 0f || this.size.height <= 0f) return@Canvas
             val viewport = CropViewport(imageSize, IntSize(this.size.width.roundToInt(), this.size.height.roundToInt()))
             val destination = viewport.toCanvas(imageRegion)
-            drawImage(
-                image,
-                dstOffset = IntOffset(destination.left.roundToInt(), destination.top.roundToInt()),
-                dstSize = IntSize(
-                    destination.width.roundToInt().coerceAtLeast(1),
-                    destination.height.roundToInt().coerceAtLeast(1),
-                ),
-            )
+            // The dim below still covers the strip left uncovered for the live status bar.
+            clipRect(top = uncoveredTop.toFloat()) {
+                drawImage(
+                    image,
+                    dstOffset = IntOffset(destination.left.roundToInt(), destination.top.roundToInt()),
+                    dstSize = IntSize(
+                        destination.width.roundToInt().coerceAtLeast(1),
+                        destination.height.roundToInt().coerceAtLeast(1),
+                    ),
+                )
+            }
             val minDim = minOf(this.size.width, this.size.height)
             if (minDim > 0f) {
                 val scaleX = if (this.size.width >= this.size.height) this.size.width / minDim else 1f
