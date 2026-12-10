@@ -61,9 +61,14 @@ class OverlayActivityTest {
         assertFalse(shadowOf(session).isWindowShowing)
         // The live status bar's icons match a light capture.
         assertTrue(activity.lightStatusBar())
-        // A repeated show reuses the attached activity.
+        // A repeated show reuses the attached activity. Its capture shows the overlay itself, so
+        // the overlay keeps the first one.
         session.show(InvocationRouter.bundleFor(InvocationRouter.INVOCATION_TYPE_GESTURE), SnipVoiceInteractionService.CAPTURE_FLAGS)
         assertEquals(1, shadowOf(session).assistantActivityIntents.size)
+        val overOverlay = capture()
+        session.onHandleScreenshot(overOverlay)
+        assertTrue(overOverlay.isRecycled)
+        assertFalse(screenshot.isRecycled)
     }
 
     @Test

@@ -19,7 +19,7 @@ internal class OcrTiming private constructor(
     private val engineReadyLogged = AtomicBoolean(false)
     private val firstSelectableLogged = AtomicBoolean(false)
     private val firstOcrSelectableLogged = AtomicBoolean(false)
-    private val overlayDrawnLogged = AtomicBoolean(false)
+    private val overlayPreDrawLogged = AtomicBoolean(false)
 
     fun elapsedMs(): Long = (clock() - startedAtMs).coerceAtLeast(0L)
 
@@ -43,10 +43,13 @@ internal class OcrTiming private constructor(
         logger("id=$invocationId event=overlay_attached +${elapsedMs()}ms")
     }
 
-    /** The first frame with the overlay's content; its fade-in starts here. */
-    fun logOverlayDrawn() {
-        if (overlayDrawnLogged.compareAndSet(false, true)) {
-            logger("id=$invocationId event=overlay_first_frame +${elapsedMs()}ms")
+    /**
+     * The overlay's content is about to draw for the first time. Its fade-in starts from here, so
+     * it is not visible yet; screen recordings measure when it is.
+     */
+    fun logOverlayPreDraw() {
+        if (overlayPreDrawLogged.compareAndSet(false, true)) {
+            logger("id=$invocationId event=overlay_pre_draw +${elapsedMs()}ms")
         }
     }
 

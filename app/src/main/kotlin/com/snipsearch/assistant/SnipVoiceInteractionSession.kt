@@ -82,8 +82,10 @@ class SnipVoiceInteractionSession @VisibleForTesting internal constructor(
     // none), and the screen it should show.
     private var activity: OverlayActivity? = null
     private var pendingLaunch = 0
-    private var launches = 0
     private var screen = SessionController.Ui.HIDDEN
+    // A repeated show while the overlay is up would capture the overlay itself, so it keeps the
+    // overlay and drops that show's capture and assist data.
+    private var keepOverlay = false
     // Whether the latest capture's status bar is light; null until one is measured.
     private var lightStatusBar: Boolean? = null
 
@@ -151,6 +153,7 @@ class SnipVoiceInteractionSession @VisibleForTesting internal constructor(
             ocrRunner.warmUp(timing)
         }
         val screenshotRequested = (showFlags and SHOW_WITH_SCREENSHOT) != 0
+        keepOverlay = open && activity != null && screen == SessionController.Ui.OVERLAY
         Log.i(TAG, "onShow type=$invocationType screenshotRequested=$screenshotRequested")
         val effect = controller.onShow(invocationType, screenshotRequested)
         if (effect.hideImmediately || effect.delegation != null) {
@@ -163,8 +166,9 @@ class SnipVoiceInteractionSession @VisibleForTesting internal constructor(
 
     override fun onHandleScreenshot(screenshot: Bitmap?) {
         Log.i(TAG, "onHandleScreenshot present=${screenshot != null}")
-        if (motion.exiting) {
-            // A capture for a show the user already closed must not bring the overlay back.
+        if (motion.exiting || keepOverlay) {
+            // A capture for a show the user already closed must not bring the overlay back, and
+            // one taken over the overlay shows the overlay.
             MemoryScrubber.recycle(screenshot)
             return
         }
@@ -186,6 +190,7 @@ class SnipVoiceInteractionSession @VisibleForTesting internal constructor(
     }
 
     override fun onHandleAssist(state: AssistState) {
+        if (keepOverlay) return
         val structure = state.assistStructure
         val blocked = AssistStructures.isBlocked(structure)
         if (blocked) {
@@ -249,6 +254,7 @@ class SnipVoiceInteractionSession @VisibleForTesting internal constructor(
         currentTiming = null
         fullScreenScanId.longValue = 0L
         lightStatusBar = null
+        keepOverlay = false
         clearViews()
         releaseActivity()
     }
@@ -327,6 +333,8 @@ class SnipVoiceInteractionSession @VisibleForTesting internal constructor(
             // A new task each time, so an outdated launch's task is never brought back instead.
             // Without NO_ANIMATION the new task slides up from the bottom, which neither the window
             // animation style nor overrideActivityTransition() changes; the overlay fades in itself.
+            // Recents hides an assistant task only when its base intent carries NO_HISTORY; the
+            // manifest attribute does not set it.
             startAssistantActivity(
                 Intent(context, OverlayActivity::class.java)
                     .putExtra(OverlayActivity.EXTRA_LAUNCH, launch)
@@ -420,7 +428,7 @@ class SnipVoiceInteractionSession @VisibleForTesting internal constructor(
                 }
             }
         }
-        if (timing != null) view.doOnPreDraw { timing.logOverlayDrawn() }
+        if (timing != null) view.doOnPreDraw { timing.logOverlayPreDraw() }
     }
 
     /** Pictures the way to "Use screen and app data" until the user closes it or opens settings. */
@@ -558,6 +566,9 @@ class SnipVoiceInteractionSession @VisibleForTesting internal constructor(
         private const val TAG = "SnipSession"
 
         private const val CAPTURE_FLAGS = SnipVoiceInteractionService.CAPTURE_FLAGS
+
+        // Process-wide, so an activity started by an earlier session never matches a later one.
+        private var launches = 0
 
         // Every status bar is at least this tall.
         private const val STATUS_BAR_SAMPLE_DP = 24
