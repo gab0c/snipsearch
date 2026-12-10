@@ -176,23 +176,40 @@ internal fun AmbientGlow(touched: Boolean, emphasis: () -> Float, modifier: Modi
 }
 
 /**
- * The band's own gradients for one canvas size and band depth, kept across frames: only the
- * pools' brightness changes while the light drifts.
+ * The glow's brushes, kept across frames. The band gradients depend only on the canvas size and
+ * band depth; the composed brushes also on the drift. A redraw that only changes the opacity (the
+ * fade after a touch, a back swipe) reuses them all.
  */
-internal class AmbientGlowShaders {
-    private var key: List<Float> = emptyList()
-    lateinit var top: Shader
-    lateinit var bottom: Shader
-    lateinit var left: Shader
-    lateinit var right: Shader
+internal class AmbientGlowShaders(private val color: Color = SnipColors.SnipBlueGlow) {
+    private var bandKey: List<Float> = emptyList()
+    private lateinit var top: Shader
+    private lateinit var bottom: Shader
+    private lateinit var left: Shader
+    private lateinit var right: Shader
 
     /** Corner gradients in each corner's squashed space, clockwise from the top-left. */
-    lateinit var corners: List<Shader>
+    private lateinit var corners: List<Shader>
 
-    fun update(width: Float, height: Float, bands: AmbientGlowBands, color: Color) {
-        val newKey = listOf(width, height, bands.topBottom, bands.leftRight, color.value.toFloat())
-        if (newKey == key) return
-        key = newKey
+    private var brushKey: List<Float> = emptyList()
+    private var brushes: GlowBrushes? = null
+
+    /** How many times the composed brushes have been built, for tests. */
+    var builds = 0
+        private set
+
+    fun brushes(width: Float, height: Float, bands: AmbientGlowBands, drift: Float): GlowBrushes {
+        val key = listOf(width, height, bands.topBottom, bands.leftRight, drift)
+        brushes?.let { if (key == brushKey) return it }
+        updateBands(width, height, bands)
+        brushKey = key
+        builds++
+        return composeBrushes(width, height, bands, drift).also { brushes = it }
+    }
+
+    private fun updateBands(width: Float, height: Float, bands: AmbientGlowBands) {
+        val key = listOf(width, height, bands.topBottom, bands.leftRight)
+        if (key == bandKey) return
+        bandKey = key
         val tb = bands.topBottom
         val lr = bands.leftRight
         val depths = List(GLOW_STOPS + 1) { it.toFloat() / GLOW_STOPS }
@@ -206,7 +223,62 @@ internal class AmbientGlowShaders {
         val outward = depths.map { color.copy(alpha = ambientFalloff(1f - it)) }
         corners = cornerCentres(width, height, bands).map { RadialGradientShader(it, lr, outward, depths) }
     }
+
+    /**
+     * Folds the pools' brightness along the edge into each piece's shader (a [ComposeShader] in
+     * DST_IN mode), so nothing else on the canvas is touched and no offscreen layer is needed.
+     */
+    private fun composeBrushes(w: Float, h: Float, bands: AmbientGlowBands, drift: Float): GlowBrushes {
+        val tb = bands.topBottom
+        val lr = bands.leftRight
+        val pools = ambientGlowPoolArcs(w, h, drift)
+        fun mask(arc: Float) = Color.Black.copy(alpha = ambientGlowMask(arc, pools, w, h))
+
+        // Each edge's brightness, sampled between its two corner pieces. Arcs run clockwise.
+        fun alongEdge(from: Offset, to: Offset, arcFrom: Float, arcTo: Float): Shader {
+            val stops = List(MASK_SAMPLES) { it.toFloat() / (MASK_SAMPLES - 1) }
+            return LinearGradientShader(from, to, stops.map { mask(arcFrom + (arcTo - arcFrom) * it) }, stops)
+        }
+        fun brush(band: Shader, brightness: Shader) = ShaderBrush(ComposeShader(band, brightness, android.graphics.BlendMode.DST_IN))
+
+        // Each corner's brightness turns from one band's end to the other's around the ellipse centre.
+        // Sweep positions count clockwise from 3 o'clock: 0.25 is down, 0.5 left, 0.75 up.
+        val leftTop = mask(2 * w + 2 * h - tb)
+        val topLeft = mask(lr)
+        val topRight = mask(w - lr)
+        val rightTop = mask(w + tb)
+        val rightBottom = mask(w + h - tb)
+        val bottomRight = mask(w + h + lr)
+        val bottomLeft = mask(2 * w + h - lr)
+        val leftBottom = mask(2 * w + h + tb)
+        val sweeps = listOf(
+            listOf(0f to leftTop, 0.5f to leftTop, 0.75f to topLeft, 1f to topLeft),
+            listOf(0f to rightTop, 0.75f to topRight, 1f to rightTop),
+            listOf(0f to rightBottom, 0.25f to bottomRight, 0.5f to bottomRight, 1f to rightBottom),
+            listOf(0f to bottomLeft, 0.25f to bottomLeft, 0.5f to leftBottom, 1f to leftBottom),
+        )
+        val centres = cornerCentres(w, h, bands)
+        return GlowBrushes(
+            // The bottom edge runs right to left along the perimeter, the left edge bottom to top.
+            top = brush(top, alongEdge(Offset(lr, 0f), Offset(w - lr, 0f), lr, w - lr)),
+            bottom = brush(bottom, alongEdge(Offset(w - lr, h), Offset(lr, h), w + h + lr, 2 * w + h - lr)),
+            right = brush(right, alongEdge(Offset(w, tb), Offset(w, h - tb), w + tb, w + h - tb)),
+            left = brush(left, alongEdge(Offset(0f, h - tb), Offset(0f, tb), 2 * w + h + tb, 2 * w + 2 * h - tb)),
+            corners = List(4) { i ->
+                brush(corners[i], SweepGradientShader(centres[i], sweeps[i].map { it.second }, sweeps[i].map { it.first }))
+            },
+        )
+    }
 }
+
+/** One brush per piece of the glow: the four edge bands, and the corners clockwise from the top-left. */
+internal class GlowBrushes(
+    val top: ShaderBrush,
+    val bottom: ShaderBrush,
+    val right: ShaderBrush,
+    val left: ShaderBrush,
+    val corners: List<ShaderBrush>,
+)
 
 /** Where each corner piece's ellipse is centred: the inner corner of the two bands, clockwise from the top-left. */
 private fun cornerCentres(width: Float, height: Float, bands: AmbientGlowBands) = listOf(
@@ -219,9 +291,7 @@ private fun cornerCentres(width: Float, height: Float, bands: AmbientGlowBands) 
 /**
  * Draws the glow: each edge band fades inward and each corner piece is an elliptical gradient
  * centred where the two bands end, so the contours are rounded rectangles with no bright spot
- * where bands meet. The pools' brightness along the edge is folded into each piece's own shader
- * (a [ComposeShader] in DST_IN mode), so nothing else on the canvas is touched and no offscreen
- * layer is needed. [alpha] is the band's opacity at the screen edge under a full pool.
+ * where bands meet. [alpha] is the band's opacity at the screen edge under a full pool.
  */
 internal fun DrawScope.drawAmbientGlow(bands: AmbientGlowBands, alpha: Float, drift: Float, shaders: AmbientGlowShaders) {
     val w = size.width
@@ -229,61 +299,27 @@ internal fun DrawScope.drawAmbientGlow(bands: AmbientGlowBands, alpha: Float, dr
     val tb = bands.topBottom
     val lr = bands.leftRight
     if (tb <= 0f || lr <= 0f || alpha <= 0f) return
-    shaders.update(w, h, bands, SnipColors.SnipBlueGlow)
-    val pools = ambientGlowPoolArcs(w, h, drift)
-    fun mask(arc: Float) = Color.Black.copy(alpha = ambientGlowMask(arc, pools, w, h))
-
-    // Each edge's brightness, sampled between its two corner pieces. Arcs run clockwise.
-    fun alongEdge(from: Offset, to: Offset, arcFrom: Float, arcTo: Float): Shader {
-        val stops = List(MASK_SAMPLES) { it.toFloat() / (MASK_SAMPLES - 1) }
-        return LinearGradientShader(from, to, stops.map { mask(arcFrom + (arcTo - arcFrom) * it) }, stops)
-    }
-    fun brush(band: Shader, brightness: Shader) = ShaderBrush(ComposeShader(band, brightness, android.graphics.BlendMode.DST_IN))
-
+    val brushes = shaders.brushes(w, h, bands, drift)
     val middleWidth = w - 2 * lr
     val middleHeight = h - 2 * tb
     if (middleWidth > 0f) {
-        val top = alongEdge(Offset(lr, 0f), Offset(w - lr, 0f), lr, w - lr)
-        drawRect(brush(shaders.top, top), Offset(lr, 0f), Size(middleWidth, tb), alpha)
-        // The bottom edge runs right to left along the perimeter.
-        val bottom = alongEdge(Offset(w - lr, h), Offset(lr, h), w + h + lr, 2 * w + h - lr)
-        drawRect(brush(shaders.bottom, bottom), Offset(lr, h - tb), Size(middleWidth, tb), alpha)
+        drawRect(brushes.top, Offset(lr, 0f), Size(middleWidth, tb), alpha)
+        drawRect(brushes.bottom, Offset(lr, h - tb), Size(middleWidth, tb), alpha)
     }
     if (middleHeight > 0f) {
-        val right = alongEdge(Offset(w, tb), Offset(w, h - tb), w + tb, w + h - tb)
-        drawRect(brush(shaders.right, right), Offset(w - lr, tb), Size(lr, middleHeight), alpha)
-        // The left edge runs bottom to top along the perimeter.
-        val left = alongEdge(Offset(0f, h - tb), Offset(0f, tb), 2 * w + h + tb, 2 * w + 2 * h - tb)
-        drawRect(brush(shaders.left, left), Offset(0f, tb), Size(lr, middleHeight), alpha)
+        drawRect(brushes.right, Offset(w - lr, tb), Size(lr, middleHeight), alpha)
+        drawRect(brushes.left, Offset(0f, tb), Size(lr, middleHeight), alpha)
     }
-
-    // Each corner's brightness turns from one band's end to the other's around the ellipse centre.
-    // Sweep positions count clockwise from 3 o'clock: 0.25 is down, 0.5 left, 0.75 up.
-    val leftTop = mask(2 * w + 2 * h - tb)
-    val topLeft = mask(lr)
-    val topRight = mask(w - lr)
-    val rightTop = mask(w + tb)
-    val rightBottom = mask(w + h - tb)
-    val bottomRight = mask(w + h + lr)
-    val bottomLeft = mask(2 * w + h - lr)
-    val leftBottom = mask(2 * w + h + tb)
     val centres = cornerCentres(w, h, bands)
-    val sweeps = listOf(
-        listOf(0f to leftTop, 0.5f to leftTop, 0.75f to topLeft, 1f to topLeft),
-        listOf(0f to rightTop, 0.75f to topRight, 1f to rightTop),
-        listOf(0f to rightBottom, 0.25f to bottomRight, 0.5f to bottomRight, 1f to rightBottom),
-        listOf(0f to bottomLeft, 0.25f to bottomLeft, 0.5f to leftBottom, 1f to leftBottom),
-    )
     val squash = tb / lr
     for (i in 0..3) {
         val centre = centres[i]
-        val sweep = SweepGradientShader(centre, sweeps[i].map { it.second }, sweeps[i].map { it.first })
         val cornerX = if (i == 0 || i == 3) 0f else w - lr
         val cornerY = if (i < 2) 0f else h - tb
         scale(scaleX = 1f, scaleY = squash, pivot = centre) {
             // In the squashed space the corner box is lr square, with its inner corner at centre.
             val top = centre.y - (centre.y - cornerY) / squash
-            drawRect(brush(shaders.corners[i], sweep), Offset(cornerX, top), Size(lr, lr), alpha)
+            drawRect(brushes.corners[i], Offset(cornerX, top), Size(lr, lr), alpha)
         }
     }
 }
