@@ -7,6 +7,9 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
@@ -16,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.unit.IntSize
@@ -41,6 +45,7 @@ import kotlin.math.roundToInt
 @LooperMode(LooperMode.Mode.PAUSED)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AdjustableCropBoxGestureTest {
+    private var unclaimedDowns = 0
     private class Mounted(
         val view: View,
         val viewport: CropViewport,
@@ -58,8 +63,12 @@ class AdjustableCropBoxGestureTest {
     private fun descendants(view: View): List<View> = listOf(view) +
         if (view is ViewGroup) (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
 
-    /** Mounts a crop box over a letterboxed image, with the box given in canvas dp. */
-    private fun mount(image: IntSize, boxDp: (Float) -> PixelRegion): Mounted {
+    /**
+     * Mounts a crop box over a letterboxed image, with the box given in canvas dp. With [layered],
+     * the box's gestures run first in a text layer's modifier chain, as in the overlay, and
+     * [unclaimedDowns] counts the touches they leave to that layer.
+     */
+    private fun mount(image: IntSize, layered: Boolean = false, boxDp: (Float) -> PixelRegion): Mounted {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
         val activity = controller.get()
         val density = activity.resources.displayMetrics.density
@@ -72,7 +81,16 @@ class AdjustableCropBoxGestureTest {
                 // As in ImageViewport, the viewport is remembered per size so the gesture is not restarted.
                 val viewport = remember(canvas) { CropViewport(image, canvas) }
                 if (canvas != IntSize.Zero && current != null) {
-                    AdjustableCropBox(current, viewport, { region = it; changes++ }, Modifier.fillMaxSize())
+                    if (layered) {
+                        AdjustableCropBox(current, viewport, {}, Modifier.fillMaxSize(), handleGestures = false)
+                        Canvas(
+                            Modifier.fillMaxSize()
+                                .pointerInput(Unit) { awaitEachGesture { awaitFirstDown(); unclaimedDowns++ } }
+                                .then(rememberCropBoxGestures(current, viewport) { region = it; changes++ }),
+                        ) {}
+                    } else {
+                        AdjustableCropBox(current, viewport, { region = it; changes++ }, Modifier.fillMaxSize())
+                    }
                 }
             }
         }
@@ -172,6 +190,34 @@ class AdjustableCropBoxGestureTest {
         tapsAndOutsideDragsLeaveTheSelectionUnchanged()
         visualSearchCopiesThePixelsOfTheMovedSelection()
         secondFingerTakingOverBeforeOrAfterSlopContinuesWithoutAJump()
+        theBoxClaimsItsOwnTouchesAndLeavesTheRestToTheLayerBelow()
+    }
+
+    private fun theBoxClaimsItsOwnTouchesAndLeavesTheRestToTheLayerBelow() {
+        unclaimedDowns = 0
+        val m = mount(IntSize(200, 300), layered = true) { px ->
+            PixelRegion((40 * px).roundToInt(), (60 * px).roundToInt(), (160 * px).roundToInt(), (180 * px).roundToInt())
+        }
+        try {
+            val d = m.density
+            val original = m.region()
+            val box = m.viewport.toCanvas(original)
+            // Moving the box and pulling a corner are the box's; neither reaches the layer below.
+            drag(m, box.center, listOf(box.center + Offset(20 * d, 0f)))
+            val moved = m.region()
+            assertNotEquals(original, moved)
+            val corner = m.viewport.toCanvas(moved).let { Offset(it.right, it.bottom) }
+            drag(m, corner, listOf(corner + Offset(40 * d, 40 * d)))
+            assertNotEquals(moved, m.region())
+            assertEquals(0, unclaimedDowns)
+            // A tap and a stroke away from the box go to the layer below and leave the box alone.
+            val kept = m.region()
+            val away = Offset(m.viewport.toCanvas(kept).left - 60 * d, m.viewport.toCanvas(kept).bottom + 80 * d)
+            drag(m, away)
+            drag(m, away, listOf(away + Offset(0f, 40 * d)))
+            assertEquals(2, unclaimedDowns)
+            assertEquals(kept, m.region())
+        } finally { m.close() }
     }
 
     private fun interiorDragMovesWithExactFingerOffsetReversesAndClampsWithoutDrift() {

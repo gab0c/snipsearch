@@ -37,6 +37,9 @@ import com.snipsearch.extraction.PixelRegion
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+/** How far outside the box a corner's touch target reaches. */
+internal const val CROP_HANDLE_REACH_DP = 32f
+
 /** Centered 70% default crop region for accessibility actions that enter crop mode without drawing. */
 internal fun defaultCropRegion(image: IntSize): PixelRegion {
     val left = (image.width * 15 / 100).coerceIn(0, (image.width - 1).coerceAtLeast(0))
@@ -46,12 +49,59 @@ internal fun defaultCropRegion(image: IntSize): PixelRegion {
     return PixelRegion(left, top, right, bottom)
 }
 
+/**
+ * Drags that move the box or resize it from a corner. A touch that hits neither is left
+ * unconsumed for whatever handles the rest of the screen; one that does is consumed on down.
+ */
+@Composable
+internal fun rememberCropBoxGestures(
+    region: PixelRegion,
+    viewport: CropViewport,
+    onChange: (PixelRegion) -> Unit,
+): Modifier {
+    val currentRegion by rememberUpdatedState(region)
+    val update by rememberUpdatedState(onChange)
+    return Modifier.pointerInput(viewport) {
+        val hitRadius = CROP_HANDLE_REACH_DP.dp.toPx()
+        val minExtent = (24.dp.toPx() / viewport.scale).roundToInt().coerceAtLeast(1)
+        awaitEachGesture {
+            val down = awaitFirstDown()
+            val initial = currentRegion
+            val target = cropDragTarget(viewport.toCanvas(initial), down.position, hitRadius)
+                ?: return@awaitEachGesture
+            down.consume()
+            var movement = Offset.Zero
+            val dragStart = awaitTouchSlopOrCancellation(down.id) { change, overSlop ->
+                // A moved box follows the whole displacement, so the finger keeps its exact offset;
+                // later steps accumulate per-pointer changes, which keeps pointer handoff working.
+                // After a handoff before slop, positions belong to another finger: use its own delta.
+                movement = if (target == CropDrag.Move && change.id == down.id) change.position - down.position else overSlop
+                change.consume()
+            } ?: return@awaitEachGesture
+            // Every step is measured from the original box, so the pointer keeps its offset.
+            update(target.apply(initial, movement / viewport.scale, viewport.image, minExtent))
+            drag(dragStart.id) { change ->
+                movement += change.positionChange()
+                change.consume()
+                update(target.apply(initial, movement / viewport.scale, viewport.image, minExtent))
+            }
+        }
+    }
+}
+
+/**
+ * The selected image area: a scrim around it, a white border and corner handles, with screen
+ * reader nodes that move and resize it. With [handleGestures] off, the caller handles touches,
+ * usually through [rememberCropBoxGestures]. [onClear] adds an action that ends the selection.
+ */
 @Composable
 internal fun AdjustableCropBox(
     region: PixelRegion,
     viewport: CropViewport,
     onChange: (PixelRegion) -> Unit,
     modifier: Modifier = Modifier,
+    handleGestures: Boolean = true,
+    onClear: (() -> Unit)? = null,
 ) {
     val rect = viewport.toCanvas(region)
     val currentRegion by rememberUpdatedState(region)
@@ -65,33 +115,10 @@ internal fun AdjustableCropBox(
     val moveRightLabel = stringResource(R.string.overlay_crop_move_right)
     val moveUpLabel = stringResource(R.string.overlay_crop_move_up)
     val moveDownLabel = stringResource(R.string.overlay_crop_move_down)
+    val clearLabel = stringResource(R.string.overlay_clear_image_selection)
 
     Box(modifier.semantics { isTraversalGroup = true }) {
-        Canvas(Modifier.fillMaxSize().pointerInput(viewport) {
-            val hitRadius = 32.dp.toPx()
-            val minExtent = (24.dp.toPx() / viewport.scale).roundToInt().coerceAtLeast(1)
-            awaitEachGesture {
-                val down = awaitFirstDown()
-                val initial = currentRegion
-                val target = cropDragTarget(viewport.toCanvas(initial), down.position, hitRadius)
-                    ?: return@awaitEachGesture
-                var movement = Offset.Zero
-                val dragStart = awaitTouchSlopOrCancellation(down.id) { change, overSlop ->
-                    // A moved box follows the whole displacement, so the finger keeps its exact offset;
-                    // later steps accumulate per-pointer changes, which keeps pointer handoff working.
-                    // After a handoff before slop, positions belong to another finger: use its own delta.
-                    movement = if (target == CropDrag.Move && change.id == down.id) change.position - down.position else overSlop
-                    change.consume()
-                } ?: return@awaitEachGesture
-                // Every step is measured from the original box, so the pointer keeps its offset.
-                update(target.apply(initial, movement / viewport.scale, viewport.image, minExtent))
-                drag(dragStart.id) { change ->
-                    movement += change.positionChange()
-                    change.consume()
-                    update(target.apply(initial, movement / viewport.scale, viewport.image, minExtent))
-                }
-            }
-        }) {
+        Canvas(Modifier.fillMaxSize().then(if (handleGestures) rememberCropBoxGestures(region, viewport, onChange) else Modifier)) {
             val scrim = Color.Black.copy(alpha = 0.55f)
             drawRect(scrim, size = Size(size.width, rect.top.coerceAtLeast(0f)))
             drawRect(scrim, Offset(0f, rect.bottom), Size(size.width, (size.height - rect.bottom).coerceAtLeast(0f)))
@@ -126,11 +153,12 @@ internal fun AdjustableCropBox(
                 .size(with(density) { boxWidthPx.toDp() }, with(density) { boxHeightPx.toDp() })
                 .semantics {
                     contentDescription = boxDescription
-                    customActions = listOf(
+                    customActions = listOfNotNull(
                         CustomAccessibilityAction(moveLeftLabel) { nudgeBox(Offset(-nudgeStep, 0f)) },
                         CustomAccessibilityAction(moveRightLabel) { nudgeBox(Offset(nudgeStep, 0f)) },
                         CustomAccessibilityAction(moveUpLabel) { nudgeBox(Offset(0f, -nudgeStep)) },
                         CustomAccessibilityAction(moveDownLabel) { nudgeBox(Offset(0f, nudgeStep)) },
+                        onClear?.let { clear -> CustomAccessibilityAction(clearLabel) { clear(); true } },
                     )
                 },
         )

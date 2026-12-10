@@ -400,4 +400,23 @@ class GestureIntentClassifierTest {
         val replayed = classify(textStroke, words)
         assertTrue(replayed is GestureIntent.TextSelection)
     }
+
+    @Test fun aTapAwayFromTextSuggestsASquareCentredOnTheTap() {
+        val viewport = CropViewport(IntSize(1080, 2340), IntSize(1080, 2340))
+        val density = 2.5f
+        val side = (TAP_SQUARE_DP * density).toInt()
+        val middle = tapSquare(viewport, Offset(540f, 1200f), density)
+        assertEquals(side, middle.width)
+        assertEquals(side, middle.height)
+        assertEquals(540, (middle.left + middle.right) / 2)
+        assertEquals(1200, (middle.top + middle.bottom) / 2)
+        // At a corner the square keeps its size and moves inside the image.
+        val corner = tapSquare(viewport, Offset(5f, 2335f), density)
+        assertEquals(0, corner.left)
+        assertEquals(2340, corner.bottom)
+        assertEquals(side, corner.width)
+        // A scaled screenshot keeps the square's size on screen.
+        val half = CropViewport(IntSize(540, 1170), IntSize(1080, 2340))
+        assertEquals(side / 2f, tapSquare(half, Offset(540f, 1200f), density).width.toFloat(), 1f)
+    }
 }
