@@ -13,6 +13,7 @@ import android.service.voice.VoiceInteractionSession
 import android.util.Log
 import android.view.Display
 import android.view.View
+import android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
 import android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
 import android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
 import android.widget.TextView
@@ -559,6 +560,12 @@ class SnipVoiceInteractionSession @VisibleForTesting internal constructor(
         if (activeWindow.attributes.flags and FLAG_ALT_FOCUSABLE_IM != flags) {
             activeWindow.setFlags(flags, FLAG_ALT_FOCUSABLE_IM)
         }
+        // The results sheet runs under the navigation bar, so its buttons follow the sheet's theme.
+        val lightSheet = visible && !context.resources.configuration.isNightModeActive
+        activeWindow.insetsController?.setSystemBarsAppearance(
+            if (lightSheet) APPEARANCE_LIGHT_NAVIGATION_BARS else 0,
+            APPEARANCE_LIGHT_NAVIGATION_BARS,
+        )
     }
 
     private fun clearAssist() {
