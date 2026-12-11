@@ -21,14 +21,11 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
 import com.snipsearch.R
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.viewinterop.AndroidView
 import com.snipsearch.search.ProviderResult
 import com.snipsearch.search.SearchProviderConfig
 import com.snipsearch.search.SearchQueryBuilder
@@ -363,6 +360,7 @@ private fun hasNetwork(context: Context): Boolean {
     val context = LocalContext.current
     val host = remember(session, context) { ResultsSheet(context, session, onDismiss) }
     val colors = MaterialTheme.colorScheme
-    AndroidView(factory = { host }, modifier = modifier.fillMaxSize().safeDrawingPadding(),
-        update = { it.updateContent(colors.surface.toArgb(), colors.onSurface.toArgb(), colors.primary.toArgb()) })
+    ResultsSheetPane(host, colors.surface, modifier) {
+        it.updateContent(colors.surface.toArgb(), colors.onSurface.toArgb(), colors.primary.toArgb())
+    }
 }

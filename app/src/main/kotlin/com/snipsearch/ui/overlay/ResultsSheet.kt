@@ -18,6 +18,26 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.exclude
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.viewinterop.AndroidView
 import com.snipsearch.R
 import kotlin.math.abs
 import kotlin.math.max
@@ -371,5 +391,43 @@ private fun TextSearchSession.asSheetSession(): ResultsSheetSession {
         override fun canScrollPageUp() = text.canScrollPageUp()
         override fun renderInto(parent: ViewGroup, fallback: View) = text.renderInto(parent, fallback)
         override fun close() = text.close()
+    }
+}
+
+/**
+ * Hosts [sheet] below the status bar and above the keyboard. Its surface runs under the
+ * navigation bar while its content stays above it, so the edge glow beneath never shows in a
+ * strip cut off by the sheet.
+ */
+@Composable
+internal fun ResultsSheetPane(
+    sheet: ResultsSheet,
+    surface: Color,
+    modifier: Modifier = Modifier,
+    update: (ResultsSheet) -> Unit,
+) {
+    Column(
+        modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+            .windowInsetsPadding(WindowInsets.ime),
+    ) {
+        AndroidView(factory = { sheet }, modifier = Modifier.fillMaxWidth().weight(1f), update = update)
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .windowInsetsBottomHeight(WindowInsets.safeDrawing.exclude(WindowInsets.ime))
+                .background(surface)
+                // Part of the sheet: a touch here must not reach the screenshot beneath.
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false).consume()
+                        do {
+                            val event = awaitPointerEvent()
+                            event.changes.forEach { it.consume() }
+                        } while (event.changes.any { it.pressed })
+                    }
+                },
+        )
     }
 }

@@ -43,10 +43,10 @@ internal fun VisualSearchPane(session: VisualSearchSession, modifier: Modifier =
         }
         visualResultsSheet(context, session, body, back)
     }
-    AndroidView(factory = { host }, modifier = modifier.fillMaxSize().safeDrawingPadding(), update = {
+    ResultsSheetPane(host, colors.surface, modifier) {
         back.setTextColor(colors.primary.toArgb())
         it.updateContent(colors.surface.toArgb(), colors.onSurface.toArgb(), colors.primary.toArgb())
-    })
+    }
 }
 
 /** The shared results sheet for an image search, fully expanded from the start. */
