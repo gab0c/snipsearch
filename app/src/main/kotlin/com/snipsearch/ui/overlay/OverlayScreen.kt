@@ -648,10 +648,9 @@ internal fun BoxScope.TextSelection(
         val availableWidth = with(density) { (viewport.canvas.width - anchor.x - inset).coerceAtLeast(primaryWidth.toFloat()).toDp() }
         SelectionActionsBubble(
             entities = entities,
-            onSearch = { search.submit(selected) },
+            onSearch = { searchSelection(selected, search::submit) },
             onCopy = {
-                val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
-                clipboard?.setPrimaryClip(android.content.ClipData.newPlainText(clipLabel, selected))
+                copySelection(context, clipLabel, selected)
                 onCopied()
             },
             onExternalAction = onDismiss,
