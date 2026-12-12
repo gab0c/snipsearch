@@ -4,6 +4,10 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
+import android.provider.Settings
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +21,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -24,6 +32,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
@@ -128,6 +137,10 @@ internal fun ScreenCodeLinkLayer(
     onCopied: () -> Unit = {},
 ) {
     if (codes.isEmpty()) return
+    val context = LocalContext.current
+    val animate = remember(context) {
+        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) != 0f
+    }
     val density = LocalDensity.current
     val insets = WindowInsets.safeDrawing
     val layoutDirection = LocalLayoutDirection.current
@@ -136,7 +149,11 @@ internal fun ScreenCodeLinkLayer(
     // Keep chips clear of system bars and the session's top Close and Search controls.
     val topClearance = with(density) { 60.dp.roundToPx() }
     Layout(
-        content = { codes.forEach { CodeChip(it, onExternalAction, onCopied) } },
+        content = {
+            FadingCodeChips(codes, animate) { code, fade ->
+                CodeChip(code, onExternalAction, onCopied, Modifier.graphicsLayer { alpha = fade.value })
+            }
+        },
         modifier = modifier.semantics { isTraversalGroup = true },
     ) { measurables, constraints ->
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
@@ -158,11 +175,33 @@ internal fun ScreenCodeLinkLayer(
     }
 }
 
+/**
+ * Scan passes append results and a crop can filter or reorder them. Keep the fade with the
+ * printed symbol (including its bounds), even for repeated payloads. Read opacity at draw time.
+ */
 @Composable
-internal fun CodeChip(
+internal fun FadingCodeChips(
+    codes: List<ScreenCode>,
+    animate: Boolean,
+    chip: @Composable (ScreenCode, State<Float>) -> Unit,
+) {
+    codes.forEach { code ->
+        key(code) {
+            val fade = remember { Animatable(if (animate) 0f else 1f) }
+            LaunchedEffect(Unit) {
+                if (animate) fade.animateTo(1f, tween(140, easing = LinearOutSlowInEasing))
+            }
+            chip(code, fade.asState())
+        }
+    }
+}
+
+@Composable
+private fun CodeChip(
     code: ScreenCode,
     onExternalAction: () -> Unit,
-    onCopied: () -> Unit = {},
+    onCopied: () -> Unit,
+    modifier: Modifier,
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -193,7 +232,7 @@ internal fun CodeChip(
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         contentColor = MaterialTheme.colorScheme.primary,
         shadowElevation = 6.dp,
-        modifier = Modifier
+        modifier = modifier
             .widthIn(min = 48.dp, max = 280.dp)
             .heightIn(min = 48.dp)
             // Clip first so the press ripple follows the pill.

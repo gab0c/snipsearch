@@ -1,13 +1,18 @@
 package com.snipsearch.ui.overlay
 
+import android.graphics.PathMeasure
+import android.graphics.RectF
 import android.provider.Settings
+import android.view.DisplayShape
 import android.view.RoundedCorner
 import android.view.View
+import android.view.ViewTreeObserver
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -17,10 +22,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.graphics.asAndroidPath
+import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -30,10 +35,12 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.snipsearch.ui.theme.SnipColors
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.min
@@ -151,55 +158,39 @@ internal fun BorderGlow(loading: Boolean, modifier: Modifier = Modifier, widthFa
     val layers = remember { glowLayers(GLOW_LAYER_COUNT, GLOW_EXTENT_DP, GLOW_PEAK_ALPHA) }
     val tracePath = remember { Path() }
     var layoutSize by remember { mutableStateOf(IntSize.Zero) }
-    var radii by remember { mutableStateOf(CornerRadii.None) }
+    var geometry by remember { mutableStateOf<DisplayGeometry?>(null) }
 
-    LaunchedEffect(view, layoutSize) {
-        if (layoutSize.width > 0 && layoutSize.height > 0 && radii == CornerRadii.None) {
-            withFrameNanos { }
-            val updated = readDisplayCornerRadii(view)
-            if (updated != radii) radii = updated
+    // The overlay fills the host view. Recheck after layout, including when insets arrive
+    // piecemeal without a size change. Leave Compose's own insets listener untouched.
+    DisposableEffect(view) {
+        val observer = view.viewTreeObserver
+        val refresh = ViewTreeObserver.OnGlobalLayoutListener {
+            geometry = readDisplayGeometry(view, layoutSize)
+        }
+        observer.addOnGlobalLayoutListener(refresh)
+        onDispose {
+            if (observer.isAlive) observer.removeOnGlobalLayoutListener(refresh)
         }
     }
 
-    val outline = remember(layoutSize, radii) {
-        if (layoutSize.width <= 0 || layoutSize.height <= 0) {
-            null
-        } else {
-            RoundedPerimeter(
-                layoutSize.width.toFloat(),
-                layoutSize.height.toFloat(),
-                radii.topLeft,
-                radii.topRight,
-                radii.bottomRight,
-                radii.bottomLeft,
+    val outline = remember(layoutSize, geometry) {
+        val screen = geometry ?: return@remember null
+        if (layoutSize.width <= 0 || layoutSize.height <= 0) return@remember null
+        val radii = screen.radii
+        screen.shape?.path?.let { displayPerimeter(it, screen.origin, layoutSize) }
+            ?: RoundedPerimeter(
+                layoutSize.width.toFloat(), layoutSize.height.toFloat(),
+                radii.topLeft, radii.topRight, radii.bottomRight, radii.bottomLeft,
             )
-        }
     }
-    val borderPath = remember(outline) {
-        outline?.let {
-            Path().apply {
-                addRoundRect(
-                    RoundRect(
-                        0f,
-                        0f,
-                        it.width,
-                        it.height,
-                        CornerRadius(it.topLeft),
-                        CornerRadius(it.topRight),
-                        CornerRadius(it.bottomRight),
-                        CornerRadius(it.bottomLeft),
-                    ),
-                )
-            }
-        }
-    }
+    val borderPath = remember(outline) { outline?.closedPath() }
 
     Canvas(
         modifier
             .graphicsLayer { alpha = entrance.value; clip = true }
             .onSizeChanged {
                 layoutSize = it
-                radii = readDisplayCornerRadii(view)
+                geometry = readDisplayGeometry(view, it)
             },
     ) {
         val perimeter = outline ?: return@Canvas
@@ -274,7 +265,7 @@ private fun DrawScope.drawGlowStack(path: Path, layers: List<GlowLayer>, alpha: 
 }
 
 private fun DrawScope.drawGlowTrace(
-    outline: RoundedPerimeter,
+    outline: GlowPerimeter,
     layers: List<GlowLayer>,
     headLap: Float,
     drawnAtFreeze: Float,
@@ -323,14 +314,59 @@ internal data class CornerRadii(
     }
 }
 
-private fun readDisplayCornerRadii(view: View): CornerRadii {
-    val insets = view.rootWindowInsets ?: return CornerRadii.None
-    fun radius(position: Int) = insets.getRoundedCorner(position)?.radius?.toFloat() ?: 0f
+private data class DisplayGeometry(val shape: DisplayShape?, val origin: IntOffset, val radii: CornerRadii)
+
+private fun readDisplayGeometry(view: View, size: IntSize): DisplayGeometry {
+    val insets = view.rootWindowInsets
+    val display = view.display
+    val location = IntArray(2)
+    view.getLocationInWindow(location)
+    val windowOrigin = IntOffset(location[0], location[1])
+    view.getLocationOnScreen(location)
+    val screenOrigin = IntOffset(location[0], location[1])
+    val radii = resolveCornerRadii(
+        size, windowOrigin, screenOrigin,
+        windowCorner = { insets?.getRoundedCorner(it) },
+        displayCorner = { display?.getRoundedCorner(it) },
+    )
+    val windowShape = insets?.displayShape
+    return if (windowShape != null) DisplayGeometry(windowShape, windowOrigin, radii)
+        else DisplayGeometry(display?.shape, screenOrigin, radii)
+}
+
+/**
+ * Insets report window coordinates and can omit individual corners. Fall back to the same
+ * physical corner in screen coordinates, never to a neighbouring corner or a fixed phone radius.
+ * An edge already inside the corner's centre (e.g. a split window) stays square.
+ */
+internal fun resolveCornerRadii(
+    size: IntSize,
+    windowOrigin: IntOffset,
+    screenOrigin: IntOffset,
+    windowCorner: (Int) -> RoundedCorner?,
+    displayCorner: (Int) -> RoundedCorner?,
+): CornerRadii {
+    fun radius(position: Int, left: Boolean, top: Boolean): Float {
+        fun local(corner: RoundedCorner?, origin: IntOffset): Float? {
+            if (corner == null || corner.radius <= 0) return null
+            val center = corner.center
+            val x = center.x - origin.x
+            val y = center.y - origin.y
+            val dx = if (left) x else size.width - x
+            val dy = if (top) y else size.height - y
+            if (dx !in 1..size.width || dy !in 1..size.height) return null
+            // Clamp a partially visible corner to the available run on both edges.
+            return minOf(corner.radius, dx, dy).toFloat()
+        }
+        return local(windowCorner(position), windowOrigin)
+            ?: local(displayCorner(position), screenOrigin)
+            ?: 0f
+    }
     return CornerRadii(
-        radius(RoundedCorner.POSITION_TOP_LEFT),
-        radius(RoundedCorner.POSITION_TOP_RIGHT),
-        radius(RoundedCorner.POSITION_BOTTOM_RIGHT),
-        radius(RoundedCorner.POSITION_BOTTOM_LEFT),
+        radius(RoundedCorner.POSITION_TOP_LEFT, left = true, top = true),
+        radius(RoundedCorner.POSITION_TOP_RIGHT, left = false, top = true),
+        radius(RoundedCorner.POSITION_BOTTOM_RIGHT, left = false, top = false),
+        radius(RoundedCorner.POSITION_BOTTOM_LEFT, left = true, top = false),
     )
 }
 
@@ -438,6 +474,88 @@ internal fun easedSegmentProgress(f: Float, k: Float = COMET_SLOWDOWN): Float =
 /** Derivative of [easedSegmentProgress], relative to the mean speed. */
 internal fun segmentSpeed(f: Float, k: Float = COMET_SLOWDOWN): Float = 1f - k * cos(2f * PI.toFloat() * f)
 
+internal abstract class GlowPerimeter {
+    abstract val length: Float
+    protected abstract val cornerMids: FloatArray
+    abstract fun closedPath(): Path
+    abstract fun appendSegment(path: Path, startDistance: Float, endDistance: Float)
+
+    /**
+     * Distance travelled at [lap] (0..1) of a lap that is split into four segments between the
+     * middles of consecutive corner arcs. Each segment takes time proportional to its length,
+     * so the mean speed is uniform. Within a segment the eased progress makes the head slowest
+     * at the corners and fastest mid-edge. The result is relative to the start of the path
+     * and may be negative before the first segment boundary, so callers wrap it.
+     */
+    fun distanceAtLap(lap: Float, k: Float = COMET_SLOWDOWN): Float {
+        if (length <= 0f) return 0f
+        val u = wrap01(lap)
+        var elapsed = 0f
+        for (i in 0 until 4) {
+            val from = cornerMids[i]
+            val to = if (i == 3) cornerMids[0] + length else cornerMids[i + 1]
+            val segment = to - from
+            val share = segment / length
+            if (u < elapsed + share || i == 3) {
+                val f = if (share > 0f) ((u - elapsed) / share).coerceIn(0f, 1f) else 0f
+                return from + segment * easedSegmentProgress(f, k)
+            }
+            elapsed += share
+        }
+        return cornerMids[0]
+    }
+}
+
+/**
+ * An OEM can describe the actual bezel with a path, including corners that are not circular.
+ * Reject rectangular placeholders, partial windows and disconnected contours. Never offset
+ * the framework's own cached path. All measuring is done once per geometry change.
+ */
+internal fun displayPerimeter(
+    reported: android.graphics.Path,
+    origin: IntOffset,
+    size: IntSize,
+): GlowPerimeter? {
+    if (reported.isEmpty || reported.isRect(null)) return null
+    val local = android.graphics.Path(reported).apply { offset(-origin.x.toFloat(), -origin.y.toFloat()) }
+    val bounds = RectF()
+    local.computeBounds(bounds)
+    if (abs(bounds.left) > 1f || abs(bounds.top) > 1f ||
+        abs(bounds.right - size.width) > 1f || abs(bounds.bottom - size.height) > 1f
+    ) return null
+    val measure = PathMeasure(local, false)
+    if (!measure.isClosed || measure.length <= 0f || measure.nextContour()) return null
+    measure.setPath(local, false)
+
+    // Find the four slow points in the manufacturer's traversal order. Only timing uses
+    // this approximation. Both the animated segments and steady glow use the original curves.
+    val samples = local.approximate(0.5f)
+    val corners = FloatArray(4) { i ->
+        val x = if (i < 2) 0f else size.width.toFloat()
+        val y = if (i % 2 == 0) 0f else size.height.toFloat()
+        val nearest = (samples.indices step 3).minBy { at ->
+            val dx = samples[at + 1] - x
+            val dy = samples[at + 2] - y
+            dx * dx + dy * dy
+        }
+        samples[nearest] * measure.length
+    }
+    corners.sort()
+    val outline = local.asComposePath()
+    return object : GlowPerimeter() {
+        override val length = measure.length
+        override val cornerMids = corners
+        override fun closedPath() = outline
+        override fun appendSegment(path: Path, startDistance: Float, endDistance: Float) {
+            if (endDistance <= startDistance) return
+            val start = startDistance - floor(startDistance / length) * length
+            val end = start + min(endDistance - startDistance, length)
+            measure.getSegment(start, min(end, length), path.asAndroidPath(), true)
+            if (end > length) measure.getSegment(0f, end - length, path.asAndroidPath(), false)
+        }
+    }
+}
+
 /**
  * Clockwise rounded-rectangle outline starting at the left end of the top edge. Distances wrap
  * around [length]. Radii are clamped so adjacent corners fit on each side.
@@ -449,7 +567,7 @@ internal class RoundedPerimeter(
     topRight: Float,
     bottomRight: Float,
     bottomLeft: Float,
-) {
+) : GlowPerimeter() {
     private val limit = min(width, height) / 2f
     val topLeft = topLeft.coerceIn(0f, limit)
     val topRight = topRight.coerceIn(0f, limit)
@@ -467,10 +585,10 @@ internal class RoundedPerimeter(
     )
 
     private val pieces: List<Piece>
-    val length: Float
+    override val length: Float
 
     /** Distance of the middle of each corner arc: top-left (as a negative distance), top-right, bottom-right, bottom-left. */
-    private val cornerMids: FloatArray
+    override val cornerMids: FloatArray
 
     init {
         val list = ArrayList<Piece>(8)
@@ -520,8 +638,14 @@ internal class RoundedPerimeter(
         }
     }
 
+    /** Use the same arcs and edges for the settled glow as for the moving traces. */
+    override fun closedPath() = Path().apply {
+        appendSegment(this, 0f, length)
+        close()
+    }
+
     /** Appends the clockwise perimeter sub-path from [startDistance] to [endDistance] onto [path]. */
-    fun appendSegment(path: Path, startDistance: Float, endDistance: Float) {
+    override fun appendSegment(path: Path, startDistance: Float, endDistance: Float) {
         if (length <= 0f || endDistance <= startDistance) return
         var remaining = min(endDistance - startDistance, length)
         val startPt = pointAt(startDistance)
@@ -576,31 +700,6 @@ internal class RoundedPerimeter(
         }
     }
 
-    /**
-     * Distance travelled at [lap] (0..1) of a lap that is split into four segments between the
-     * middles of consecutive corner arcs. Each segment takes time proportional to its length,
-     * so the mean speed is uniform. Within a segment the eased progress makes the head slowest
-     * at the corners and fastest mid-edge. The result is relative to the start of the top edge
-     * and may be negative before the first segment boundary, so callers wrap it.
-     */
-    fun distanceAtLap(lap: Float, k: Float = COMET_SLOWDOWN): Float {
-        if (length <= 0f) return 0f
-        val u = wrap01(lap)
-        var elapsed = 0f
-        for (i in 0 until 4) {
-            val from = cornerMids[i]
-            val to = if (i == 3) cornerMids[0] + length else cornerMids[i + 1]
-            val segment = to - from
-            val share = segment / length
-            if (u < elapsed + share || i == 3) {
-                val f = if (share > 0f) ((u - elapsed) / share).coerceIn(0f, 1f) else 0f
-                return from + segment * easedSegmentProgress(f, k)
-            }
-            elapsed += share
-        }
-        return cornerMids[0]
-    }
-
     /** Position of the leading edge at [lap]. */
     fun cometPoint(lap: Float, k: Float = COMET_SLOWDOWN): Offset = pointAt(distanceAtLap(lap, k))
 }
@@ -611,7 +710,7 @@ internal class RoundedPerimeter(
  * adjacent entries always form valid `[distances[i + 1], distances[i]]` spans.
  */
 internal fun traceSegmentDistances(
-    path: RoundedPerimeter,
+    path: GlowPerimeter,
     headLap: Float,
     tailLapSpan: Float,
     samples: Int,
