@@ -6,6 +6,8 @@ import android.icu.text.Bidi
 import android.graphics.Paint
 import android.graphics.Rect
 import android.view.Display
+import android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -52,13 +54,15 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
@@ -199,6 +203,7 @@ internal fun OverlayScreen(
     }
 
     val crop = locked
+    if (crop != null) BlurBehindLockedCrop()
     val source = crop?.bitmap ?: screenshot
     val originalSize = crop?.originalSize ?: screenshot?.let { IntSize(it.width, it.height) }
     // The first touch anywhere ducks the ambient glow out for the rest of this overlay.
@@ -210,7 +215,6 @@ internal fun OverlayScreen(
     Box(
         modifier
             .fillMaxSize()
-            .drawBehind { if (source != null) drawRect(Color.Black, Offset(0f, liveStatusBar.toFloat())) }
             .pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -312,6 +316,7 @@ internal fun OverlayScreen(
                 originalSize,
                 activeRegion,
                 Modifier.fillMaxSize(),
+                adjustableRegion = if (crop == null) imageSelection else null,
                 screenshotDescription = cropViewportDescription,
                 dimAlpha = emphasis,
                 uncoveredTop = liveStatusBar,
@@ -762,12 +767,36 @@ private fun CloseButton(onClose: () -> Unit, modifier: Modifier = Modifier) {
     }
 }
 
+private val CropBlur = 6.dp
+
+/** After Search only the crop remains. Let Android blur the app below the translucent window. */
+@Composable
+private fun BlurBehindLockedCrop() {
+    val window = LocalActivity.current?.window ?: return
+    val radius = with(LocalDensity.current) { CropBlur.roundToPx() }
+    DisposableEffect(window, radius) {
+        val previous = window.attributes.blurBehindRadius
+        val wasEnabled = window.attributes.flags and FLAG_BLUR_BEHIND != 0
+        window.attributes = window.attributes.apply {
+            blurBehindRadius = radius
+            flags = flags or FLAG_BLUR_BEHIND
+        }
+        onDispose {
+            window.attributes = window.attributes.apply {
+                blurBehindRadius = previous
+                if (!wasEnabled) flags = flags and FLAG_BLUR_BEHIND.inv()
+            }
+        }
+    }
+}
+
 @Composable
 private fun ImageViewport(
     bitmap: Bitmap,
     imageSize: IntSize,
     imageRegion: PixelRegion,
     modifier: Modifier = Modifier,
+    adjustableRegion: PixelRegion?,
     screenshotDescription: String? = null,
     dimAlpha: () -> Float = { 1f },
     uncoveredTop: Int = 0,
@@ -776,6 +805,15 @@ private fun ImageViewport(
     val image = remember(bitmap) { bitmap.asImageBitmap() }
     var size by remember { mutableStateOf(IntSize.Zero) }
     Box(modifier.clipToBounds().onSizeChanged { size = it }) {
+        // Blur just the frozen background. Moving the box only changes the sharp foreground clip.
+        if (adjustableRegion != null) {
+            Canvas(Modifier.fillMaxSize().blur(CropBlur)) {
+                if (!bitmap.isRecycled) {
+                    val viewport = CropViewport(imageSize, IntSize(this.size.width.roundToInt(), this.size.height.roundToInt()))
+                    drawViewportImage(image, viewport, imageRegion, uncoveredTop)
+                }
+            }
+        }
         // Draw from the Canvas dimensions on the first frame. onSizeChanged state
         // reaches composition later and must not gate the captured background.
         Canvas(
@@ -794,17 +832,11 @@ private fun ImageViewport(
         ) {
             if (bitmap.isRecycled || this.size.width <= 0f || this.size.height <= 0f) return@Canvas
             val viewport = CropViewport(imageSize, IntSize(this.size.width.roundToInt(), this.size.height.roundToInt()))
-            val destination = viewport.toCanvas(imageRegion)
-            // The dim below still covers the strip left uncovered for the live status bar.
-            clipRect(top = uncoveredTop.toFloat()) {
-                drawImage(
-                    image,
-                    dstOffset = IntOffset(destination.left.roundToInt(), destination.top.roundToInt()),
-                    dstSize = IntSize(
-                        destination.width.roundToInt().coerceAtLeast(1),
-                        destination.height.roundToInt().coerceAtLeast(1),
-                    ),
-                )
+            if (adjustableRegion == null) {
+                drawViewportImage(image, viewport, imageRegion, uncoveredTop)
+                if (imageRegion != viewport.imageBounds) drawCropHalo(viewport.toCanvas(imageRegion))
+            } else {
+                drawSharpSelection(image, viewport, adjustableRegion, uncoveredTop)
             }
             val minDim = minOf(this.size.width, this.size.height)
             if (minDim > 0f) {
@@ -829,6 +861,41 @@ private fun ImageViewport(
             val viewport = remember(imageSize, size) { CropViewport(imageSize, size) }
             content(viewport)
         }
+    }
+}
+
+internal fun DrawScope.drawSharpSelection(
+    image: ImageBitmap,
+    viewport: CropViewport,
+    region: PixelRegion,
+    uncoveredTop: Int,
+) {
+    val rect = viewport.toCanvas(region)
+    clipRect(rect.left, rect.top, rect.right, rect.bottom) {
+        drawViewportImage(image, viewport, viewport.imageBounds, uncoveredTop)
+    }
+}
+
+internal fun DrawScope.drawViewportImage(
+    image: ImageBitmap,
+    viewport: CropViewport,
+    region: PixelRegion,
+    uncoveredTop: Int,
+) {
+    val destination = viewport.toCanvas(region)
+    // The full capture needs opaque letterboxing. Once scrubbed, let the translucent
+    // activity show the app through the same scrim that surrounded the adjustable crop.
+    val backing = if (region == viewport.imageBounds) Color.Black else CropScrim
+    clipRect(top = uncoveredTop.toFloat()) {
+        drawRect(backing)
+        drawImage(
+            image,
+            dstOffset = IntOffset(destination.left.roundToInt(), destination.top.roundToInt()),
+            dstSize = IntSize(
+                destination.width.roundToInt().coerceAtLeast(1),
+                destination.height.roundToInt().coerceAtLeast(1),
+            ),
+        )
     }
 }
 

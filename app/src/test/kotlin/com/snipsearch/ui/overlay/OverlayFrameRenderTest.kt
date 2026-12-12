@@ -12,6 +12,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -21,6 +22,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import com.snipsearch.extraction.PixelRegion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -41,6 +43,65 @@ class OverlayFrameRenderTest {
             Density(1f), LayoutDirection.Ltr, Canvas(this), Size(width.toFloat(), height.toFloat()), draw,
         )
     }.toPixelMap()
+
+    @Test
+    fun cropHaloFadesIntoBlackAndNeverTintsSelectedPixels() {
+        val pixels = render {
+            drawRect(Color.Black)
+            drawCropHalo(Rect(40f, 60f, 200f, 300f))
+        }
+        val near = pixels[36, 150]
+        val far = pixels[28, 150]
+        assertTrue(near.blue > near.red && near.blue > far.blue && far.blue > 0f)
+        assertEquals(Color.Black, pixels[18, 150])
+        assertEquals(Color.Black, pixels[40, 60])
+        assertEquals(Color.Black, pixels[199, 299])
+    }
+
+    @Test
+    fun focusRedrawsOnlyTheSelectedPixelsAtTheirOriginalScale() {
+        val viewport = CropViewport(IntSize(120, 180), size)
+        val image = ImageBitmap(120, 180)
+        Canvas(image).drawRect(0f, 0f, 120f, 180f, Paint().apply { color = Color.Red })
+        Canvas(image).drawRect(60f, 0f, 120f, 180f, Paint().apply { color = Color.Blue })
+        val pixels = render {
+            drawRect(Color.Gray)
+            drawSharpSelection(image, viewport, PixelRegion(20, 0, 85, 110), uncoveredTop = 12)
+        }
+        assertEquals(Color.Gray, pixels[90, 11])
+        assertEquals(Color.Gray, pixels[39, 60])
+        assertEquals(Color.Red, pixels[40, 12])
+        assertEquals(Color.Red, pixels[100, 80])
+        assertEquals(Color.Blue, pixels[130, 80])
+        assertEquals(Color.Gray, pixels[170, 219])
+        assertEquals(Color.Gray, pixels[100, 220])
+    }
+
+    @Test
+    fun lockedCropLeavesTheAppVisibleAndDimmedAtEveryEdge() {
+        val viewport = CropViewport(IntSize(120, 180), size)
+        val region = PixelRegion(20, 30, 85, 110)
+        val crop = ImageBitmap(region.width, region.height)
+        Canvas(crop).drawRect(0f, 0f, crop.width.toFloat(), crop.height.toFloat(), Paint().apply { color = Color.Red })
+        val pixels = render { drawViewportImage(crop, viewport, region, uncoveredTop = 12) }
+        assertEquals(0f, pixels[90, 11].alpha)
+        assertEquals(Color.Red, pixels[40, 60])
+        assertEquals(Color.Red, pixels[169, 219])
+        for (outside in listOf(pixels[39, 60], pixels[170, 219], pixels[40, 59], pixels[169, 220])) {
+            assertEquals(0.55f, outside.alpha, 0.01f)
+        }
+    }
+
+    @Test
+    fun fullCaptureKeepsOpaqueLetterboxingBelowLiveStatusBar() {
+        val viewport = CropViewport(IntSize(240, 240), size)
+        val pixels = render {
+            drawViewportImage(ImageBitmap(240, 240), viewport, viewport.imageBounds, uncoveredTop = 12)
+        }
+        assertEquals(0f, pixels[100, 11].alpha)
+        assertEquals(Color.Black, pixels[100, 12])
+        assertEquals(Color.Black, pixels[100, 350])
+    }
 
     @Test
     fun windowAndDisplayCornersResolveIndependentlyInCanvasCoordinates() {
