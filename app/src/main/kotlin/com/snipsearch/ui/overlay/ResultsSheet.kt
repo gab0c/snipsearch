@@ -14,6 +14,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.animation.DecelerateInterpolator
 import android.widget.Button
 import android.widget.ImageButton
 import android.widget.FrameLayout
@@ -28,12 +29,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.exclude
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.tappableElement
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
@@ -149,6 +152,7 @@ internal class ResultsSheet(
     }
     private var wasLoading = false
     private var animation: ValueAnimator? = null
+    private var entered = false
     internal var mode = initialMode
         private set
     internal val sheetOffset: Float get() = sheet.translationY
@@ -278,19 +282,31 @@ internal class ResultsSheet(
         super.onSizeChanged(w, h, oldw, oldh)
         animation?.cancel()
         gestureActive = false
-        sheet.translationY = offsetFor(mode)
+        // Translate the already measured page once. IME resizes and loading updates must
+        // never replay the entrance or recreate the WebView.
+        if (!entered && w > 0 && h > 0) {
+            entered = true
+            sheet.translationY = h.toFloat()
+            settle(mode, entering = true)
+        } else {
+            sheet.translationY = offsetFor(mode)
+        }
     }
 
     private fun offsetFor(target: ResultsPaneMode) = if (target == ResultsPaneMode.FULL) 0f else height * .4f
 
-    internal fun settle(target: ResultsPaneMode, animate: Boolean = true) {
+    internal fun settle(target: ResultsPaneMode, animate: Boolean = true, entering: Boolean = false) {
         animation?.cancel()
         mode = target
         header.stateDescription = modeStateDescription()
         val destination = offsetFor(target)
-        if (!animate || sheet.translationY == destination) { sheet.translationY = destination; return }
+        if (!animate || !ValueAnimator.areAnimatorsEnabled() || sheet.translationY == destination) {
+            sheet.translationY = destination
+            return
+        }
         animation = ValueAnimator.ofFloat(sheet.translationY, destination).apply {
-            duration = 220
+            duration = if (entering) 200 else 220
+            if (entering) interpolator = DecelerateInterpolator()
             addUpdateListener { sheet.translationY = it.animatedValue as Float }
             start()
         }
@@ -305,10 +321,14 @@ internal class ResultsSheet(
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                // A tap on a moving sheet must neither strand it halfway nor activate a
+                // link or the frozen screen as the page slides under the finger.
+                if (animation?.isRunning == true) {
+                    return event.y >= minOf(sheet.translationY, offsetFor(mode))
+                }
                 if (event.y < sheet.translationY || dismissed) return false
                 session.noteInteraction()
                 generation++
-                animation?.cancel()
                 tracker?.recycle()
                 tracker = VelocityTracker.obtain()
                 startX = event.x; startY = event.y; startOffset = sheet.translationY; startMode = mode
@@ -424,9 +444,8 @@ private fun TextSearchSession.asSheetSession(): ResultsSheetSession {
 }
 
 /**
- * Hosts [sheet] below the status bar and above the keyboard. Its surface runs under the
- * navigation bar while its content stays above it, so the edge glow beneath never shows in a
- * strip cut off by the sheet.
+ * Draw the page behind the transparent gesture handle. Only reserve a surface strip for
+ * system buttons and cutouts that actually obscure content. IME padding consumes its share.
  */
 @Composable
 internal fun ResultsSheetPane(
@@ -445,7 +464,7 @@ internal fun ResultsSheetPane(
         Box(
             Modifier
                 .fillMaxWidth()
-                .windowInsetsBottomHeight(WindowInsets.safeDrawing.exclude(WindowInsets.ime))
+                .windowInsetsBottomHeight(WindowInsets.tappableElement.union(WindowInsets.displayCutout))
                 .background(surface)
                 // Part of the sheet: a touch here must not reach the screenshot beneath.
                 .pointerInput(Unit) {
