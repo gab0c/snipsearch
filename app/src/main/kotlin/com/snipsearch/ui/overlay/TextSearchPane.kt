@@ -30,8 +30,6 @@ import com.snipsearch.search.ProviderResult
 import com.snipsearch.search.SearchProviderConfig
 import com.snipsearch.search.SearchQueryBuilder
 import com.snipsearch.storage.ProviderSelectionStore
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 /** Owns the WebView, its security policy, and one explicit RAM-only query snapshot. */
 internal class TextSearchSession(
@@ -361,10 +359,6 @@ private fun hasNetwork(context: Context): Boolean {
 @Composable internal fun TextSearchPane(session: TextSearchSession, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val host = remember(session, context) { ResultsSheet(context, session, onDismiss) }
-    LaunchedEffect(host) {
-        val icon = withContext(Dispatchers.IO) { BrowserLinkLauncher.defaultBrowserIcon(context.applicationContext) }
-        if (icon != null) host.setBrowserIcon(icon)
-    }
     val colors = MaterialTheme.colorScheme
     ResultsSheetPane(host, colors.surface, modifier) {
         it.updateContent(colors.surface.toArgb(), colors.onSurface.toArgb(), colors.primary.toArgb())

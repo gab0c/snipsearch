@@ -90,12 +90,14 @@ class WebViewFormUploadBridgeTest {
     fun submitDispatchesBootstrapAllowsSingleBlobAndExactPostThenEnforcesNavigationBoundary() {
         val externalLaunches = mutableListOf<Uri>()
         val states = mutableListOf<UploadBridgeState>()
+        val pages = mutableListOf<Uri?>()
         val bridge = WebViewFormUploadBridge(
             context = context,
             isNetworkAvailable = { true },
             onExternalNavigation = { uri -> externalLaunches += uri; true },
             onStateChanged = { states += it },
             cookieSessionManager = { immediateCookieManager() },
+            onResultsPage = { pages += it },
         )
         val bitmap = Bitmap.createBitmap(20, 20, Bitmap.Config.ARGB_8888).apply {
             eraseColor(Color.GREEN)
@@ -179,12 +181,23 @@ class WebViewFormUploadBridgeTest {
             assertEquals(dispatched.encodedByteCount, blobResp.data.readBytes().size)
             assertEquals(403, client.shouldInterceptRequest(web, request(blobUrl, method = "GET", mainFrame = false))?.statusCode)
 
+            // The bootstrap page is never a results page for Open in browser.
+            client.doUpdateVisitedHistory(web, "https://lens.google.com/", false)
+            assertTrue(pages.isEmpty())
+
             // Exact endpoint main-frame POST transitions to Submitted.
             val postReq = request("https://lens.google.com:443/v3/upload", method = "POST", mainFrame = true)
             assertFalse(client.shouldOverrideUrlLoading(web, postReq))
             assertNull(client.shouldInterceptRequest(web, postReq))
             assertTrue(bridge.state is UploadBridgeState.Submitted)
             assertFalse(bridge.hasActiveBlob())
+
+            // Only a committed results page in the allowed scope can be handed to the browser.
+            for (url in listOf("https://lens.google.com/", "https://lens.google.com/v3/upload", "https://evil.test/search?q=x")) {
+                client.doUpdateVisitedHistory(web, url, false)
+            }
+            client.doUpdateVisitedHistory(web, "https://www.google.com/search?vsrid=synthetic", false)
+            assertEquals(listOf(null, null, null, Uri.parse("https://www.google.com/search?vsrid=synthetic")), pages)
 
             // Allowed origins & HTTPS subresources work post-submission; disallowed & internal blob stay blocked.
             val resultsNav = request("https://www.google.com/search?tbs=sbi", method = "GET", mainFrame = true)

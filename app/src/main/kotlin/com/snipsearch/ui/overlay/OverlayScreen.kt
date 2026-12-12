@@ -469,7 +469,7 @@ internal fun OverlayScreen(
                 widthFactor = { OverlayMotion.borderWidth(emphasis()) },
             )
         }
-        if (visual.isOpen) VisualSearchPane(visual, Modifier.align(Alignment.BottomCenter))
+        if (visual.isOpen) VisualSearchPane(visual, onDismiss, Modifier.align(Alignment.BottomCenter))
         if (search.isOpen) TextSearchPane(search, onDismiss, Modifier.align(Alignment.BottomCenter))
         if (!search.isOpen && !visual.isOpen && crop != null && !crop.bitmap.isRecycled) {
             val visualSearchDesc = stringResource(R.string.visual_search_description)

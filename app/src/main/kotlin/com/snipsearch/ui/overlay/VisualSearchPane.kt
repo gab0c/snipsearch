@@ -27,9 +27,10 @@ import com.snipsearch.R
 /**
  * Image results in the same sheet as text results: it opens fully expanded, the header or a
  * reduced sheet drags between sizes, and swiping the reduced sheet down returns to the crop.
+ * [onHandoff] ends the overlay after Open in browser.
  */
 @Composable
-internal fun VisualSearchPane(session: VisualSearchSession, modifier: Modifier = Modifier) {
+internal fun VisualSearchPane(session: VisualSearchSession, onHandoff: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val shapes = MaterialTheme.shapes
@@ -38,7 +39,7 @@ internal fun VisualSearchPane(session: VisualSearchSession, modifier: Modifier =
         val body = ComposeView(context).apply {
             setContent { MaterialTheme(colors, shapes, typography) { VisualSearchBody(session) } }
         }
-        visualResultsSheet(context, session, body)
+        visualResultsSheet(context, session, body, onHandoff)
     }
     ResultsSheetPane(host, colors.surface, modifier) {
         it.updateContent(colors.surface.toArgb(), colors.onSurface.toArgb(), colors.primary.toArgb())
@@ -46,9 +47,9 @@ internal fun VisualSearchPane(session: VisualSearchSession, modifier: Modifier =
 }
 
 /** The shared results sheet for an image search, fully expanded from the start. */
-internal fun visualResultsSheet(context: Context, session: VisualSearchSession, body: View) =
+internal fun visualResultsSheet(context: Context, session: VisualSearchSession, body: View, onHandoff: () -> Unit) =
     ResultsSheet(context, VisualSheetSession(session, body), onDismiss = {},
-        initialMode = ResultsPaneMode.FULL, backLabel = R.string.visual_cancel)
+        initialMode = ResultsPaneMode.FULL, backLabel = R.string.visual_cancel, onHandoff = onHandoff)
 
 /** Adapts the image search to the shared results sheet. */
 private class VisualSheetSession(
@@ -60,7 +61,7 @@ private class VisualSheetSession(
     override val failed get() = visual.phase != VisualSearchSession.Phase.PREPARING &&
         visual.phase != VisualSearchSession.Phase.RESULTS
     override val loading get() = visual.phase == VisualSearchSession.Phase.PREPARING || visual.isBridgeSubmitting
-    override val target: String? get() = null
+    override val target: String? get() = visual.resultsPage?.toString()
     override val canClearSession get() = visual.canClearSession
     override fun clearSession(onComplete: (Boolean) -> Unit) = visual.clearSession(onComplete)
     // The upload bridge's page records its own touches for Smart retention.

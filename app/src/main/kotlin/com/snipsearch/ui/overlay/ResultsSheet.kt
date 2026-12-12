@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
@@ -49,6 +50,8 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.viewinterop.AndroidView
 import com.snipsearch.R
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -59,7 +62,7 @@ internal interface ResultsSheetSession {
     val isOpen: Boolean
     val failed: Boolean
     val loading: Boolean get() = false
-    /** The search a browser handoff opens, if any. */
+    /** The search or results page that Open in browser hands off, if any. */
     val target: String?
     val canClearSession: Boolean
     fun clearSession(onComplete: (Boolean) -> Unit)
@@ -77,8 +80,10 @@ internal class ResultsSheet(
     private val session: ResultsSheetSession,
     private val onDismiss: () -> Unit,
     initialMode: ResultsPaneMode = ResultsPaneMode.REDUCED,
-    /** Names an optional back arrow, such as Back to crop, that replaces the browser button and closes the session. */
-    @StringRes backLabel: Int? = null,
+    /** Names the back arrow, which ends the search and returns to the selection or crop. */
+    @StringRes backLabel: Int = R.string.overlay_back_to_selection,
+    /** Ends the overlay once Open in browser has handed the search off. */
+    private val onHandoff: () -> Unit = onDismiss,
 ) : FrameLayout(context) {
     constructor(context: Context, session: TextSearchSession, onDismiss: () -> Unit) :
         this(context, session.asSheetSession(), onDismiss)
@@ -101,7 +106,7 @@ internal class ResultsSheet(
             Toast.makeText(context, if (success) R.string.privacy_cleared else R.string.privacy_clear_failed, Toast.LENGTH_SHORT).show()
         }
     }
-    private val back = backLabel?.let { headerIcon(R.drawable.ic_arrow_back, it) { session.close() } }
+    private val back = headerIcon(R.drawable.ic_arrow_back, backLabel) { session.close() }
     private val body = FrameLayout(context)
     private val failure = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val failureScroll = ScrollView(context).apply {
@@ -214,8 +219,12 @@ internal class ResultsSheet(
             topMargin = dp(12)
         })
         setBrowserIcon(globe)
-        header.addView(back ?: browser, LayoutParams(if (back == null) dp(72) else dp(48), dp(48), Gravity.START or Gravity.TOP).apply {
+        header.addView(back, LayoutParams(dp(48), dp(48), Gravity.START or Gravity.TOP).apply {
             topMargin = dp(12)
+        })
+        header.addView(browser, LayoutParams(dp(72), dp(48), Gravity.START or Gravity.TOP).apply {
+            topMargin = dp(12)
+            marginStart = dp(56)
         })
         sheet.addView(header, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         sheet.addView(statusAnnouncement, LinearLayout.LayoutParams(1, 1))
@@ -262,8 +271,8 @@ internal class ResultsSheet(
         clear.background = buttonBackground(background, link)
         backToSelection.setTextColor(link)
         clear.imageTintList = ColorStateList.valueOf(link)
-        back?.background = buttonBackground(background, link)
-        back?.imageTintList = ColorStateList.valueOf(link)
+        back.background = buttonBackground(background, link)
+        back.imageTintList = ColorStateList.valueOf(link)
         clear.isEnabled = session.canClearSession
         clear.alpha = if (clear.isEnabled) 1f else .4f
         session.renderInto(body, failureScroll)
@@ -357,10 +366,10 @@ internal class ResultsSheet(
 
     override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-            val onClear = fromTab && event.x >= clear.left && event.x <= clear.right
-            val start = back ?: browser
-            val onStart = fromTab && start.visibility == View.VISIBLE && event.x >= start.left && event.x <= start.right
-            return fromTab && !onClear && !onStart
+            val onButton = listOf(back, browser, clear).any {
+                it.visibility == View.VISIBLE && event.x >= it.left && event.x <= it.right
+            }
+            return fromTab && !onButton
         }
         if (event.actionMasked != MotionEvent.ACTION_MOVE || !gestureActive || pageOwnsGesture) return dragging
         val dx = event.x - startX
@@ -416,7 +425,7 @@ internal class ResultsSheet(
         if (BrowserLinkLauncher.openSearch(context, Uri.parse(target))) {
             dismissed = true
             session.close()
-            onDismiss()
+            onHandoff()
         }
     }
 
@@ -456,6 +465,10 @@ internal fun ResultsSheetPane(
     modifier: Modifier = Modifier,
     update: (ResultsSheet) -> Unit,
 ) {
+    LaunchedEffect(sheet) {
+        val icon = withContext(Dispatchers.IO) { BrowserLinkLauncher.defaultBrowserIcon(sheet.context.applicationContext) }
+        if (icon != null) sheet.setBrowserIcon(icon)
+    }
     Column(
         modifier
             .fillMaxSize()

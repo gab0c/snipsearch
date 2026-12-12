@@ -88,6 +88,7 @@ class ResultsSheetTest {
         val column = f.sheet.getChildAt(0) as ViewGroup
         val header = column.getChildAt(0) as ViewGroup
         val clear = header.getChildAt(1)
+        val back = header.getChildAt(2) as android.widget.ImageButton
         val browser = browserButton(f.sheet)
         val density = f.activity.resources.displayMetrics.density
         val radii = requireNotNull((column.background as GradientDrawable).cornerRadii)
@@ -97,6 +98,11 @@ class ResultsSheetTest {
         assertEquals(browser.top, clear.top)
         assertTrue(browser.top >= header.getChildAt(0).bottom)
         assertTrue(browser.right < clear.left)
+        // Text and image results share one header: back arrow, Open in browser, Clear.
+        assertEquals(f.activity.getString(R.string.overlay_back_to_selection), back.contentDescription)
+        assertEquals(R.drawable.ic_arrow_back, shadowOf(back.drawable).createdFromResId)
+        assertEquals(browser.top, back.top)
+        assertTrue(back.left > 0 && back.right < browser.left)
         assertTrue(browser.text.isEmpty())
         assertTrue(browser.height >= (48 * density).toInt())
         val icons = browser.compoundDrawablesRelative
@@ -107,7 +113,7 @@ class ResultsSheetTest {
         f.sheet.setBrowserIcon(artwork)
         for (surface in listOf(0xff101010.toInt(), 0xffffffff.toInt())) {
             f.sheet.updateContent(surface, 0xffeeeeee.toInt(), 0xff336699.toInt())
-            for (button in listOf(browser, clear)) {
+            for (button in listOf(back, browser, clear)) {
                 val shape = (button.background as RippleDrawable).getDrawable(0) as GradientDrawable
                 assertNotEquals(surface, shape.color!!.defaultColor)
             }
@@ -138,6 +144,21 @@ class ResultsSheetTest {
         assertNull(intent.`package`)
         assertFalse(intent.hasExtra(BrowserLinkLauncher.SESSION))
         assertEquals(1, f.dismissals)
+    }
+
+    @Test fun backArrowReturnsToTheSelectionWithoutDismissingTheAssistant() {
+        val f = Fixture()
+        val header = (f.sheet.getChildAt(0) as ViewGroup).getChildAt(0) as ViewGroup
+        val back = header.getChildAt(2)
+        val x = (back.left + back.right) / 2f
+        val y = f.sheet.sheetOffset + (back.top + back.bottom) / 2f
+        f.touch(MotionEvent.ACTION_DOWN, y, x)
+        f.touch(MotionEvent.ACTION_UP, y, x)
+        f.idle()
+        assertFalse(f.session.isOpen)
+        assertEquals(0, f.dismissals)
+        assertEquals(ResultsPaneMode.REDUCED, f.sheet.mode)
+        assertNull(shadowOf(f.activity).nextStartedActivity)
     }
 
     @Test fun clearButtonReceivesHeaderTapAndRevokesPageWithoutReload() {

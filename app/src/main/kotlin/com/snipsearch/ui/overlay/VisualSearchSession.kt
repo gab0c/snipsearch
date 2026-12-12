@@ -49,6 +49,8 @@ internal class VisualSearchSession(
 
     var phase by mutableStateOf(Phase.IDLE); private set
     var isBridgeSubmitting by mutableStateOf(false); private set
+    /** The results page Open in browser hands off, once one has loaded. */
+    var resultsPage by mutableStateOf<Uri?>(null); private set
 
     private var crop: Bitmap? = null
     private var provider: SearchProviderConfig.BrowserFormVisualProvider? = null
@@ -65,6 +67,7 @@ internal class VisualSearchSession(
         onExternalNavigation = { uri -> handleAllowedNavigation(uri) || scheduleBrowserHandoff(uri) },
         onAllowedNavigation = ::handleAllowedNavigation,
         onStateChanged = ::onBridgeState,
+        onResultsPage = ::showResultsPage,
     )
 
     private val preparationSession = cookies.register({}, {}, onRevoke = ::handleGlobalClear, preparationOnly = true)
@@ -218,6 +221,7 @@ internal class VisualSearchSession(
                 is UploadBridgeState.Submitted -> isBridgeSubmitting = false
                 is UploadBridgeState.Failed -> {
                     isBridgeSubmitting = false
+                    resultsPage = null
                     generation++
                     phase = if (state.reason == UploadFailureReason.OFFLINE) Phase.OFFLINE else Phase.ERROR
                     pendingEncoding?.close()
@@ -238,6 +242,7 @@ internal class VisualSearchSession(
             pendingEncoding = null
             stagedEncoder.consumeUnstaged()?.close()
             isBridgeSubmitting = false
+            resultsPage = null
             phase = Phase.CLEARED
             bridge.cancelActiveSubmission()
         }
@@ -261,6 +266,9 @@ internal class VisualSearchSession(
         }
     }
 
+    /** Records the page the bridge committed; null when the WebView shows no reopenable results. */
+    internal fun showResultsPage(page: Uri?) { if (phase == Phase.RESULTS) resultsPage = page }
+
     fun attachTo(parent: ViewGroup) {
         if (phase == Phase.RESULTS) bridge.attachTo(parent)
     }
@@ -277,6 +285,7 @@ internal class VisualSearchSession(
         stagedEncoder.consumeUnstaged()?.close()
         phase = Phase.IDLE
         isBridgeSubmitting = false
+        resultsPage = null
         crop = null
         provider = null
         bridge.cancelActiveSubmission()

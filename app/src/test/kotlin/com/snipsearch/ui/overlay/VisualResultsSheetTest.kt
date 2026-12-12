@@ -74,6 +74,7 @@ class VisualResultsSheetTest {
         private var time = 1_000L
         lateinit var body: FrameLayout
         lateinit var sheet: ResultsSheet
+        var handoffs = 0
 
         init {
             activity.getSharedPreferences("snipsearch_settings", Context.MODE_PRIVATE).edit().clear()
@@ -84,7 +85,7 @@ class VisualResultsSheetTest {
         fun search() {
             session.begin(crop)
             body = FrameLayout(activity)
-            sheet = visualResultsSheet(activity, session, body)
+            sheet = visualResultsSheet(activity, session, body) { handoffs++ }
             activity.setContentView(sheet, ViewGroup.LayoutParams(1000, 1000))
             sheet.updateContent(0xff202124.toInt(), 0xffffffff.toInt(), 0xff9ccbff.toInt())
             shadowOf(Looper.getMainLooper()).idle()
@@ -190,7 +191,7 @@ class VisualResultsSheetTest {
             val clear = icons.single { it.contentDescription == f.activity.getString(R.string.privacy_clear_session) }
             assertEquals(R.drawable.ic_clear_session, shadowOf(clear.drawable).createdFromResId)
             // Back to crop is a back arrow named for TalkBack, not a text button.
-            assertTrue((0 until header.childCount).map(header::getChildAt).none { it is Button })
+            assertTrue((0 until header.childCount).map(header::getChildAt).filterIsInstance<Button>().all { it.text.isEmpty() })
             val back = icons.single { it.contentDescription == f.activity.getString(R.string.visual_cancel) }
             assertEquals(R.drawable.ic_arrow_back, shadowOf(back.drawable).createdFromResId)
             assertEquals(back.contentDescription, back.tooltipText)
@@ -212,6 +213,38 @@ class VisualResultsSheetTest {
             assertFalse(f.session.isOpen)
             assertTrue(f.jobs.isEmpty())
             assertFalse(f.crop.isRecycled)
+        } finally { f.close() }
+    }
+
+    @Test fun openInBrowserAppearsWithTheResultsPageAndHandsItOff() {
+        val f = Fixture()
+        try {
+            f.search()
+            f.encode()
+            val header = (f.sheet.getChildAt(0) as ViewGroup).getChildAt(0) as ViewGroup
+            val browser = (0 until header.childCount).map(header::getChildAt).filterIsInstance<Button>()
+                .single { it.contentDescription == f.activity.getString(R.string.overlay_open_browser) }
+            // Nothing to hand off until the upload's results page has loaded.
+            assertEquals(View.GONE, browser.visibility)
+            val page = android.net.Uri.parse("https://lens.google.com/search?p=synthetic")
+            f.session.showResultsPage(page)
+            f.sheet.updateContent(0xff202124.toInt(), 0xffffffff.toInt(), 0xff9ccbff.toInt())
+            f.sheet.measure(View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY))
+            f.sheet.layout(0, 0, 1000, 1000)
+            assertEquals(View.VISIBLE, browser.visibility)
+            val back = header.getChildAt(2)
+            val clear = header.getChildAt(1)
+            assertTrue(back.right <= browser.left && browser.right <= clear.left)
+            val x = (browser.left + browser.right) / 2f
+            f.touch(MotionEvent.ACTION_DOWN, f.header, x)
+            f.touch(MotionEvent.ACTION_UP, f.header, x)
+            f.idle()
+            val intent = shadowOf(f.activity).nextStartedActivity
+            assertEquals(page.toString(), intent.dataString)
+            assertEquals(1, f.handoffs)
+            assertFalse(f.session.isOpen)
+            assertNull(f.session.resultsPage)
+            assertEquals(1, f.page.uploads)
         } finally { f.close() }
     }
 }

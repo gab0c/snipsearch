@@ -247,7 +247,7 @@ class OverlayAccessibilityTest {
         assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, grip.importantForAccessibility)
         assertEquals(activity.getString(R.string.privacy_clear_session), clear.contentDescription)
         assertEquals(activity.getString(R.string.privacy_clear_session), clear.tooltipText)
-        val browser = header.getChildAt(2) as Button
+        val browser = header.getChildAt(3) as Button
         assertEquals(activity.getString(R.string.overlay_open_browser), browser.contentDescription)
         assertEquals(browser.contentDescription, browser.tooltipText)
         assertTrue(browser.isFocusable && browser.isClickable)
@@ -293,7 +293,7 @@ class OverlayAccessibilityTest {
         // Verify Back to crop does not collide with Clear Session at font scale 2.0 on a narrow 360 dp viewport.
         val largeConfig = Configuration(activity.resources.configuration).apply { fontScale = 2.0f }
         val largeContext = activity.createConfigurationContext(largeConfig)
-        val largeSheet = visualResultsSheet(largeContext, VisualSearchSession(largeContext), View(largeContext))
+        val largeSheet = visualResultsSheet(largeContext, VisualSearchSession(largeContext), View(largeContext)) {}
         val widthPx = (360 * largeContext.resources.displayMetrics.density).toInt()
         val heightPx = (640 * largeContext.resources.displayMetrics.density).toInt()
         largeSheet.measure(
