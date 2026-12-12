@@ -12,6 +12,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -21,6 +22,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import com.snipsearch.extraction.PixelRegion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -41,6 +43,32 @@ class OverlayFrameRenderTest {
             Density(1f), LayoutDirection.Ltr, Canvas(this), Size(width.toFloat(), height.toFloat()), draw,
         )
     }.toPixelMap()
+
+    @Test
+    fun lockedCropLeavesTheAppVisibleAndDimmedAtEveryEdge() {
+        val viewport = CropViewport(IntSize(120, 180), size)
+        val region = PixelRegion(20, 30, 85, 110)
+        val crop = ImageBitmap(region.width, region.height)
+        Canvas(crop).drawRect(0f, 0f, crop.width.toFloat(), crop.height.toFloat(), Paint().apply { color = Color.Red })
+        val pixels = render { drawViewportImage(crop, viewport, region, uncoveredTop = 12) }
+        assertEquals(0f, pixels[90, 11].alpha)
+        assertEquals(Color.Red, pixels[40, 60])
+        assertEquals(Color.Red, pixels[169, 219])
+        for (outside in listOf(pixels[39, 60], pixels[170, 219], pixels[40, 59], pixels[169, 220])) {
+            assertEquals(0.55f, outside.alpha, 0.01f)
+        }
+    }
+
+    @Test
+    fun fullCaptureKeepsOpaqueLetterboxingBelowLiveStatusBar() {
+        val viewport = CropViewport(IntSize(240, 240), size)
+        val pixels = render {
+            drawViewportImage(ImageBitmap(240, 240), viewport, viewport.imageBounds, uncoveredTop = 12)
+        }
+        assertEquals(0f, pixels[100, 11].alpha)
+        assertEquals(Color.Black, pixels[100, 12])
+        assertEquals(Color.Black, pixels[100, 350])
+    }
 
     @Test
     fun windowAndDisplayCornersResolveIndependentlyInCanvasCoordinates() {

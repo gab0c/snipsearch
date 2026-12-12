@@ -94,6 +94,8 @@ internal fun rememberCropBoxGestures(
     }
 }
 
+internal val CropScrim = Color.Black.copy(alpha = 0.55f)
+
 /**
  * The selected image area: a scrim around it, a white border and corner handles, with screen
  * reader nodes that move and resize it. With [handleGestures] off, the caller handles touches,
@@ -125,7 +127,7 @@ internal fun AdjustableCropBox(
 
     Box(modifier.semantics { isTraversalGroup = true }) {
         Canvas(Modifier.fillMaxSize().then(if (handleGestures) rememberCropBoxGestures(region, viewport, onChange) else Modifier)) {
-            val scrim = Color.Black.copy(alpha = 0.55f)
+            val scrim = CropScrim
             drawRect(scrim, size = Size(size.width, rect.top.coerceAtLeast(0f)))
             drawRect(scrim, Offset(0f, rect.bottom), Size(size.width, (size.height - rect.bottom).coerceAtLeast(0f)))
             drawRect(scrim, Offset(0f, rect.top), Size(rect.left.coerceAtLeast(0f), rect.height))
