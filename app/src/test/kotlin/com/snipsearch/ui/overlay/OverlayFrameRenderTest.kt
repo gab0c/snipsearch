@@ -1,5 +1,7 @@
 package com.snipsearch.ui.overlay
 
+import android.graphics.Path as AndroidPath
+import android.graphics.RectF
 import android.view.RoundedCorner
 import android.view.RoundedCorner.POSITION_BOTTOM_LEFT
 import android.view.RoundedCorner.POSITION_BOTTOM_RIGHT
@@ -20,6 +22,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -60,6 +63,51 @@ class OverlayFrameRenderTest {
         )
         assertEquals(CornerRadii(22f, 0f, 40f, 60f), radii)
         assertEquals(CornerRadii.None, resolveCornerRadii(size, IntOffset.Zero, IntOffset.Zero, { null }, { null }))
+    }
+
+    @Test
+    fun nonCircularBezelUsesTheReportedPathForBothTracesAndSteadyGlow() {
+        // An asymmetric bevel that cannot be represented by circular corner radii.
+        val shape = AndroidPath().apply {
+            moveTo(60f, 10f)
+            lineTo(260f, 10f)
+            lineTo(260f, 370f)
+            lineTo(20f, 370f)
+            lineTo(20f, 30f)
+            close()
+        }
+        val perimeter = requireNotNull(displayPerimeter(shape, IntOffset(20, 10), size))
+        val original = RectF()
+        shape.computeBounds(original)
+        assertEquals(RectF(20f, 10f, 260f, 370f), original)
+        val steady = render { drawPath(perimeter.closedPath(), Color.White, style = Stroke(3f)) }
+        val crossing = render {
+            val path = Path()
+            perimeter.appendSegment(path, -40f, 35f)
+            drawPath(path, Color.White, style = Stroke(3f))
+        }
+        for (pixels in listOf(steady, crossing)) {
+            assertTrue(pixels[20, 10].alpha > .6f)
+            assertTrue(pixels[58, 0].alpha > .6f)
+            assertEquals(0f, pixels[4, 4].alpha)
+        }
+        assertEquals(0f, crossing[239, 180].alpha)
+        assertTrue(steady[239, 180].alpha > .6f)
+    }
+
+    @Test
+    fun placeholdersAndPartialOrDisconnectedOutlinesUseCornerFallback() {
+        val shape = AndroidPath()
+        assertNull(displayPerimeter(shape, IntOffset.Zero, size))
+        shape.addRect(0f, 0f, 240f, 360f, AndroidPath.Direction.CW)
+        assertNull(displayPerimeter(shape, IntOffset.Zero, size))
+        shape.rewind()
+        shape.addRoundRect(0f, 0f, 240f, 360f, 20f, 20f, AndroidPath.Direction.CCW)
+        assertNull(displayPerimeter(shape, IntOffset(0, 20), size))
+        assertNull(displayPerimeter(shape, IntOffset.Zero, IntSize(200, 300)))
+        assertTrue(displayPerimeter(shape, IntOffset.Zero, size) != null)
+        shape.addCircle(120f, 30f, 10f, AndroidPath.Direction.CW)
+        assertNull(displayPerimeter(shape, IntOffset.Zero, size))
     }
 
     @Test
