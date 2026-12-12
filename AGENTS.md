@@ -35,8 +35,11 @@ All AI coding agents (**Cursor**, **Codex**, and **Hermes**) and human contribut
 1. **Zero Disk Persistence for Screen Captures:**
    - **NEVER** write full screenshots, cropped bitmaps, `AssistStructure` dumps, or extracted screen text to disk (`cacheDir`, `filesDir`, `externalCacheDir`, `File.createTempFile()`, `Context.openFileOutput()`, or SQLite/Room).
    - Keep all screen capture buffers strictly in RAM (`Bitmap`, `ByteArrayOutputStream`, direct pixel/tensor buffers).
-2. **Immediate Uncropped Buffer Scrubbing:**
-   - As soon as the user completes or adjusts a crop—or immediately when delegating a power-button press—release and zero out references to uncropped intermediate buffers.
+2. **Uncropped Buffer Scrubbing & Active-Session Retention:**
+   - The original frozen screenshot MAY stay in RAM for the active overlay session only: during text and image selection, after **Search** commits an image crop, while the results sheet is open, and when the user returns to the selection. This is a permission, not a requirement; releasing the screenshot earlier (for example, when the crop is committed) remains allowed. Keep at most that one full-screen bitmap: never retain an additional full-screen copy.
+   - Only an independently allocated copy of the selected crop may enter the upload pipeline. Never pass the full screenshot, or a view of its pixels, to re-encoding, the `WebView` bridge, or `HttpsURLConnection`.
+   - Release and zero transient full-screen intermediates (software copies of hardware bitmaps, luminance planes, OCR pixel and tensor buffers) as soon as the work that needed them finishes or is cancelled.
+   - Immediately release the screenshot and scrub every session buffer when the overlay is dismissed, hidden or destroyed, when a new session replaces it, when the session is cancelled, and when a power-button press is delegated.
    - Inside `VoiceInteractionSession.onHide()` and `onDestroy()`, explicitly recycle/nullify all `Bitmap` references and zero out any `ByteArray` image buffers (`bytes.fill(0)`).
    - The one exception is an image the user explicitly copies with the overlay's **Copy** action. It is clipboard data, pasted after the overlay closes: keep its re-encoded PNG only in RAM, serve it only through the clipboard's grant, zero it when the next image is copied, and refuse reads after one hour and zero it soon after (see `docs/plan.md` §4.2).
 3. **Metadata Stripping on Image Upload:**
