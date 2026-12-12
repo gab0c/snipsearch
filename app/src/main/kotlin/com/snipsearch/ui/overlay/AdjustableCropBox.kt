@@ -11,12 +11,17 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -104,6 +109,7 @@ internal fun AdjustableCropBox(
     onClear: (() -> Unit)? = null,
 ) {
     val rect = viewport.toCanvas(region)
+    val grips = remember { Path() }
     val currentRegion by rememberUpdatedState(region)
     val update by rememberUpdatedState(onChange)
     val density = LocalDensity.current
@@ -124,12 +130,7 @@ internal fun AdjustableCropBox(
             drawRect(scrim, Offset(0f, rect.bottom), Size(size.width, (size.height - rect.bottom).coerceAtLeast(0f)))
             drawRect(scrim, Offset(0f, rect.top), Size(rect.left.coerceAtLeast(0f), rect.height))
             drawRect(scrim, Offset(rect.right, rect.top), Size((size.width - rect.right).coerceAtLeast(0f), rect.height))
-            drawRect(Color.White, rect.topLeft, rect.size, style = Stroke(4.dp.toPx()))
-            for (corner in CropCorner.entries) {
-                val center = corner.anchor(rect)
-                drawCircle(Color.Black.copy(alpha = 0.7f), 11.dp.toPx(), center)
-                drawCircle(Color.White, 9.dp.toPx(), center)
-            }
+            drawCropFrame(rect, grips)
         }
 
         // Non-touch-consuming semantic nodes for TalkBack: the crop box and its 48 dp corner handles.
@@ -196,6 +197,36 @@ internal fun AdjustableCropBox(
             )
         }
     }
+}
+
+/** Paint only. The scrim, selected pixels, touch targets and semantics use the exact rectangle. */
+internal fun DrawScope.drawCropFrame(rect: Rect, grips: Path) {
+    val side = rect.minDimension
+    if (side <= 0f) return
+    val radius = minOf(8.dp.toPx(), side / 6f)
+    val edge = minOf(3.dp.toPx(), side / 8f)
+    val grip = minOf(7.dp.toPx(), side / 4f)
+    val outline = minOf(1.25.dp.toPx(), side / 20f)
+    val contrast = Color.Black.copy(alpha = 0.72f)
+    val rounding = CornerRadius(radius)
+    drawRoundRect(contrast, rect.topLeft, rect.size, rounding, style = Stroke(edge + 2 * outline))
+    drawRoundRect(Color.White, rect.topLeft, rect.size, rounding, style = Stroke(edge))
+
+    // Even the round caps stay in the resize zones, leaving the middle free to move a small box.
+    fun arm(length: Float) = minOf(24.dp.toPx(), length / 3f - grip / 2f)
+    grips.rewind()
+    for (corner in CropCorner.entries) {
+        val anchor = corner.anchor(rect)
+        val x = if (corner.left) 1f else -1f
+        val y = if (corner.top) 1f else -1f
+        val center = anchor + Offset(x, y) * radius
+        grips.moveTo(anchor.x + x * arm(rect.width), anchor.y)
+        grips.lineTo(center.x, anchor.y)
+        grips.arcTo(Rect(center, radius), if (corner.top) 270f else 90f, -90f * x * y, false)
+        grips.lineTo(anchor.x, anchor.y + y * arm(rect.height))
+    }
+    drawPath(grips, contrast, style = Stroke(grip + 2 * outline, cap = StrokeCap.Round))
+    drawPath(grips, Color.White, style = Stroke(grip, cap = StrokeCap.Round))
 }
 
 /** What a drag starting at [touch] adjusts; corner handles win over moving the whole box. */

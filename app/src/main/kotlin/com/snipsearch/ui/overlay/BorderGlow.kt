@@ -3,11 +3,13 @@ package com.snipsearch.ui.overlay
 import android.provider.Settings
 import android.view.RoundedCorner
 import android.view.View
+import android.view.ViewTreeObserver
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -17,10 +19,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.snipsearch.ui.theme.SnipColors
@@ -153,53 +154,37 @@ internal fun BorderGlow(loading: Boolean, modifier: Modifier = Modifier, widthFa
     var layoutSize by remember { mutableStateOf(IntSize.Zero) }
     var radii by remember { mutableStateOf(CornerRadii.None) }
 
-    LaunchedEffect(view, layoutSize) {
-        if (layoutSize.width > 0 && layoutSize.height > 0 && radii == CornerRadii.None) {
-            withFrameNanos { }
-            val updated = readDisplayCornerRadii(view)
-            if (updated != radii) radii = updated
+    // The overlay fills the host view. Recheck after layout, including when insets arrive
+    // piecemeal without a size change. Leave Compose's own insets listener untouched.
+    DisposableEffect(view) {
+        val observer = view.viewTreeObserver
+        val refresh = ViewTreeObserver.OnGlobalLayoutListener {
+            radii = readDisplayCornerRadii(view, layoutSize)
+        }
+        observer.addOnGlobalLayoutListener(refresh)
+        onDispose {
+            if (observer.isAlive) observer.removeOnGlobalLayoutListener(refresh)
         }
     }
 
     val outline = remember(layoutSize, radii) {
-        if (layoutSize.width <= 0 || layoutSize.height <= 0) {
-            null
-        } else {
-            RoundedPerimeter(
-                layoutSize.width.toFloat(),
-                layoutSize.height.toFloat(),
-                radii.topLeft,
-                radii.topRight,
-                radii.bottomRight,
-                radii.bottomLeft,
-            )
-        }
+        if (layoutSize.width <= 0 || layoutSize.height <= 0) null else RoundedPerimeter(
+            layoutSize.width.toFloat(),
+            layoutSize.height.toFloat(),
+            radii.topLeft,
+            radii.topRight,
+            radii.bottomRight,
+            radii.bottomLeft,
+        )
     }
-    val borderPath = remember(outline) {
-        outline?.let {
-            Path().apply {
-                addRoundRect(
-                    RoundRect(
-                        0f,
-                        0f,
-                        it.width,
-                        it.height,
-                        CornerRadius(it.topLeft),
-                        CornerRadius(it.topRight),
-                        CornerRadius(it.bottomRight),
-                        CornerRadius(it.bottomLeft),
-                    ),
-                )
-            }
-        }
-    }
+    val borderPath = remember(outline) { outline?.closedPath() }
 
     Canvas(
         modifier
             .graphicsLayer { alpha = entrance.value; clip = true }
             .onSizeChanged {
                 layoutSize = it
-                radii = readDisplayCornerRadii(view)
+                radii = readDisplayCornerRadii(view, it)
             },
     ) {
         val perimeter = outline ?: return@Canvas
@@ -323,14 +308,53 @@ internal data class CornerRadii(
     }
 }
 
-private fun readDisplayCornerRadii(view: View): CornerRadii {
-    val insets = view.rootWindowInsets ?: return CornerRadii.None
-    fun radius(position: Int) = insets.getRoundedCorner(position)?.radius?.toFloat() ?: 0f
+private fun readDisplayCornerRadii(view: View, size: IntSize): CornerRadii {
+    val insets = view.rootWindowInsets
+    val display = view.display
+    val location = IntArray(2)
+    view.getLocationInWindow(location)
+    val windowOrigin = IntOffset(location[0], location[1])
+    view.getLocationOnScreen(location)
+    return resolveCornerRadii(
+        size, windowOrigin, IntOffset(location[0], location[1]),
+        windowCorner = { insets?.getRoundedCorner(it) },
+        displayCorner = { display?.getRoundedCorner(it) },
+    )
+}
+
+/**
+ * Insets report window coordinates and can omit individual corners. Fall back to the same
+ * physical corner in screen coordinates, never to a neighbouring corner or a fixed phone radius.
+ * An edge already inside the corner's centre (e.g. a split window) stays square.
+ */
+internal fun resolveCornerRadii(
+    size: IntSize,
+    windowOrigin: IntOffset,
+    screenOrigin: IntOffset,
+    windowCorner: (Int) -> RoundedCorner?,
+    displayCorner: (Int) -> RoundedCorner?,
+): CornerRadii {
+    fun radius(position: Int, left: Boolean, top: Boolean): Float {
+        fun local(corner: RoundedCorner?, origin: IntOffset): Float? {
+            if (corner == null || corner.radius <= 0) return null
+            val center = corner.center
+            val x = center.x - origin.x
+            val y = center.y - origin.y
+            val dx = if (left) x else size.width - x
+            val dy = if (top) y else size.height - y
+            if (dx !in 1..size.width || dy !in 1..size.height) return null
+            // Clamp a partially visible corner to the available run on both edges.
+            return minOf(corner.radius, dx, dy).toFloat()
+        }
+        return local(windowCorner(position), windowOrigin)
+            ?: local(displayCorner(position), screenOrigin)
+            ?: 0f
+    }
     return CornerRadii(
-        radius(RoundedCorner.POSITION_TOP_LEFT),
-        radius(RoundedCorner.POSITION_TOP_RIGHT),
-        radius(RoundedCorner.POSITION_BOTTOM_RIGHT),
-        radius(RoundedCorner.POSITION_BOTTOM_LEFT),
+        radius(RoundedCorner.POSITION_TOP_LEFT, left = true, top = true),
+        radius(RoundedCorner.POSITION_TOP_RIGHT, left = false, top = true),
+        radius(RoundedCorner.POSITION_BOTTOM_RIGHT, left = false, top = false),
+        radius(RoundedCorner.POSITION_BOTTOM_LEFT, left = true, top = false),
     )
 }
 
@@ -518,6 +542,12 @@ internal class RoundedPerimeter(
             val angle = piece.startAngle + if (piece.radius > 0f) local / piece.radius else 0f
             center + Offset(cos(angle), sin(angle)) * piece.radius
         }
+    }
+
+    /** Use the same arcs and edges for the settled glow as for the moving traces. */
+    fun closedPath() = Path().apply {
+        appendSegment(this, 0f, length)
+        close()
     }
 
     /** Appends the clockwise perimeter sub-path from [startDistance] to [endDistance] onto [path]. */
