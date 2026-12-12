@@ -186,11 +186,15 @@ class VisualResultsSheetTest {
             f.search()
             f.encode()
             val header = (f.sheet.getChildAt(0) as ViewGroup).getChildAt(0) as ViewGroup
-            val clear = (0 until header.childCount).map(header::getChildAt).filterIsInstance<ImageButton>().single()
-            assertEquals(f.activity.getString(R.string.privacy_clear_session), clear.contentDescription)
+            val icons = (0 until header.childCount).map(header::getChildAt).filterIsInstance<ImageButton>()
+            val clear = icons.single { it.contentDescription == f.activity.getString(R.string.privacy_clear_session) }
             assertEquals(R.drawable.ic_clear_session, shadowOf(clear.drawable).createdFromResId)
-            val back = (0 until header.childCount).map(header::getChildAt).filterIsInstance<Button>().single()
-            assertEquals(f.activity.getString(R.string.visual_cancel), back.text.toString())
+            // Back to crop is a back arrow named for TalkBack, not a text button.
+            assertTrue((0 until header.childCount).map(header::getChildAt).none { it is Button })
+            val back = icons.single { it.contentDescription == f.activity.getString(R.string.visual_cancel) }
+            assertEquals(R.drawable.ic_arrow_back, shadowOf(back.drawable).createdFromResId)
+            assertEquals(back.contentDescription, back.tooltipText)
+            assertTrue(back.right <= clear.left)
             // A press on Back to crop is the button's, not a header toggle.
             val x = (back.left + back.right) / 2f
             f.touch(MotionEvent.ACTION_DOWN, f.header, x)

@@ -22,6 +22,8 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -75,8 +77,8 @@ internal class ResultsSheet(
     private val session: ResultsSheetSession,
     private val onDismiss: () -> Unit,
     initialMode: ResultsPaneMode = ResultsPaneMode.REDUCED,
-    /** An optional header action at the start edge, such as Back to crop. */
-    private val headerStart: View? = null,
+    /** Names an optional back arrow, such as Back to crop, that replaces the browser button and closes the session. */
+    @StringRes backLabel: Int? = null,
 ) : FrameLayout(context) {
     constructor(context: Context, session: TextSearchSession, onDismiss: () -> Unit) :
         this(context, session.asSheetSession(), onDismiss)
@@ -94,19 +96,12 @@ internal class ResultsSheet(
     }
     private val header = FrameLayout(context)
     private val grip = View(context)
-    private val clear = ImageButton(context, null, android.R.attr.borderlessButtonStyle).apply {
-        // A monochrome broom tinted to the theme; the label stays the accessible name.
-        setImageResource(R.drawable.ic_clear_session)
-        scaleType = android.widget.ImageView.ScaleType.CENTER
-        contentDescription = context.getString(R.string.privacy_clear_session)
-        tooltipText = contentDescription
-        setPadding(0, 0, 0, 0)
-        setOnClickListener {
-            session.clearSession { success ->
-                Toast.makeText(context, if (success) R.string.privacy_cleared else R.string.privacy_clear_failed, Toast.LENGTH_SHORT).show()
-            }
+    private val clear = headerIcon(R.drawable.ic_clear_session, R.string.privacy_clear_session) {
+        session.clearSession { success ->
+            Toast.makeText(context, if (success) R.string.privacy_cleared else R.string.privacy_clear_failed, Toast.LENGTH_SHORT).show()
         }
     }
+    private val back = backLabel?.let { headerIcon(R.drawable.ic_arrow_back, it) { session.close() } }
     private val body = FrameLayout(context)
     private val failure = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
     private val failureScroll = ScrollView(context).apply {
@@ -219,14 +214,8 @@ internal class ResultsSheet(
             topMargin = dp(12)
         })
         setBrowserIcon(globe)
-        val startParams = if (headerStart == null) {
-            LayoutParams(dp(72), dp(48), Gravity.START or Gravity.TOP)
-        } else {
-            LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.START or Gravity.TOP)
-        }
-        header.addView(headerStart ?: browser, startParams.apply {
+        header.addView(back ?: browser, LayoutParams(if (back == null) dp(72) else dp(48), dp(48), Gravity.START or Gravity.TOP).apply {
             topMargin = dp(12)
-            marginEnd = dp(56) // Leave space for the broom even when Back to crop wraps.
         })
         sheet.addView(header, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         sheet.addView(statusAnnouncement, LinearLayout.LayoutParams(1, 1))
@@ -242,6 +231,17 @@ internal class ResultsSheet(
     )
 
     private fun dp(value: Int) = (value * density).toInt()
+
+    /** A round monochrome header icon tinted to the theme; [label] is its accessible name and tooltip. */
+    private fun headerIcon(@DrawableRes icon: Int, @StringRes label: Int, onClick: () -> Unit) =
+        ImageButton(context, null, android.R.attr.borderlessButtonStyle).apply {
+            setImageResource(icon)
+            scaleType = android.widget.ImageView.ScaleType.CENTER
+            contentDescription = context.getString(label)
+            tooltipText = contentDescription
+            setPadding(0, 0, 0, 0)
+            setOnClickListener { onClick() }
+        }
 
     private fun buttonBackground(background: Int, link: Int): RippleDrawable {
         val fill = GradientDrawable().apply {
@@ -262,6 +262,8 @@ internal class ResultsSheet(
         clear.background = buttonBackground(background, link)
         backToSelection.setTextColor(link)
         clear.imageTintList = ColorStateList.valueOf(link)
+        back?.background = buttonBackground(background, link)
+        back?.imageTintList = ColorStateList.valueOf(link)
         clear.isEnabled = session.canClearSession
         clear.alpha = if (clear.isEnabled) 1f else .4f
         session.renderInto(body, failureScroll)
@@ -356,7 +358,7 @@ internal class ResultsSheet(
     override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             val onClear = fromTab && event.x >= clear.left && event.x <= clear.right
-            val start = headerStart ?: browser
+            val start = back ?: browser
             val onStart = fromTab && start.visibility == View.VISIBLE && event.x >= start.left && event.x <= start.right
             return fromTab && !onClear && !onStart
         }

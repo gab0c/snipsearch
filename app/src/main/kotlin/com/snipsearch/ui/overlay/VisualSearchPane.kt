@@ -1,10 +1,8 @@
 package com.snipsearch.ui.overlay
 
 import android.content.Context
-import android.text.TextUtils
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
 import android.widget.FrameLayout
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -36,38 +34,21 @@ internal fun VisualSearchPane(session: VisualSearchSession, modifier: Modifier =
     val colors = MaterialTheme.colorScheme
     val shapes = MaterialTheme.shapes
     val typography = MaterialTheme.typography
-    val back = remember(session, context) { backToCrop(context, session) }
     val host = remember(session, context) {
         val body = ComposeView(context).apply {
             setContent { MaterialTheme(colors, shapes, typography) { VisualSearchBody(session) } }
         }
-        visualResultsSheet(context, session, body, back)
+        visualResultsSheet(context, session, body)
     }
     ResultsSheetPane(host, colors.surface, modifier) {
-        back.setTextColor(colors.primary.toArgb())
         it.updateContent(colors.surface.toArgb(), colors.onSurface.toArgb(), colors.primary.toArgb())
     }
 }
 
 /** The shared results sheet for an image search, fully expanded from the start. */
-internal fun visualResultsSheet(
-    context: Context,
-    session: VisualSearchSession,
-    body: View,
-    back: Button = backToCrop(context, session),
-) = ResultsSheet(context, VisualSheetSession(session, body), onDismiss = {},
-    initialMode = ResultsPaneMode.FULL, headerStart = back)
-
-private fun backToCrop(context: Context, session: VisualSearchSession) =
-    Button(context, null, android.R.attr.borderlessButtonStyle).apply {
-        isAllCaps = false
-        setText(R.string.visual_cancel)
-        minWidth = (48 * resources.displayMetrics.density).toInt()
-        minHeight = (48 * resources.displayMetrics.density).toInt()
-        maxLines = 2
-        ellipsize = TextUtils.TruncateAt.END
-        setOnClickListener { session.cancel() }
-    }
+internal fun visualResultsSheet(context: Context, session: VisualSearchSession, body: View) =
+    ResultsSheet(context, VisualSheetSession(session, body), onDismiss = {},
+        initialMode = ResultsPaneMode.FULL, backLabel = R.string.visual_cancel)
 
 /** Adapts the image search to the shared results sheet. */
 private class VisualSheetSession(
@@ -91,7 +72,7 @@ private class VisualSheetSession(
         (content.parent as? ViewGroup)?.removeView(content)
         parent.addView(content, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     }
-    /** Swiping the reduced sheet away returns to the crop, as Back to crop does. */
+    /** Back to crop and swiping the reduced sheet away both return to the crop. */
     override fun close() = visual.cancel()
 }
 
