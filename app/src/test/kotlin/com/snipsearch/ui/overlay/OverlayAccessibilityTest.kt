@@ -247,7 +247,10 @@ class OverlayAccessibilityTest {
         assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, grip.importantForAccessibility)
         assertEquals(activity.getString(R.string.privacy_clear_session), clear.contentDescription)
         assertEquals(activity.getString(R.string.privacy_clear_session), clear.tooltipText)
-        assertEquals(activity.getString(R.string.overlay_open_browser), (header.getChildAt(2) as TextView).text)
+        val browser = header.getChildAt(2) as Button
+        assertEquals(activity.getString(R.string.overlay_open_browser), browser.contentDescription)
+        assertEquals(browser.contentDescription, browser.tooltipText)
+        assertTrue(browser.isFocusable && browser.isClickable)
 
         val reducedInfo = AccessibilityNodeInfo()
         header.onInitializeAccessibilityNodeInfo(reducedInfo)

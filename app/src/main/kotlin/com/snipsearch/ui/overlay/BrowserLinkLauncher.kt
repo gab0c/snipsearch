@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
@@ -14,8 +15,7 @@ internal object BrowserLinkLauncher {
     internal const val SESSION = "android.support.customtabs.extra.SESSION"
     internal val browserProbe: Uri = Uri.parse("https://example.invalid/")
 
-    internal fun intent(context: Context, uri: Uri): Intent? {
-        if (uri.scheme != "https" && uri.scheme != "http") return null
+    private fun defaultBrowserPackage(context: Context): String? {
         // Resolve a generic web URL, so a result URL's app-link handler cannot override the browser.
         val probe = Intent(Intent.ACTION_VIEW, browserProbe).addCategory(Intent.CATEGORY_BROWSABLE)
         val manager = context.packageManager
@@ -26,12 +26,28 @@ internal object BrowserLinkLauncher {
                 it.activityInfo?.packageName == chosen.packageName && it.activityInfo?.name == chosen.name
             }
         }
+        return browser?.takeIf { it.exported && it.packageName != "android" && it.packageName != context.packageName }?.packageName
+    }
+
+    /** Optional artwork only. Resolving or loading it must never prevent a browser handoff. */
+    fun defaultBrowserIcon(context: Context): Drawable? {
+        return try {
+            val name = defaultBrowserPackage(context) ?: return null
+            val manager = context.packageManager
+            manager.getApplicationIcon(name).takeUnless(manager::isDefaultApplicationIcon)
+        } catch (_: PackageManager.NameNotFoundException) {
+            null // The browser may have been removed after resolution.
+        } catch (_: RuntimeException) {
+            null // Package visibility or the browser's icon resources may be unavailable.
+        }
+    }
+
+    internal fun intent(context: Context, uri: Uri): Intent? {
+        if (uri.scheme != "https" && uri.scheme != "http") return null
         return Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             .apply {
-                if (browser?.exported == true && browser.packageName != "android" && browser.packageName != context.packageName) {
-                    setPackage(browser.packageName)
-                }
+                setPackage(defaultBrowserPackage(context))
                 // A present, null session binder requests a Custom Tab without creating a session.
                 putExtras(Bundle().apply { putBinder(SESSION, null) })
             }

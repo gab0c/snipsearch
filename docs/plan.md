@@ -124,8 +124,14 @@ snipsearch/
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
-    <!-- Visibility queries DelegationTargets uses to resolve power-button hand-off targets -->
     <queries>
+        <!-- Default browser for Custom Tabs and the text results header icon -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
+        <!-- Power-button hand-off targets -->
         <intent>
             <action android:name="android.intent.action.VOICE_COMMAND" />
         </intent>
