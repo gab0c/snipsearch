@@ -302,9 +302,9 @@ class OverlayAccessibilityTest {
         )
         largeSheet.layout(0, 0, widthPx, heightPx)
         val largeHeader = (largeSheet.getChildAt(0) as ViewGroup).getChildAt(0) as ViewGroup
-        val largeBack = largeHeader.getChildAt(2) as TextView
+        val largeBack = largeHeader.getChildAt(2)
         val largeClear = largeHeader.getChildAt(1)
-        assertEquals(largeContext.getString(R.string.visual_cancel), largeBack.text)
+        assertEquals(largeContext.getString(R.string.visual_cancel), largeBack.contentDescription)
         assertTrue("Back to crop right ${largeBack.right} must not overlap Clear left ${largeClear.left}", largeBack.right <= largeClear.left)
         assertTrue("Header height ${largeHeader.height} must fit Back to crop ${largeBack.bottom}", largeHeader.height >= largeBack.bottom)
 
