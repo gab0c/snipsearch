@@ -131,9 +131,15 @@ class VisualResultsSheetTest {
     @Test fun theTrayOpensFullyExpandedWhileTheCropIsStillLoading() {
         val f = Fixture()
         try {
+            org.robolectric.shadows.ShadowChoreographer.setPaused(true)
             f.search()
             assertEquals(VisualSearchSession.Phase.PREPARING, f.session.phase)
             assertEquals(ResultsPaneMode.FULL, f.sheet.mode)
+            assertEquals(1000f, f.sheet.sheetOffset, .01f)
+            repeat(5) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16)) }
+            val midway = f.sheet.sheetOffset
+            assertTrue("offset = $midway", midway > 0f && midway < 1000f)
+            f.idle()
             assertEquals(0f, f.sheet.sheetOffset, .01f)
             f.encode()
             assertEquals(VisualSearchSession.Phase.RESULTS, f.session.phase)

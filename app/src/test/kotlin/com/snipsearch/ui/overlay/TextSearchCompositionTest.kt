@@ -34,6 +34,44 @@ class TextSearchCompositionTest {
     private fun descendants(view: View): List<View> = listOf(view) +
         if (view is ViewGroup) (0 until view.childCount).flatMap { descendants(view.getChildAt(it)) } else emptyList()
 
+    @Test fun pageReachesTheGestureEdgeButClearsButtonsAndKeyboardWithoutAddingTheirHeights() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
+        val activity = controller.get()
+        val session = TextSearchSession(activity, online = { true }, cookies = immediateCookies())
+        try {
+            lateinit var root: View
+            session.submit("synthetic")
+            activity.setContent {
+                root = androidx.compose.ui.platform.LocalView.current
+                TextSearchPane(session, {})
+            }
+            frames()
+            val sheet = descendants(root).filterIsInstance<ResultsSheet>().single()
+            sheet.settle(ResultsPaneMode.FULL, animate = false)
+            fun checkBottom(nav: Int, buttons: Int, ime: Int, expectedGap: Int) {
+                fun bottom(px: Int) = android.graphics.Insets.of(0, 0, 0, px)
+                root.dispatchApplyWindowInsets(
+                    android.view.WindowInsets.Builder()
+                        .setInsets(android.view.WindowInsets.Type.navigationBars(), bottom(nav))
+                        .setInsets(android.view.WindowInsets.Type.tappableElement(), bottom(buttons))
+                        .setInsets(android.view.WindowInsets.Type.ime(), bottom(ime))
+                        .build(),
+                )
+                frames()
+                assertTrue(root.height > 0)
+                assertEquals(root.height - expectedGap, sheet.height)
+                assertEquals(0f, sheet.sheetOffset, .01f)
+            }
+            checkBottom(nav = 24, buttons = 0, ime = 0, expectedGap = 0)
+            checkBottom(nav = 48, buttons = 48, ime = 0, expectedGap = 48)
+            checkBottom(nav = 48, buttons = 48, ime = 180, expectedGap = 180)
+            checkBottom(nav = 24, buttons = 0, ime = 0, expectedGap = 0)
+        } finally {
+            session.close()
+            controller.pause().stop().destroy()
+        }
+    }
+
     private fun delayedSeed(accepted: Boolean) {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
         val activity = controller.get()

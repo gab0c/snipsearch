@@ -108,6 +108,26 @@ class ResultsSheetTest {
         f.session.close()
     }
 
+    @Test fun reducedSheetSlidesInOnceAndDoesNotLetAnEarlyTapActivateThePage() {
+        org.robolectric.shadows.ShadowChoreographer.setPaused(true)
+        val f = Fixture()
+        try {
+            assertEquals(1000f, f.sheet.sheetOffset, .01f)
+            repeat(5) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16)) }
+            val midway = f.sheet.sheetOffset
+            assertTrue("offset = $midway", midway > 400f && midway < 1000f)
+            f.touch(MotionEvent.ACTION_DOWN, 950f)
+            f.touch(MotionEvent.ACTION_UP, 950f)
+            f.idle()
+            assertTrue(f.page.touches.isEmpty())
+            assertEquals(400f, f.sheet.sheetOffset, .01f)
+            f.sheet.updateContent(0xff101010.toInt(), 0xffeeeeee.toInt(), 0xff336699.toInt())
+            f.size(1000, 600)
+            assertEquals(240f, f.sheet.sheetOffset, .01f)
+            assertEquals(1, f.page.loads)
+        } finally { f.session.close() }
+    }
+
     @Test fun reducedTapReachesPageBeforeExpansionAndDoesNotReload() {
         val f = Fixture()
         assertEquals(ResultsPaneMode.REDUCED, f.sheet.mode)
