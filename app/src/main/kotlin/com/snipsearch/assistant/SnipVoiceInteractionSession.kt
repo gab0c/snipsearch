@@ -13,9 +13,11 @@ import android.service.voice.VoiceInteractionSession
 import android.util.Log
 import android.view.Display
 import android.view.View
+import android.view.ViewTreeObserver
 import android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
 import android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
 import android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
+import android.webkit.WebView
 import android.widget.TextView
 import android.widget.Toast
 import android.window.BackEvent
@@ -92,6 +94,9 @@ class SnipVoiceInteractionSession @VisibleForTesting internal constructor(
     private var rootLayout: SessionRootLayout? = null
     private var composeView: ComposeView? = null
     private var searchResultsVisible = false
+    private val pageFocus = ViewTreeObserver.OnGlobalFocusChangeListener { _, focused ->
+        if (searchResultsVisible && focused is WebView) setPageInputEnabled(true)
+    }
     private val overlayScreenshot = mutableStateOf<Bitmap?>(null)
     private val assistByIndex = sortedMapOf<Int, AssistStructure>()
     private val overlayAssist = mutableStateOf<List<AssistStructure>>(emptyList())
@@ -236,7 +241,7 @@ class SnipVoiceInteractionSession @VisibleForTesting internal constructor(
         titleView = activity.findViewById(R.id.session_title)
         noticeView = activity.findViewById(R.id.session_notice)
         currentTiming?.logOverlayAttached()
-        // Keep the previous app's dismissing keyboard behind the frozen selection screen.
+        activity.window.decorView.viewTreeObserver.addOnGlobalFocusChangeListener(pageFocus)
         setSearchResultsVisible(searchResultsVisible)
         registerBack()
         render()
@@ -530,6 +535,7 @@ class SnipVoiceInteractionSession @VisibleForTesting internal constructor(
         screen = SessionController.Ui.HIDDEN
         unregisterBack()
         val released = activity ?: return
+        released.window.decorView.viewTreeObserver.removeOnGlobalFocusChangeListener(pageFocus)
         activity = null
         rootLayout = null
         composeView = null
@@ -552,14 +558,23 @@ class SnipVoiceInteractionSession @VisibleForTesting internal constructor(
         setSearchResultsVisible(false)
     }
 
-    private fun setSearchResultsVisible(visible: Boolean) {
-        searchResultsVisible = visible
+    // Taking IME focus just to show results hides the original app's keyboard. Its image
+    // stays in the capture until we fade out, leaving a gap before Android restores it.
+    // Stay above the IME until a WebView takes focus, then allow input until the sheet closes.
+    private fun setPageInputEnabled(enabled: Boolean) {
         val activeWindow = activity?.window ?: return
-        // Result pages need keyboard input; selection and notices stay above the IME.
-        val flags = if (visible) 0 else FLAG_ALT_FOCUSABLE_IM
+        val flags = if (enabled) 0 else FLAG_ALT_FOCUSABLE_IM
         if (activeWindow.attributes.flags and FLAG_ALT_FOCUSABLE_IM != flags) {
             activeWindow.setFlags(flags, FLAG_ALT_FOCUSABLE_IM)
         }
+    }
+
+    @VisibleForTesting
+    internal fun setSearchResultsVisible(visible: Boolean) {
+        searchResultsVisible = visible
+        val activeWindow = activity?.window ?: return
+        // Focus can arrive before Compose reports the sheet.
+        if (!visible || activeWindow.currentFocus is WebView) setPageInputEnabled(visible)
         // The results sheet runs under the navigation bar, so its buttons follow the sheet's theme.
         val lightSheet = visible && !context.resources.configuration.isNightModeActive
         activeWindow.insetsController?.setSystemBarsAppearance(

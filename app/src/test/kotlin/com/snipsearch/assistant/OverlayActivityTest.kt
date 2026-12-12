@@ -4,8 +4,11 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Rect
 import android.view.View
 import android.view.WindowInsetsController
+import android.view.WindowManager.LayoutParams
+import android.webkit.WebView
 import androidx.compose.ui.platform.ComposeView
 import com.snipsearch.R
 import com.snipsearch.extraction.ocr.OcrCoordinator
@@ -24,12 +27,14 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.ConscryptMode
 import org.robolectric.annotation.LooperMode
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.util.ReflectionHelpers.ClassParameter
 import java.io.File
 
 /**
  * The session keeps the capture; [OverlayActivity] only shows it. Whichever side ends first,
- * the screenshot is scrubbed and the other side ends too. The activity is created and started
- * but never made visible, so nothing composes.
+ * the screenshot is scrubbed and the other side ends too. Only attach the window for focus
+ * tests, while we're still waiting for a capture so nothing composes.
  */
 @RunWith(RobolectricTestRunner::class)
 @ConscryptMode(ConscryptMode.Mode.OFF)
@@ -72,6 +77,50 @@ class OverlayActivityTest {
         session.onHandleScreenshot(overOverlay)
         assertTrue(overOverlay.isRecycled)
         assertFalse(screenshot.isRecycled)
+    }
+
+    @Test
+    fun viewingResultsLeavesTheOriginalKeyboardAloneUntilThePageTakesFocus() {
+        val session = shownSession()
+        val controller = started(shadowOf(session).lastAssistantActivityIntent!!).resume().visible()
+        val activity = controller.get()
+        val root = activity.findViewById<SessionRootLayout>(R.id.session_root)
+        val header = View(activity).apply { isFocusableInTouchMode = true }
+        val page = object : WebView(activity) {
+            // The stub provider also returns null from findFocus() even when focused.
+            override fun findFocus(): View? = if (isFocused) this else null
+        }.apply { isFocusableInTouchMode = true }
+        try {
+            root.addView(header)
+            root.addView(page)
+            assertTrue(header.requestFocus())
+            assertFalse(activity.acceptsIme())
+
+            session.setSearchResultsVisible(true)
+            assertFalse(activity.acceptsIme())
+            assertTrue(page.takeFocus())
+            assertTrue(activity.acceptsIme())
+
+            // A sheet update or temporary focus change must not disconnect an active page.
+            assertTrue(header.requestFocus())
+            session.setSearchResultsVisible(true)
+            assertTrue(activity.acceptsIme())
+            session.setSearchResultsVisible(false)
+            assertFalse(activity.acceptsIme())
+
+            // A subsequent page can take focus before the sheet's LaunchedEffect runs.
+            assertTrue(page.takeFocus())
+            assertFalse(activity.acceptsIme())
+            session.setSearchResultsVisible(true)
+            assertTrue(activity.acceptsIme())
+            session.hide()
+            assertTrue(activity.isFinishing)
+            assertFalse(activity.acceptsIme())
+        } finally {
+            root.removeView(page)
+            page.destroy()
+            controller.pause().stop().destroy()
+        }
     }
 
     @Test
@@ -171,6 +220,20 @@ class OverlayActivityTest {
         Robolectric.buildActivity(OverlayActivity::class.java, intent).create().start()
 
     private fun capture() = Bitmap.createBitmap(64, 128, Bitmap.Config.ARGB_8888)
+
+    // Robolectric's WebView provider doesn't implement requestFocus. Let View handle it so
+    // the real focus change travels through the attached window's ViewTreeObserver.
+    private fun WebView.takeFocus(): Boolean = Shadow.directlyOn(
+        this, View::class.java, "requestFocus",
+        ClassParameter.from(Int::class.javaPrimitiveType, View.FOCUS_DOWN),
+        ClassParameter.from(Rect::class.java, null),
+    )
+
+    private fun OverlayActivity.acceptsIme(): Boolean {
+        // Back and hardware keys still belong to the overlay in either state.
+        assertEquals(0, window.attributes.flags and LayoutParams.FLAG_NOT_FOCUSABLE)
+        return LayoutParams.mayUseInputMethod(window.attributes.flags)
+    }
 
     private fun OverlayActivity.lightStatusBar() =
         window.insetsController!!.systemBarsAppearance and WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS != 0
