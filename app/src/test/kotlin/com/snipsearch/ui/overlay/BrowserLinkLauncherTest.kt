@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.content.pm.ResolveInfo
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Looper
 import android.webkit.WebResourceRequest
@@ -23,15 +24,33 @@ class BrowserLinkLauncherTest {
     private val app get() = RuntimeEnvironment.getApplication()
     private val clicked = Uri.parse("https://example.org/article")
 
-    @Test fun customTabTargetsDefaultBrowserWithNullSessionAndNoReferrerOrHeaders() {
+    private fun resolveBrowser(packageId: String, isExported: Boolean = true) {
         val probe = Intent(Intent.ACTION_VIEW, BrowserLinkLauncher.browserProbe).addCategory(Intent.CATEGORY_BROWSABLE)
         val resolved = ResolveInfo().apply {
             activityInfo = ActivityInfo().apply {
-                packageName = "example.browser"; name = "example.browser.Main"; exported = true
-                applicationInfo = ApplicationInfo().apply { packageName = "example.browser" }
+                packageName = packageId; name = "$packageId.Main"; exported = isExported
+                applicationInfo = ApplicationInfo().apply { packageName = packageId }
             }
         }
-        shadowOf(app.packageManager).addResolveInfoForIntent(probe, listOf(resolved))
+        shadowOf(app.packageManager).setResolveInfosForIntent(probe, listOf(resolved))
+    }
+
+    @Test fun browserArtworkUsesOnlyTheResolvedExternalBrowserAndNeverLaunchesIt() {
+        assertNull(BrowserLinkLauncher.defaultBrowserIcon(app))
+        val icon = ColorDrawable(0xff553399.toInt())
+        val manager = shadowOf(app.packageManager)
+        for (name in listOf("android", app.packageName, "example.browser")) {
+            manager.setApplicationIcon(name, icon)
+            resolveBrowser(name, isExported = name != "example.browser")
+            assertNull(BrowserLinkLauncher.defaultBrowserIcon(app))
+        }
+        resolveBrowser("example.browser")
+        assertSame(icon, BrowserLinkLauncher.defaultBrowserIcon(app))
+        assertNull(shadowOf(app).nextStartedActivity)
+    }
+
+    @Test fun customTabTargetsDefaultBrowserWithNullSessionAndNoReferrerOrHeaders() {
+        resolveBrowser("example.browser")
         val intent = requireNotNull(BrowserLinkLauncher.intent(app, clicked))
         assertEquals(Intent.ACTION_VIEW, intent.action)
         assertEquals(clicked, intent.data)

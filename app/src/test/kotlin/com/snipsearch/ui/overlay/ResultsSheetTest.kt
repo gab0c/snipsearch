@@ -1,10 +1,16 @@
 package com.snipsearch.ui.overlay
 
 import android.app.Activity
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.os.Looper
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.WebView
+import android.widget.Button
+import com.snipsearch.R
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -69,6 +75,69 @@ class ResultsSheetTest {
             event.recycle()
         }
         fun idle() { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300)) }
+    }
+
+    private fun browserButton(sheet: ResultsSheet): Button {
+        val views = arrayListOf<View>()
+        sheet.findViewsWithText(views, sheet.context.getString(R.string.overlay_open_browser), View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION)
+        return views.single() as Button
+    }
+
+    @Test fun roundedSheetHasInsetButtonsAndKeepsBrowserArtworkSeparateFromTheArrow() {
+        val f = Fixture()
+        val column = f.sheet.getChildAt(0) as ViewGroup
+        val header = column.getChildAt(0) as ViewGroup
+        val clear = header.getChildAt(1)
+        val browser = browserButton(f.sheet)
+        val density = f.activity.resources.displayMetrics.density
+        val radii = requireNotNull((column.background as GradientDrawable).cornerRadii)
+        assertTrue(radii.take(4).all { it > 0f })
+        assertTrue(radii.drop(4).all { it == 0f })
+        assertTrue(browser.left > 0 && clear.right < header.width)
+        assertEquals(browser.top, clear.top)
+        assertTrue(browser.top >= header.getChildAt(0).bottom)
+        assertTrue(browser.right < clear.left)
+        assertTrue(browser.text.isEmpty())
+        assertTrue(browser.height >= (48 * density).toInt())
+        val icons = browser.compoundDrawablesRelative
+        assertEquals(R.drawable.ic_browser, shadowOf(icons[0]).createdFromResId)
+        assertEquals(R.drawable.ic_north_east, shadowOf(icons[2]).createdFromResId)
+        assertTrue(icons[0].bounds.width() + icons[2].bounds.width() < browser.width - browser.paddingLeft - browser.paddingRight)
+        val artwork = ColorDrawable(0xffdd0011.toInt())
+        f.sheet.setBrowserIcon(artwork)
+        for (surface in listOf(0xff101010.toInt(), 0xffffffff.toInt())) {
+            f.sheet.updateContent(surface, 0xffeeeeee.toInt(), 0xff336699.toInt())
+            for (button in listOf(browser, clear)) {
+                val shape = (button.background as RippleDrawable).getDrawable(0) as GradientDrawable
+                assertNotEquals(surface, shape.color!!.defaultColor)
+            }
+            assertSame(artwork, browser.compoundDrawablesRelative[0])
+            assertSame(icons[2], browser.compoundDrawablesRelative[2])
+            assertEquals(icons[0].bounds, artwork.bounds)
+        }
+        f.session.close()
+    }
+
+    @Test fun browserDragMovesTheSheetAndOnlyATapOpensTheSearch() {
+        val f = Fixture()
+        val browser = browserButton(f.sheet)
+        val x = (browser.left + browser.right) / 2f
+        val y = (browser.top + browser.bottom) / 2f
+        val target = f.session.target
+        f.touch(MotionEvent.ACTION_DOWN, f.sheet.sheetOffset + y, x)
+        f.touch(MotionEvent.ACTION_MOVE, 300f, x)
+        f.touch(MotionEvent.ACTION_UP, 200f, x)
+        f.idle()
+        assertEquals(ResultsPaneMode.FULL, f.sheet.mode)
+        assertNull(shadowOf(f.activity).nextStartedActivity)
+        f.touch(MotionEvent.ACTION_DOWN, y, x)
+        f.touch(MotionEvent.ACTION_UP, y, x)
+        f.idle()
+        val intent = shadowOf(f.activity).nextStartedActivity
+        assertEquals(target, intent.dataString)
+        assertNull(intent.`package`)
+        assertFalse(intent.hasExtra(BrowserLinkLauncher.SESSION))
+        assertEquals(1, f.dismissals)
     }
 
     @Test fun clearButtonReceivesHeaderTapAndRevokesPageWithoutReload() {
@@ -231,9 +300,7 @@ class ResultsSheetTest {
         assertNull(f.session.target)
         // Selection is kept: Clear ends the search but does not dismiss the overlay.
         assertEquals(0, f.dismissals)
-        val views = arrayListOf<View>()
-        f.sheet.findViewsWithText(views, "Open in browser", View.FIND_VIEWS_WITH_TEXT)
-        views.forEach { it.performClick() }
+        browserButton(f.sheet).performClick()
         assertNull(shadowOf(f.activity).nextStartedActivity)
     }
 
@@ -247,9 +314,7 @@ class ResultsSheetTest {
             val target = session.target
             var dismissed = false
             val sheet = ResultsSheet(activity, session) { dismissed = true }
-            val views = arrayListOf<View>()
-            sheet.findViewsWithText(views, "Open in browser", View.FIND_VIEWS_WITH_TEXT)
-            val button = views.filterIsInstance<android.widget.Button>().single()
+            val button = browserButton(sheet)
             assertTrue(button.isFocusable)
             val clearViews = arrayListOf<View>()
             sheet.findViewsWithText(clearViews, activity.getString(com.snipsearch.R.string.privacy_clear_session), View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION)
@@ -283,9 +348,7 @@ class ResultsSheetTest {
                 val target = session.target
                 var dismissals = 0
                 val sheet = ResultsSheet(context, session) { dismissals++ }
-                val views = arrayListOf<View>()
-                sheet.findViewsWithText(views, "Open in browser", View.FIND_VIEWS_WITH_TEXT)
-                val button = views.filterIsInstance<android.widget.Button>().single()
+                val button = browserButton(sheet)
                 org.robolectric.shadows.ShadowToast.reset()
                 button.performClick()
                 // Refused: a failure toast, and the pane, its target and the explicit search all stay.

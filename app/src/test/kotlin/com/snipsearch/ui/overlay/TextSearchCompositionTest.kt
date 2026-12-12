@@ -4,7 +4,6 @@ import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
-import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.snapshots.Snapshot
@@ -59,10 +58,10 @@ class TextSearchCompositionTest {
             frames()
             assertTrue(clear.isEnabled)
             assertEquals(!accepted, session.failed)
-            val browser = descendants(sheet).filterIsInstance<TextView>().filter {
-                it.text.toString() == activity.getString(R.string.overlay_open_browser)
+            val browser = descendants(sheet).filterIsInstance<Button>().single {
+                it.contentDescription == activity.getString(R.string.overlay_open_browser)
             }
-            assertTrue(browser.single().isShown)
+            assertTrue(browser.isShown)
             session.inspectWebView { assertEquals(accepted, it?.isShown == true) }
             assertTrue(clear.performClick())
             frames()

@@ -2,7 +2,10 @@ package com.snipsearch.ui.overlay
 
 import android.animation.ValueAnimator
 import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.view.Gravity
 import android.view.MotionEvent
@@ -36,6 +39,8 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.viewinterop.AndroidView
 import com.snipsearch.R
@@ -76,7 +81,14 @@ internal class ResultsSheet(
     private val density = resources.displayMetrics.density
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private val flingSpeed = max(ViewConfiguration.get(context).scaledMinimumFlingVelocity.toFloat(), 500f * density)
-    private val sheet = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    private val surface = GradientDrawable().apply {
+        val radius = dp(24).toFloat()
+        cornerRadii = floatArrayOf(radius, radius, radius, radius, 0f, 0f, 0f, 0f)
+    }
+    private val sheet = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        background = surface
+    }
     private val header = FrameLayout(context)
     private val grip = View(context)
     private val clear = ImageButton(context, null, android.R.attr.borderlessButtonStyle).apply {
@@ -85,9 +97,7 @@ internal class ResultsSheet(
         scaleType = android.widget.ImageView.ScaleType.CENTER
         contentDescription = context.getString(R.string.privacy_clear_session)
         tooltipText = contentDescription
-        minimumWidth = dp(48)
-        minimumHeight = dp(48)
-        setPadding(dp(12), 0, dp(12), 0)
+        setPadding(0, 0, 0, 0)
         setOnClickListener {
             session.clearSession { success ->
                 Toast.makeText(context, if (success) R.string.privacy_cleared else R.string.privacy_clear_failed, Toast.LENGTH_SHORT).show()
@@ -105,16 +115,23 @@ internal class ResultsSheet(
         setPadding(dp(16), dp(16), dp(16), dp(8))
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
     }
+    private val globe = requireNotNull(context.getDrawable(R.drawable.ic_browser)).mutate()
+    private val arrow = requireNotNull(context.getDrawable(R.drawable.ic_north_east)).mutate().apply {
+        setBounds(0, 0, dp(20), dp(20))
+    }
     private val browser = Button(context, null, android.R.attr.borderlessButtonStyle).apply {
-        isAllCaps = false
-        setText(R.string.overlay_open_browser)
-        minWidth = dp(48)
-        minHeight = dp(48)
+        contentDescription = context.getString(R.string.overlay_open_browser)
+        tooltipText = contentDescription
         isFocusable = true
-        maxLines = 2
-        setPadding(dp(12), dp(8), dp(12), dp(8))
+        setPadding(dp(12), 0, dp(12), 0)
         setOnClickListener { openBrowser() }
     }
+
+    fun setBrowserIcon(icon: Drawable) {
+        icon.setBounds(0, 0, dp(24), dp(24))
+        browser.setCompoundDrawablesRelative(icon, null, arrow, null)
+    }
+
     private val backToSelection = Button(context, null, android.R.attr.borderlessButtonStyle).apply {
         isAllCaps = false
         setText(R.string.overlay_back_to_selection)
@@ -190,22 +207,23 @@ internal class ResultsSheet(
         header.setOnClickListener { settle(if (mode == ResultsPaneMode.REDUCED) ResultsPaneMode.FULL else ResultsPaneMode.REDUCED) }
         header.stateDescription = modeStateDescription()
         grip.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        val gripParams = if (headerStart != null || session.target != null) {
-            LayoutParams(dp(40), dp(4), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(6) }
+        header.setPadding(dp(16), 0, dp(16), dp(8))
+        header.addView(grip, LayoutParams(dp(40), dp(4), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+            topMargin = dp(6)
+        })
+        header.addView(clear, LayoutParams(dp(48), dp(48), Gravity.END or Gravity.TOP).apply {
+            topMargin = dp(12)
+        })
+        setBrowserIcon(globe)
+        val startParams = if (headerStart == null) {
+            LayoutParams(dp(72), dp(48), Gravity.START or Gravity.TOP)
         } else {
-            LayoutParams(dp(40), dp(4), Gravity.CENTER)
+            LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.START or Gravity.TOP)
         }
-        header.addView(grip, gripParams)
-        header.addView(clear, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.END or Gravity.CENTER_VERTICAL))
-        (headerStart ?: browser).let {
-            header.addView(
-                it,
-                LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.START or Gravity.TOP).apply {
-                    topMargin = dp(10)
-                    marginEnd = dp(56)
-                },
-            )
-        }
+        header.addView(headerStart ?: browser, startParams.apply {
+            topMargin = dp(12)
+            marginEnd = dp(56) // Leave space for the broom even when Back to crop wraps.
+        })
         sheet.addView(header, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         sheet.addView(statusAnnouncement, LinearLayout.LayoutParams(1, 1))
         sheet.addView(body, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
@@ -221,14 +239,25 @@ internal class ResultsSheet(
 
     private fun dp(value: Int) = (value * density).toInt()
 
+    private fun buttonBackground(background: Int, link: Int): RippleDrawable {
+        val fill = GradientDrawable().apply {
+            cornerRadius = dp(24).toFloat()
+            setColor(Color(link).copy(alpha = .14f).compositeOver(Color(background)).toArgb())
+        }
+        return RippleDrawable(ColorStateList.valueOf(Color(link).copy(alpha = .24f).toArgb()), fill, null)
+    }
+
     fun updateContent(background: Int, foreground: Int, link: Int) {
-        sheet.setBackgroundColor(background)
+        surface.setColor(background)
         grip.background = GradientDrawable().apply { setColor(foreground); cornerRadius = dp(2).toFloat() }
         browser.visibility = if (session.target == null) View.GONE else View.VISIBLE
         message.setTextColor(foreground)
-        browser.setTextColor(link)
+        globe.setTint(link)
+        arrow.setTint(link)
+        browser.background = buttonBackground(background, link)
+        clear.background = buttonBackground(background, link)
         backToSelection.setTextColor(link)
-        clear.imageTintList = android.content.res.ColorStateList.valueOf(link)
+        clear.imageTintList = ColorStateList.valueOf(link)
         clear.isEnabled = session.canClearSession
         clear.alpha = if (clear.isEnabled) 1f else .4f
         session.renderInto(body, failureScroll)
