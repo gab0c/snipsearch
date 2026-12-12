@@ -45,6 +45,39 @@ class OverlayFrameRenderTest {
     }.toPixelMap()
 
     @Test
+    fun cropHaloFadesIntoBlackAndNeverTintsSelectedPixels() {
+        val pixels = render {
+            drawRect(Color.Black)
+            drawCropHalo(Rect(40f, 60f, 200f, 300f))
+        }
+        val near = pixels[36, 150]
+        val far = pixels[28, 150]
+        assertTrue(near.blue > near.red && near.blue > far.blue && far.blue > 0f)
+        assertEquals(Color.Black, pixels[18, 150])
+        assertEquals(Color.Black, pixels[40, 60])
+        assertEquals(Color.Black, pixels[199, 299])
+    }
+
+    @Test
+    fun focusRedrawsOnlyTheSelectedPixelsAtTheirOriginalScale() {
+        val viewport = CropViewport(IntSize(120, 180), size)
+        val image = ImageBitmap(120, 180)
+        Canvas(image).drawRect(0f, 0f, 120f, 180f, Paint().apply { color = Color.Red })
+        Canvas(image).drawRect(60f, 0f, 120f, 180f, Paint().apply { color = Color.Blue })
+        val pixels = render {
+            drawRect(Color.Gray)
+            drawSharpSelection(image, viewport, PixelRegion(20, 0, 85, 110), uncoveredTop = 12)
+        }
+        assertEquals(Color.Gray, pixels[90, 11])
+        assertEquals(Color.Gray, pixels[39, 60])
+        assertEquals(Color.Red, pixels[40, 12])
+        assertEquals(Color.Red, pixels[100, 80])
+        assertEquals(Color.Blue, pixels[130, 80])
+        assertEquals(Color.Gray, pixels[170, 219])
+        assertEquals(Color.Gray, pixels[100, 220])
+    }
+
+    @Test
     fun lockedCropLeavesTheAppVisibleAndDimmedAtEveryEdge() {
         val viewport = CropViewport(IntSize(120, 180), size)
         val region = PixelRegion(20, 30, 85, 110)

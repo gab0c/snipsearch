@@ -18,11 +18,14 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
@@ -39,6 +42,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.snipsearch.R
 import com.snipsearch.extraction.PixelRegion
+import com.snipsearch.ui.theme.SnipColors
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -132,6 +136,7 @@ internal fun AdjustableCropBox(
             drawRect(scrim, Offset(0f, rect.bottom), Size(size.width, (size.height - rect.bottom).coerceAtLeast(0f)))
             drawRect(scrim, Offset(0f, rect.top), Size(rect.left.coerceAtLeast(0f), rect.height))
             drawRect(scrim, Offset(rect.right, rect.top), Size((size.width - rect.right).coerceAtLeast(0f), rect.height))
+            drawCropHalo(rect)
             drawCropFrame(rect, grips)
         }
 
@@ -198,6 +203,19 @@ internal fun AdjustableCropBox(
                     },
             )
         }
+    }
+}
+
+/** Fade outwards only, leaving even a small crop's pixels untouched. */
+internal fun DrawScope.drawCropHalo(rect: Rect) {
+    val blue = SnipColors.SnipBlueGlow
+    clipRect(rect.left, rect.top, rect.right, rect.bottom, ClipOp.Difference) {
+        // Overlapping translucent strokes keep the glow local without another blurred screen layer.
+        for (step in 12 downTo 1) {
+            val alpha = (13 - step) * 0.006f
+            drawRect(blue.copy(alpha = alpha), rect.topLeft, rect.size, style = Stroke(step * 3.dp.toPx(), join = StrokeJoin.Round))
+        }
+        drawRect(blue.copy(alpha = 0.65f), rect.topLeft, rect.size, style = Stroke(2.dp.toPx()))
     }
 }
 
