@@ -136,7 +136,6 @@ internal fun AdjustableCropBox(
             drawRect(scrim, Offset(0f, rect.bottom), Size(size.width, (size.height - rect.bottom).coerceAtLeast(0f)))
             drawRect(scrim, Offset(0f, rect.top), Size(rect.left.coerceAtLeast(0f), rect.height))
             drawRect(scrim, Offset(rect.right, rect.top), Size((size.width - rect.right).coerceAtLeast(0f), rect.height))
-            drawCropHalo(rect)
             drawCropFrame(rect, grips)
         }
 
@@ -211,11 +210,11 @@ internal fun DrawScope.drawCropHalo(rect: Rect) {
     val blue = SnipColors.SnipBlueGlow
     clipRect(rect.left, rect.top, rect.right, rect.bottom, ClipOp.Difference) {
         // Overlapping translucent strokes keep the glow local without another blurred screen layer.
-        for (step in 12 downTo 1) {
-            val alpha = (13 - step) * 0.006f
+        for (step in 8 downTo 1) {
+            val alpha = (9 - step) * 0.004f
             drawRect(blue.copy(alpha = alpha), rect.topLeft, rect.size, style = Stroke(step * 3.dp.toPx(), join = StrokeJoin.Round))
         }
-        drawRect(blue.copy(alpha = 0.65f), rect.topLeft, rect.size, style = Stroke(2.dp.toPx()))
+        drawRect(blue.copy(alpha = 0.15f), rect.topLeft, rect.size, style = Stroke(2.dp.toPx()))
     }
 }
 

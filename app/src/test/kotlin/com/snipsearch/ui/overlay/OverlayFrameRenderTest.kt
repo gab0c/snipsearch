@@ -51,9 +51,10 @@ class OverlayFrameRenderTest {
             drawCropHalo(Rect(40f, 60f, 200f, 300f))
         }
         val near = pixels[36, 150]
-        val far = pixels[28, 150]
+        val far = pixels[33, 150]
+        assertTrue(pixels[39, 150].blue in 0.15f..0.28f)
         assertTrue(near.blue > near.red && near.blue > far.blue && far.blue > 0f)
-        assertEquals(Color.Black, pixels[18, 150])
+        assertEquals(Color.Black, pixels[27, 150])
         assertEquals(Color.Black, pixels[40, 60])
         assertEquals(Color.Black, pixels[199, 299])
     }
