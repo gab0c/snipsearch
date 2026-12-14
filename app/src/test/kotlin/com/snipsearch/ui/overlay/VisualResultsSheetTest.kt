@@ -59,7 +59,7 @@ class VisualResultsSheetTest {
         }
     }
 
-    private class Fixture {
+    private class Fixture(provider: String = "google-lens") {
         val activity: Activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         val jobs = ArrayDeque<Runnable>()
         lateinit var page: Page
@@ -74,17 +74,19 @@ class VisualResultsSheetTest {
         private var time = 1_000L
         lateinit var body: FrameLayout
         lateinit var sheet: ResultsSheet
+        var backs = 0
+        var handoffs = 0
 
         init {
             activity.getSharedPreferences("snipsearch_settings", Context.MODE_PRIVATE).edit().clear()
-                .putString("default_visual_provider_id", "google-lens").commit()
+                .putString("default_visual_provider_id", provider).commit()
         }
 
         /** What the crop's Search tap does: start the search and show its tray. */
         fun search() {
             session.begin(crop)
             body = FrameLayout(activity)
-            sheet = visualResultsSheet(activity, session, body)
+            sheet = visualResultsSheet(activity, session, body, onBack = { backs++; session.cancel() }) { handoffs++ }
             activity.setContentView(sheet, ViewGroup.LayoutParams(1000, 1000))
             sheet.updateContent(0xff202124.toInt(), 0xffffffff.toInt(), 0xff9ccbff.toInt())
             shadowOf(Looper.getMainLooper()).idle()
@@ -180,23 +182,28 @@ class VisualResultsSheetTest {
         } finally { f.close() }
     }
 
-    @Test fun backToCropAndSwipingTheReducedTrayAwayReturnToTheCrop() {
+    @Test fun backToCropAndSwipingTheReducedTrayAwayReturnToTheSelection() {
         val f = Fixture()
         try {
             f.search()
             f.encode()
             val header = (f.sheet.getChildAt(0) as ViewGroup).getChildAt(0) as ViewGroup
-            val clear = (0 until header.childCount).map(header::getChildAt).filterIsInstance<ImageButton>().single()
-            assertEquals(f.activity.getString(R.string.privacy_clear_session), clear.contentDescription)
+            val icons = (0 until header.childCount).map(header::getChildAt).filterIsInstance<ImageButton>()
+            val clear = icons.single { it.contentDescription == f.activity.getString(R.string.privacy_clear_session) }
             assertEquals(R.drawable.ic_clear_session, shadowOf(clear.drawable).createdFromResId)
-            val back = (0 until header.childCount).map(header::getChildAt).filterIsInstance<Button>().single()
-            assertEquals(f.activity.getString(R.string.visual_cancel), back.text.toString())
+            // Back to crop is a back arrow named for TalkBack, not a text button.
+            assertTrue((0 until header.childCount).map(header::getChildAt).filterIsInstance<Button>().all { it.text.isEmpty() })
+            val back = icons.single { it.contentDescription == f.activity.getString(R.string.visual_cancel) }
+            assertEquals(R.drawable.ic_arrow_back, shadowOf(back.drawable).createdFromResId)
+            assertEquals(back.contentDescription, back.tooltipText)
+            assertTrue(back.right <= clear.left)
             // A press on Back to crop is the button's, not a header toggle.
             val x = (back.left + back.right) / 2f
             f.touch(MotionEvent.ACTION_DOWN, f.header, x)
             f.touch(MotionEvent.ACTION_UP, f.header, x)
             f.idle()
             assertFalse(f.session.isOpen)
+            assertEquals(1, f.backs)
             assertEquals(ResultsPaneMode.FULL, f.sheet.mode)
             assertFalse(f.crop.isRecycled)
 
@@ -206,8 +213,61 @@ class VisualResultsSheetTest {
             assertEquals(ResultsPaneMode.REDUCED, f.sheet.mode)
             f.drag(400f + f.header, 700f)
             assertFalse(f.session.isOpen)
+            assertEquals(2, f.backs)
+            assertEquals(0, f.handoffs)
             assertTrue(f.jobs.isEmpty())
             assertFalse(f.crop.isRecycled)
+        } finally { f.close() }
+    }
+
+    /** The header's Open in browser button, after the results page reported [page]. */
+    private fun browserAfterResults(f: Fixture, page: android.net.Uri): Button {
+        f.search()
+        f.encode()
+        val header = (f.sheet.getChildAt(0) as ViewGroup).getChildAt(0) as ViewGroup
+        val browser = (0 until header.childCount).map(header::getChildAt).filterIsInstance<Button>()
+            .single { it.contentDescription == f.activity.getString(R.string.overlay_open_browser) }
+        // Nothing to hand off until the upload's results page has loaded.
+        assertEquals(View.GONE, browser.visibility)
+        f.session.showResultsPage(page)
+        f.sheet.updateContent(0xff202124.toInt(), 0xffffffff.toInt(), 0xff9ccbff.toInt())
+        f.sheet.measure(View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY))
+        f.sheet.layout(0, 0, 1000, 1000)
+        return browser
+    }
+
+    @Test fun openInBrowserAppearsWithTheResultsPageAndHandsItOff() {
+        val f = Fixture("yandex-images")
+        try {
+            val page = android.net.Uri.parse("https://yandex.com/images/search?rpt=imageview&cbir_id=synthetic")
+            val browser = browserAfterResults(f, page)
+            assertEquals(View.VISIBLE, browser.visibility)
+            val header = browser.parent as ViewGroup
+            val back = header.getChildAt(2)
+            val clear = header.getChildAt(1)
+            assertTrue(back.right <= browser.left && browser.right <= clear.left)
+            val x = (browser.left + browser.right) / 2f
+            f.touch(MotionEvent.ACTION_DOWN, f.header, x)
+            f.touch(MotionEvent.ACTION_UP, f.header, x)
+            f.idle()
+            val intent = shadowOf(f.activity).nextStartedActivity
+            assertEquals(page.toString(), intent.dataString)
+            assertEquals(1, f.handoffs)
+            assertFalse(f.session.isOpen)
+            assertNull(f.session.resultsPage)
+            assertEquals(1, f.page.uploads)
+        } finally { f.close() }
+    }
+
+    /** The browser lacks the upload's WebView session, so Lens pages open without results (#89). */
+    @Test fun googleLensResultsOfferNoOpenInBrowser() {
+        val f = Fixture("google-lens")
+        try {
+            val browser = browserAfterResults(f, android.net.Uri.parse("https://www.google.com/search?vsrid=synthetic"))
+            assertEquals(View.GONE, browser.visibility)
+            assertNull(f.session.resultsPage)
+            assertTrue(f.session.isOpen)
+            assertNull(shadowOf(f.activity).nextStartedActivity)
         } finally { f.close() }
     }
 }

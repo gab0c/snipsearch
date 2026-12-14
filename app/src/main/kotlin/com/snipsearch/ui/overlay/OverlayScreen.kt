@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.widthIn
@@ -37,8 +36,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -89,7 +86,6 @@ import androidx.core.graphics.createBitmap
 import com.snipsearch.R
 import com.snipsearch.extraction.AssistStructureParser
 import com.snipsearch.extraction.AssistTextBlock
-import com.snipsearch.extraction.DetectedEntity
 import com.snipsearch.extraction.EntityAndQrDetector
 import com.snipsearch.extraction.OcrLine
 import com.snipsearch.extraction.OcrTextCorrection
@@ -109,9 +105,9 @@ import kotlin.math.roundToInt
 
 /**
  * Mount for each assistant invocation, within the session's MaterialTheme. The session owns
- * [screenshot] until [onScreenshotConsumed] and must release it on hide if no crop was locked.
- * The callback must release the original and update [screenshot] to null. Remove this composable
- * on hide to clear the locked crop and extraction state. Pass null while waiting for capture.
+ * [screenshot] and must release it on hide. It stays on screen for the whole overlay, so returning
+ * from image results brings back the full screen. Remove this composable on hide to clear the
+ * crop and extraction state. Pass null while waiting for capture.
  * Handle protected or unavailable captures and system Back in the session. Supply a new
  * [assistStructures] list when additional assist data arrives.
  *
@@ -126,7 +122,6 @@ import kotlin.math.roundToInt
 internal fun OverlayScreen(
     screenshot: Bitmap?,
     assistStructures: List<AssistStructure>,
-    onScreenshotConsumed: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     displayId: Int = Display.DEFAULT_DISPLAY,
@@ -150,14 +145,12 @@ internal fun OverlayScreen(
 
     // An image selection, drawn, tapped or suggested; null while selecting text.
     var imageSelection by remember(screenshot) { mutableStateOf<PixelRegion?>(null) }
+    // The copy of the crop that Search sent, shown in place while the image results are open.
     var locked by remember { mutableStateOf<LockedCrop?>(null) }
     var localFullScanId by remember(screenshot) { mutableLongStateOf(0L) }
     // An image selection interrupts full-screen OCR; returning to text mode starts it again.
     var ocrInterrupted by remember(screenshot) { mutableStateOf(false) }
     var resumedFullScanId by remember(screenshot) { mutableLongStateOf(0L) }
-    var cropScanId by remember { mutableLongStateOf(0L) }
-    // Scan each locked crop once; reopening it after the visual pane keeps that scan's result.
-    var scannedCrop by remember { mutableStateOf<LockedCrop?>(null) }
     var pendingAnnouncement by remember(screenshot) { mutableStateOf("") }
     var announcementCount by remember(screenshot) { mutableIntStateOf(0) }
     var actionAnnouncement by remember(screenshot) { mutableStateOf("") }
@@ -237,13 +230,6 @@ internal fun OverlayScreen(
                         activeRunner.startScan(id, screenshot, timing)
                     }
                 }
-            } else if (crop.initialOcrLines == null && !visual.isOpen && scannedCrop !== crop) {
-                LaunchedEffect(crop) {
-                    val id = activeRunner.nextScanId()
-                    cropScanId = id
-                    scannedCrop = crop
-                    activeRunner.startScan(id, crop.bitmap, timing = null)
-                }
             }
 
             val effectiveFullScanId = when {
@@ -251,9 +237,8 @@ internal fun OverlayScreen(
                 fullScreenScanId != 0L -> fullScreenScanId
                 else -> localFullScanId
             }
-            val activeScanId = if (crop != null) cropScanId else effectiveFullScanId
             val scanState by activeRunner.state.collectAsState()
-            val matchesScan = activeScanId != 0L && scanState.scanId == activeScanId
+            val matchesScan = effectiveFullScanId != 0L && scanState.scanId == effectiveFullScanId
             val fullOcrDone = !ocrInterrupted && effectiveFullScanId != 0L &&
                 scanState.scanId == effectiveFullScanId &&
                 (scanState.status == OcrScanSnapshot.Status.COMPLETE || scanState.status == OcrScanSnapshot.Status.FAILED)
@@ -293,16 +278,11 @@ internal fun OverlayScreen(
                     }
                 }
             }
-            val useInitialCropLines = crop?.initialOcrLines != null && cropScanId == 0L
-            val ocrLines = when {
-                useInitialCropLines -> crop.initialOcrLines.orEmpty()
-                matchesScan -> scanState.lines
-                else -> emptyList()
-            }
-            val ocrComplete = useInitialCropLines || (matchesScan &&
-                (scanState.status == OcrScanSnapshot.Status.COMPLETE || scanState.status == OcrScanSnapshot.Status.FAILED))
+            val ocrLines = if (matchesScan) scanState.lines else emptyList()
+            val ocrComplete = matchesScan &&
+                (scanState.status == OcrScanSnapshot.Status.COMPLETE || scanState.status == OcrScanSnapshot.Status.FAILED)
             LaunchedEffect(ocrComplete) { if (ocrComplete) search.warm() }
-            val textMode = crop != null || imageSelection == null
+            val textMode = imageSelection == null
             val ocrLoading = textMode && !ocrComplete && !visual.isOpen
 
             val cropViewportDescription = if (crop == null && imageSelection != null && !search.isOpen && !visual.isOpen) {
@@ -319,36 +299,7 @@ internal fun OverlayScreen(
                 dimAlpha = emphasis,
                 uncoveredTop = liveStatusBar,
             ) { viewport ->
-                if (crop != null && !visual.isOpen) {
-                    val codes = codeScans.codesIn(crop.region)
-                    LaunchedEffect(crop, codes == null, codeScans.fullScan) {
-                        if (codes == null && codeScans.fullScan == ScreenCodeScans.Status.IDLE) {
-                            codeScans.scanRegion(
-                                crop.bitmap,
-                                PixelRegion(0, 0, crop.region.width, crop.region.height),
-                                crop.region,
-                            )
-                        }
-                    }
-                    TextSelection(
-                        bitmap = crop.bitmap,
-                        region = crop.region,
-                        structures = assistStructures,
-                        displayId = displayId,
-                        screen = screen,
-                        viewport = viewport,
-                        ocrLines = ocrLines,
-                        ocrComplete = ocrComplete,
-                        codes = codes.orEmpty().toEntities(),
-                        links = if (search.isOpen) emptyList() else codeScans.visibleCodes(crop.region),
-                        timing = null,
-                        search = search,
-                        onDismiss = onDismiss,
-                        onAnnounce = announce,
-                        onCopied = announceCopied,
-                        isLockedCrop = true,
-                    )
-                } else if (crop == null) {
+                if (crop == null) {
                     val region = imageSelection
                     val codes = region?.let(codeScans::codesIn)
                     if (region != null) {
@@ -364,7 +315,7 @@ internal fun OverlayScreen(
                             if (needsScan) {
                                 // Let a crop-box drag settle before scanning.
                                 delay(100)
-                                if (!source.isRecycled) codeScans.scanRegion(source, region, region)
+                                if (!source.isRecycled) codeScans.scanRegion(source, region)
                             }
                         }
                         // Drawn below the text layer, so a new stroke and the code chips stay visible.
@@ -386,7 +337,6 @@ internal fun OverlayScreen(
                         viewport = viewport,
                         ocrLines = ocrLines,
                         ocrComplete = ocrComplete,
-                        codes = emptyList(),
                         links = if (search.isOpen) emptyList() else codeScans.visibleCodes(region),
                         // A resumed scan would log time spent in image mode as OCR latency.
                         timing = timing.takeIf { resumedFullScanId == 0L },
@@ -417,21 +367,13 @@ internal fun OverlayScreen(
                             entities = codes.orEmpty().toEntities(),
                             onSearch = {
                                 if (locked == null && !source.isRecycled) {
-                                    val fullReady = effectiveFullScanId != 0L &&
-                                        scanState.scanId == effectiveFullScanId &&
-                                        scanState.status == OcrScanSnapshot.Status.COMPLETE
-                                    val reusedLines = if (fullReady) {
-                                        cropOcrLines(scanState.lines, region).takeIf { it.isNotEmpty() }
-                                    } else {
-                                        null
-                                    }
+                                    // Only this copy goes to the search. The screenshot stays for
+                                    // Back to crop, with the codes and OCR text found on it.
                                     val bitmap = copyCrop(source, region)
                                     if (bitmap == null) {
                                         announce(cropFailedMessage)
                                     } else {
-                                        locked = LockedCrop(bitmap, originalSize, region, reusedLines)
-                                        codeScans.lockTo(region)
-                                        onScreenshotConsumed()
+                                        locked = LockedCrop(bitmap, originalSize, region)
                                         visual.begin(bitmap)
                                     }
                                 }
@@ -472,26 +414,24 @@ internal fun OverlayScreen(
                 widthFactor = { OverlayMotion.borderWidth(emphasis()) },
             )
         }
-        if (visual.isOpen) VisualSearchPane(visual, Modifier.align(Alignment.BottomCenter))
-        if (search.isOpen) TextSearchPane(search, onDismiss, Modifier.align(Alignment.BottomCenter))
-        if (!search.isOpen && !visual.isOpen && crop != null && !crop.bitmap.isRecycled) {
-            val visualSearchDesc = stringResource(R.string.visual_search_description)
-            Surface(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .safeDrawingPadding()
-                    .padding(horizontal = TOP_CONTROL_SIDE_MARGIN, vertical = TOP_CONTROL_TOP_MARGIN)
-                    .semantics { traversalIndex = 0.5f },
-                shape = MaterialTheme.shapes.extraLarge,
-            ) {
-                TextButton(
-                    onClick = { visual.begin(crop.bitmap) },
-                    modifier = Modifier
-                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                        .semantics { contentDescription = visualSearchDesc },
-                ) { Text(stringResource(R.string.visual_search)) }
-            }
+        if (visual.isOpen) {
+            VisualSearchPane(
+                visual,
+                // Back to crop, or swiping the reduced sheet away, returns to the whole screen
+                // with the same area selected: adjust it, select another area, or select text.
+                onBack = {
+                    visual.cancel()
+                    locked?.let { committed ->
+                        imageSelection = committed.region
+                        committed.bitmap.scrubAndRecycle()
+                    }
+                    locked = null
+                },
+                onHandoff = onDismiss,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
         }
+        if (search.isOpen) TextSearchPane(search, onDismiss, Modifier.align(Alignment.BottomCenter))
         if (!search.isOpen && !visual.isOpen) {
             CloseButton(
                 onClose,
@@ -518,14 +458,12 @@ internal fun BoxScope.TextSelection(
     viewport: CropViewport,
     ocrLines: List<OcrLine>,
     ocrComplete: Boolean,
-    codes: List<DetectedEntity>,
     links: List<ScreenCode>,
     timing: OcrTiming?,
     search: TextSearchSession,
     onDismiss: () -> Unit,
     onAnnounce: (String) -> Unit,
     onCopied: () -> Unit,
-    isLockedCrop: Boolean = false,
     onSuggestCrop: ((PixelRegion) -> Unit)? = null,
     onTextSelected: () -> Unit = {},
     onQueued: () -> Unit = {},
@@ -563,12 +501,11 @@ internal fun BoxScope.TextSelection(
     var selection by remember(resolvedOptions?.words?.map { it.bounds }) { mutableStateOf<IntRange?>(null) }
     var activeHandle by remember(resolvedOptions?.words?.map { it.bounds }) { mutableStateOf(SelectionHandle.END) }
     val selected = if (resolvedOptions == null) "" else selectedText(resolvedOptions.blocks, resolvedOptions.words, selection)
-    val entities = remember(codes, selected) { (codes + EntityAndQrDetector.extract(selected)).distinct() }
+    val entities = remember(selected) { EntityAndQrDetector.extract(selected).distinct() }
     val pending = resolvedOptions == null
     val words = resolvedOptions?.words.orEmpty()
 
     val screenshotDescription = when {
-        isLockedCrop && pending -> stringResource(R.string.overlay_screenshot_locked_crop)
         pending -> stringResource(R.string.overlay_screenshot_scanning)
         words.isNotEmpty() -> pluralStringResource(R.plurals.overlay_screenshot_ready, words.size, words.size)
         else -> stringResource(R.string.overlay_screenshot_no_text)
@@ -767,7 +704,7 @@ private fun CloseButton(onClose: () -> Unit, modifier: Modifier = Modifier) {
 
 private val LockedCropBlur = 2.dp
 
-/** After Search only the crop remains. Let Android blur the app below the translucent window. */
+/** While image results are open only the crop is drawn. Let Android blur the app below the translucent window. */
 @Composable
 private fun BlurBehindLockedCrop() {
     val window = LocalActivity.current?.window ?: return
@@ -881,7 +818,6 @@ private data class LockedCrop(
     val bitmap: Bitmap,
     val originalSize: IntSize,
     val region: PixelRegion,
-    val initialOcrLines: List<OcrLine>? = null,
 )
 
 private fun hasPossibleRtl(text: String): Boolean {

@@ -37,6 +37,8 @@ class WebViewFormUploadBridge(
     private val onAllowedNavigation: ((Uri) -> Boolean)? = null,
     private val onStateChanged: ((UploadBridgeState) -> Unit)? = null,
     private val cookieSessionManager: () -> CookieSessionManager = { CookieSessionManager.get(context) },
+    /** The submitted results page each time the main frame commits, or null when it is not one. Main thread. */
+    private val onResultsPage: ((Uri?) -> Unit)? = null,
 ) : AutoCloseable {
     private enum class Phase {
         IDLE,
@@ -836,6 +838,15 @@ class WebViewFormUploadBridge(
             view == null || view !== ownedWebView || handleOverrideUrlLoading(request)
         }
 
+        override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+            val page = synchronized(lock) {
+                val req = activeRequest
+                if (view == null || view !== ownedWebView || closed || phase != Phase.SUBMITTED || req == null) return
+                resultsPage(url, req)
+            }
+            onResultsPage?.invoke(page)
+        }
+
         override fun onReceivedError(
             view: WebView?,
             request: WebResourceRequest?,
@@ -846,6 +857,16 @@ class WebViewFormUploadBridge(
                     handleReceivedError(request, error?.errorCode ?: ERROR_UNKNOWN)
                 }
             }
+        }
+    }
+
+    /** A page the browser can reopen: an allowed origin, but not the bootstrap or the POST endpoint. */
+    private fun resultsPage(url: String?, req: ValidatedUploadRequest): Uri? {
+        val uri = Uri.parse(url ?: return null)
+        if (!UploadOriginPolicy.isAllowedMainFrameNavigation(uri, req.effectiveAllowedOrigins)) return null
+        val page = UploadOriginPolicy.canonicalizeEndpoint(url, UploadOriginPolicy.extractCanonicalOrigin(uri) ?: return null)
+        return uri.takeUnless {
+            page == req.canonicalEndpointUrl || page == UploadOriginPolicy.baseUrlForOrigin(req.canonicalOrigin)
         }
     }
 

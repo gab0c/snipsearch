@@ -51,7 +51,7 @@ class ScreenCodeScansTest {
         assertEquals(ScreenCodeScans.Status.COMPLETE, scans.fullScan)
 
         val upper = PixelRegion(0, 0, 400, 1000)
-        scans.scanRegion(screenshot, upper, upper)
+        scans.scanRegion(screenshot, upper)
         assertEquals("a selection is answered from the cache", 1, calls.size)
         assertEquals(listOf(top), scans.codesIn(upper))
         assertEquals(listOf(bottom), scans.codesIn(PixelRegion(0, 1000, 400, 2000)))
@@ -67,8 +67,8 @@ class ScreenCodeScansTest {
         val region = PixelRegion(50, 1400, 350, 1800)
         results = { listOf(code("https://bottom.example/", PixelRegion(102, 1498, 298, 1702))) }
 
-        scans.scanRegion(screenshot, region, region)
-        scans.scanRegion(screenshot, region, region)
+        scans.scanRegion(screenshot, region)
+        scans.scanRegion(screenshot, region)
         assertEquals(1, calls.size)
         assertEquals(300 * 400, calls.single().plane.bytes.size)
         assertEquals(50 to 1400, calls.single().offsetX to calls.single().offsetY)
@@ -83,60 +83,6 @@ class ScreenCodeScansTest {
     }
 
     @Test
-    fun aLockedCropIsScannedFromItsOwnPixelsInScreenshotCoordinates() {
-        val scans = scans()
-        val crop = Bitmap.createBitmap(200, 300, Bitmap.Config.ARGB_8888).apply { eraseColor(-1) }
-        scans.scanRegion(crop, PixelRegion(0, 0, 200, 300), PixelRegion(80, 90, 280, 390))
-        assertEquals(80 to 90, calls.single().offsetX to calls.single().offsetY)
-        assertEquals(listOf(top), scans.codesIn(PixelRegion(80, 90, 280, 390)))
-    }
-
-    @Test
-    fun lockingACropStopsTheFullScanAndLetsTheCropBeScanned() {
-        val queued = ArrayDeque<Runnable>()
-        val scans = ScreenCodeScans(
-            java.util.concurrent.Executor { queued += it }.asCoroutineDispatcher(),
-            Dispatchers.Unconfined,
-        ) { plane, region, _, _ ->
-            calls += Call(plane, region)
-            listOf(top)
-        }
-        scans.startFullScan(screenshot)
-        assertEquals(ScreenCodeScans.Status.RUNNING, scans.fullScan)
-        assertNull(scans.codesIn(PixelRegion(0, 0, 400, 400)))
-
-        scans.lockTo(PixelRegion(80, 90, 280, 390))
-        while (queued.isNotEmpty()) queued.removeFirst().run()
-        assertEquals("the uncropped pixels were never read", 0, calls.size)
-        assertEquals(ScreenCodeScans.Status.IDLE, scans.fullScan)
-
-        val crop = Bitmap.createBitmap(200, 300, Bitmap.Config.ARGB_8888)
-        scans.scanRegion(crop, PixelRegion(0, 0, 200, 300), PixelRegion(80, 90, 280, 390))
-        while (queued.isNotEmpty()) queued.removeFirst().run()
-        assertEquals(listOf(PixelRegion(80, 90, 280, 390)), calls.map { it.region })
-    }
-
-    @Test
-    fun lockingACropStopsTheScanOfAnEarlierWiderSelection() {
-        val queued = ArrayDeque<Runnable>()
-        val scans = ScreenCodeScans(
-            java.util.concurrent.Executor { queued += it }.asCoroutineDispatcher(),
-            Dispatchers.Unconfined,
-        ) { plane, region, _, _ ->
-            calls += Call(plane, region)
-            listOf(top, bottom)
-        }
-        val wide = PixelRegion(0, 0, 400, 2000)
-        val crop = PixelRegion(0, 0, 400, 1000)
-        scans.scanRegion(screenshot, wide, wide)
-        scans.lockTo(crop)
-        while (queued.isNotEmpty()) queued.removeFirst().run()
-        assertEquals("the wide selection's pixels were never read", 0, calls.size)
-        assertEquals(emptyList<ScreenCode>(), scans.codes)
-        assertNull("the crop still needs its own scan", scans.codesIn(crop))
-    }
-
-    @Test
     fun clearingTheSelectionStopsItsScanButKeepsFinishedResults() {
         val queued = ArrayDeque<Runnable>()
         val scans = ScreenCodeScans(
@@ -147,10 +93,10 @@ class ScreenCodeScansTest {
             listOf(top)
         }
         val done = PixelRegion(0, 0, 400, 400)
-        scans.scanRegion(screenshot, done, done)
+        scans.scanRegion(screenshot, done)
         while (queued.isNotEmpty()) queued.removeFirst().run()
         val cleared = PixelRegion(0, 1000, 400, 2000)
-        scans.scanRegion(screenshot, cleared, cleared)
+        scans.scanRegion(screenshot, cleared)
 
         scans.cancelRegionScan()
         while (queued.isNotEmpty()) queued.removeFirst().run()
@@ -158,7 +104,7 @@ class ScreenCodeScansTest {
         assertEquals(listOf(top), scans.codesIn(done))
         assertNull(scans.codesIn(cleared))
         // Selecting the same area again scans it from scratch.
-        scans.scanRegion(screenshot, cleared, cleared)
+        scans.scanRegion(screenshot, cleared)
         while (queued.isNotEmpty()) queued.removeFirst().run()
         assertEquals(listOf(done, cleared), calls.map { it.region })
     }
@@ -174,10 +120,10 @@ class ScreenCodeScansTest {
             listOf(top)
         }
         val cached = PixelRegion(0, 0, 400, 400)
-        scans.scanRegion(screenshot, cached, cached)
+        scans.scanRegion(screenshot, cached)
         while (queued.isNotEmpty()) queued.removeFirst().run()
         val larger = PixelRegion(0, 0, 400, 1200)
-        scans.scanRegion(screenshot, larger, larger)
+        scans.scanRegion(screenshot, larger)
 
         scans.cancelRegionScan(keep = larger)
         scans.cancelRegionScan(keep = cached)
@@ -188,23 +134,12 @@ class ScreenCodeScansTest {
     }
 
     @Test
-    fun lockingACropAfterTheFullScanKeepsOnlyCodesInsideIt() {
-        val scans = scans()
-        scans.startFullScan(screenshot)
-        scans.lockTo(PixelRegion(0, 0, 400, 1000))
-        assertEquals(listOf(top), scans.codes)
-        assertEquals(ScreenCodeScans.Status.COMPLETE, scans.fullScan)
-        assertEquals(listOf(top), scans.codesIn(PixelRegion(0, 0, 400, 1000)))
-        assertEquals(1, calls.size)
-    }
-
-    @Test
     fun closingDropsEveryCodeAndRefusesNewScans() {
         val scans = scans()
         scans.startFullScan(screenshot)
         scans.close()
         assertEquals(emptyList<ScreenCode>(), scans.codes)
-        scans.scanRegion(screenshot, PixelRegion(0, 0, 10, 10), PixelRegion(0, 0, 10, 10))
+        scans.scanRegion(screenshot, PixelRegion(0, 0, 10, 10))
         assertEquals(1, calls.size)
     }
 
