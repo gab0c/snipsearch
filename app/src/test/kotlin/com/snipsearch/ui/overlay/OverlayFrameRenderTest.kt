@@ -60,22 +60,22 @@ class OverlayFrameRenderTest {
     }
 
     @Test
-    fun focusRedrawsOnlyTheSelectedPixelsAtTheirOriginalScale() {
-        val viewport = CropViewport(IntSize(120, 180), size)
-        val image = ImageBitmap(120, 180)
-        Canvas(image).drawRect(0f, 0f, 120f, 180f, Paint().apply { color = Color.Red })
-        Canvas(image).drawRect(60f, 0f, 120f, 180f, Paint().apply { color = Color.Blue })
-        val pixels = render {
-            drawRect(Color.Gray)
-            drawSharpSelection(image, viewport, PixelRegion(20, 0, 85, 110), uncoveredTop = 12)
+    fun adjustableCropKeepsBackgroundDetailSharpRightUpToTheFrame() {
+        val viewport = CropViewport(size, size)
+        val image = ImageBitmap(size.width, size.height)
+        val white = Paint().apply { color = Color.White }
+        val canvas = Canvas(image)
+        for (x in 0 until size.width step 2) {
+            canvas.drawRect(x.toFloat(), 0f, x + 1f, size.height.toFloat(), white)
         }
-        assertEquals(Color.Gray, pixels[90, 11])
-        assertEquals(Color.Gray, pixels[39, 60])
-        assertEquals(Color.Red, pixels[40, 12])
-        assertEquals(Color.Red, pixels[100, 80])
-        assertEquals(Color.Blue, pixels[130, 80])
-        assertEquals(Color.Gray, pixels[170, 219])
-        assertEquals(Color.Gray, pixels[100, 220])
+        val pixels = render {
+            drawViewportImage(image, viewport, viewport.imageBounds, uncoveredTop = 0)
+            drawCropFrame(Rect(40f, 60f, 200f, 300f), Path())
+        }
+        for (x in listOf(34, 46, 194, 206)) {
+            assertEquals(Color.White, pixels[x, 150])
+            assertEquals(Color.Black, pixels[x + 1, 150])
+        }
     }
 
     @Test

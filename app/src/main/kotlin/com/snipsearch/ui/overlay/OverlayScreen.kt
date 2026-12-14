@@ -54,7 +54,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -316,7 +315,6 @@ internal fun OverlayScreen(
                 originalSize,
                 activeRegion,
                 Modifier.fillMaxSize(),
-                adjustableRegion = if (crop == null) imageSelection else null,
                 screenshotDescription = cropViewportDescription,
                 dimAlpha = emphasis,
                 uncoveredTop = liveStatusBar,
@@ -767,13 +765,13 @@ private fun CloseButton(onClose: () -> Unit, modifier: Modifier = Modifier) {
     }
 }
 
-private val CropBlur = 6.dp
+private val LockedCropBlur = 2.dp
 
 /** After Search only the crop remains. Let Android blur the app below the translucent window. */
 @Composable
 private fun BlurBehindLockedCrop() {
     val window = LocalActivity.current?.window ?: return
-    val radius = with(LocalDensity.current) { CropBlur.roundToPx() }
+    val radius = with(LocalDensity.current) { LockedCropBlur.roundToPx() }
     DisposableEffect(window, radius) {
         val previous = window.attributes.blurBehindRadius
         val wasEnabled = window.attributes.flags and FLAG_BLUR_BEHIND != 0
@@ -796,7 +794,6 @@ private fun ImageViewport(
     imageSize: IntSize,
     imageRegion: PixelRegion,
     modifier: Modifier = Modifier,
-    adjustableRegion: PixelRegion?,
     screenshotDescription: String? = null,
     dimAlpha: () -> Float = { 1f },
     uncoveredTop: Int = 0,
@@ -805,15 +802,6 @@ private fun ImageViewport(
     val image = remember(bitmap) { bitmap.asImageBitmap() }
     var size by remember { mutableStateOf(IntSize.Zero) }
     Box(modifier.clipToBounds().onSizeChanged { size = it }) {
-        // Blur just the frozen background. Moving the box only changes the sharp foreground clip.
-        if (adjustableRegion != null) {
-            Canvas(Modifier.fillMaxSize().blur(CropBlur)) {
-                if (!bitmap.isRecycled) {
-                    val viewport = CropViewport(imageSize, IntSize(this.size.width.roundToInt(), this.size.height.roundToInt()))
-                    drawViewportImage(image, viewport, imageRegion, uncoveredTop)
-                }
-            }
-        }
         // Draw from the Canvas dimensions on the first frame. onSizeChanged state
         // reaches composition later and must not gate the captured background.
         Canvas(
@@ -832,12 +820,8 @@ private fun ImageViewport(
         ) {
             if (bitmap.isRecycled || this.size.width <= 0f || this.size.height <= 0f) return@Canvas
             val viewport = CropViewport(imageSize, IntSize(this.size.width.roundToInt(), this.size.height.roundToInt()))
-            if (adjustableRegion == null) {
-                drawViewportImage(image, viewport, imageRegion, uncoveredTop)
-                if (imageRegion != viewport.imageBounds) drawCropHalo(viewport.toCanvas(imageRegion))
-            } else {
-                drawSharpSelection(image, viewport, adjustableRegion, uncoveredTop)
-            }
+            drawViewportImage(image, viewport, imageRegion, uncoveredTop)
+            if (imageRegion != viewport.imageBounds) drawCropHalo(viewport.toCanvas(imageRegion))
             val minDim = minOf(this.size.width, this.size.height)
             if (minDim > 0f) {
                 val scaleX = if (this.size.width >= this.size.height) this.size.width / minDim else 1f
@@ -861,18 +845,6 @@ private fun ImageViewport(
             val viewport = remember(imageSize, size) { CropViewport(imageSize, size) }
             content(viewport)
         }
-    }
-}
-
-internal fun DrawScope.drawSharpSelection(
-    image: ImageBitmap,
-    viewport: CropViewport,
-    region: PixelRegion,
-    uncoveredTop: Int,
-) {
-    val rect = viewport.toCanvas(region)
-    clipRect(rect.left, rect.top, rect.right, rect.bottom) {
-        drawViewportImage(image, viewport, viewport.imageBounds, uncoveredTop)
     }
 }
 
