@@ -29,6 +29,9 @@ class ResultsSheetTest {
         val touches = mutableListOf<Pair<Int, Float>>()
         var above = false
         var loads = 0
+        var historyDepth = 0
+        override fun canGoBack() = historyDepth > 0
+        override fun goBack() { historyDepth-- }
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             // ShadowWebView does not measure its native page; this touch-recording page does.
             setMeasuredDimension(View.MeasureSpec.getSize(widthMeasureSpec), View.MeasureSpec.getSize(heightMeasureSpec))
@@ -144,6 +147,33 @@ class ResultsSheetTest {
         assertNull(intent.`package`)
         assertFalse(intent.hasExtra(BrowserLinkLauncher.SESSION))
         assertEquals(1, f.dismissals)
+    }
+
+    @Test fun systemBackConsumesHistoryOnlyWhenExpandedAndOnlyOnCommit() {
+        val f = Fixture()
+        val motion = OverlayMotion().apply { resultsSheet = f.sheet }
+        val back = OverlayBackGesture({ motion }) { f.dismissals++ }
+        f.page.historyDepth = 2
+        assertFalse(f.sheet.goBack())
+        f.touch(MotionEvent.ACTION_DOWN, 800f)
+        f.touch(MotionEvent.ACTION_UP, 800f)
+        f.idle()
+        back.onStarted()
+        back.onCancelled()
+        assertEquals(2, f.page.historyDepth)
+        back.onStarted()
+        back.onProgressed(.7f)
+        back.onInvoked()
+        assertFalse(motion.backActive)
+        assertEquals(1, f.page.historyDepth)
+        assertEquals(ResultsPaneMode.FULL, f.sheet.mode)
+        assertTrue(f.session.isOpen)
+        back.onInvoked() // Three-button Back
+        assertEquals(0, f.page.historyDepth)
+        assertEquals(0, f.dismissals)
+        back.onInvoked()
+        assertEquals(1, f.dismissals)
+        f.session.close()
     }
 
     @Test fun backArrowReturnsToTheSelectionWithoutDismissingTheAssistant() {

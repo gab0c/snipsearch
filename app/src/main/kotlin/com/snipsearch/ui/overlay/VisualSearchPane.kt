@@ -78,6 +78,7 @@ private class VisualSheetSession(
     override fun clearSession(onComplete: (Boolean) -> Unit) = visual.clearSession(onComplete)
     // The upload bridge's page records its own touches for Smart retention.
     override fun noteInteraction() = Unit
+    override fun goBack() = visual.goBack()
     override fun canScrollPageUp() = visual.canScrollPageUp()
     override fun renderInto(parent: ViewGroup, fallback: View) {
         if (content.parent === parent) return

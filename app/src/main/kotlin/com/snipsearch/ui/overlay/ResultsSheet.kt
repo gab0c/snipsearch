@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -68,6 +69,7 @@ internal interface ResultsSheetSession {
     fun clearSession(onComplete: (Boolean) -> Unit)
     fun noteInteraction()
     fun canScrollPageUp(): Boolean
+    fun goBack(): Boolean = false
     /** Shows the session's content in [parent], or [fallback] when it has none. */
     fun renderInto(parent: ViewGroup, fallback: View)
     /** Ends the search, as swiping the reduced sheet down does. */
@@ -87,6 +89,10 @@ internal class ResultsSheet(
 ) : FrameLayout(context) {
     constructor(context: Context, session: TextSearchSession, onDismiss: () -> Unit) :
         this(context, session.asSheetSession(), onDismiss)
+
+    /** System Back navigates the expanded page. The header arrow always ends the search. */
+    fun goBack(): Boolean = mode == ResultsPaneMode.FULL && !dismissed && session.isOpen &&
+        !session.failed && session.goBack()
 
     private val density = resources.displayMetrics.density
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
@@ -449,6 +455,7 @@ private fun TextSearchSession.asSheetSession(): ResultsSheetSession {
         override fun clearSession(onComplete: (Boolean) -> Unit) = text.clearSession(onComplete)
         override fun noteInteraction() = text.noteInteraction()
         override fun canScrollPageUp() = text.canScrollPageUp()
+        override fun goBack() = text.goBack()
         override fun renderInto(parent: ViewGroup, fallback: View) = text.renderInto(parent, fallback)
         override fun close() = text.close()
     }
@@ -465,6 +472,11 @@ internal fun ResultsSheetPane(
     modifier: Modifier = Modifier,
     update: (ResultsSheet) -> Unit,
 ) {
+    val motion = LocalOverlayMotion.current
+    DisposableEffect(motion, sheet) {
+        motion?.resultsSheet = sheet
+        onDispose { if (motion?.resultsSheet === sheet) motion.resultsSheet = null }
+    }
     LaunchedEffect(sheet) {
         val icon = withContext(Dispatchers.IO) { BrowserLinkLauncher.defaultBrowserIcon(sheet.context.applicationContext) }
         if (icon != null) sheet.setBrowserIcon(icon)

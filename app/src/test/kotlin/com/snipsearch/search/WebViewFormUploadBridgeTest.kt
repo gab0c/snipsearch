@@ -90,13 +90,15 @@ class WebViewFormUploadBridgeTest {
     fun submitDispatchesBootstrapAllowsSingleBlobAndExactPostThenEnforcesNavigationBoundary() {
         val externalLaunches = mutableListOf<Uri>()
         val states = mutableListOf<UploadBridgeState>()
+        var now = 1_500L
+        val cookies = cookieManager(now = { now })
         val pages = mutableListOf<Uri?>()
         val bridge = WebViewFormUploadBridge(
             context = context,
             isNetworkAvailable = { true },
             onExternalNavigation = { uri -> externalLaunches += uri; true },
             onStateChanged = { states += it },
-            cookieSessionManager = { immediateCookieManager() },
+            cookieSessionManager = { cookies },
             onResultsPage = { pages += it },
         )
         val bitmap = Bitmap.createBitmap(20, 20, Bitmap.Config.ARGB_8888).apply {
@@ -199,6 +201,17 @@ class WebViewFormUploadBridgeTest {
             client.doUpdateVisitedHistory(web, "https://www.google.com/search?vsrid=synthetic", false)
             assertEquals(listOf(null, null, null, Uri.parse("https://www.google.com/search?vsrid=synthetic")), pages)
 
+            // Back can revisit results but must stop before the upload form and its POST.
+            val history = shadowOf(web)
+            history.pushEntryToHistory(origin + "/")
+            history.pushEntryToHistory(endpoint)
+            assertFalse(bridge.goBack())
+            history.pushEntryToHistory("https://www.google.com/search?vsrid=synthetic")
+            assertFalse(bridge.goBack())
+            history.pushEntryToHistory("https://www.google.com/search?tbm=isch")
+            assertTrue(bridge.goBack())
+            assertEquals(1, history.goBackInvocations)
+
             // Allowed origins & HTTPS subresources work post-submission; disallowed & internal blob stay blocked.
             val resultsNav = request("https://www.google.com/search?tbs=sbi", method = "GET", mainFrame = true)
             assertFalse(client.shouldOverrideUrlLoading(web, resultsNav))
@@ -214,6 +227,12 @@ class WebViewFormUploadBridgeTest {
             val externalClick = request("https://example.org/item", method = "GET", mainFrame = true, gesture = true)
             assertTrue(client.shouldOverrideUrlLoading(web, externalClick))
             assertEquals(listOf(Uri.parse("https://example.org/item")), externalLaunches)
+
+            history.pushEntryToHistory("https://www.google.com/search?tbm=isch")
+            now += 30 * 60_000L
+            assertFalse(bridge.goBack())
+            assertEquals(UploadBridgeState.Idle, bridge.state)
+            assertEquals(1, history.goBackInvocations)
 
             assertFalse(bitmap.isRecycled)
             assertEquals(filesBefore, snapshotDir(context.filesDir))

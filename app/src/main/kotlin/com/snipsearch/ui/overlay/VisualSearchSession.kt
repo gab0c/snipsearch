@@ -280,6 +280,8 @@ internal class VisualSearchSession(
         if (phase == Phase.RESULTS) bridge.attachTo(parent)
     }
 
+    fun goBack(): Boolean = phase == Phase.RESULTS && bridge.goBack()
+
     /** Whether the results page can scroll up, so a downward drag belongs to the page. */
     fun canScrollPageUp(): Boolean = phase == Phase.RESULTS && bridge.canScrollPageUp()
 

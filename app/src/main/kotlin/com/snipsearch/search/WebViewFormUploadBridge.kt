@@ -367,6 +367,25 @@ class WebViewFormUploadBridge(
         }
     }
 
+    /** Never navigate back into the upload bootstrap or the multipart POST. Main thread only. */
+    fun goBack(): Boolean {
+        val (web, request, session) = synchronized(lock) {
+            if (closed || phase != Phase.SUBMITTED) return false
+            Triple(ownedWebView ?: return false, activeRequest ?: return false, cookieSession ?: return false)
+        }
+        if (!session.allowed || !web.canGoBack()) return false
+        val history = web.copyBackForwardList()
+        val previous = history.getItemAtIndex(history.currentIndex - 1) ?: return false
+        if (resultsPage(previous.url, request) == null) return false
+        session.noteInteraction() // Expiry can revoke the submission.
+        synchronized(lock) {
+            if (closed || phase != Phase.SUBMITTED || ownedWebView !== web ||
+                cookieSession !== session || !session.allowed) return false
+        }
+        web.goBack()
+        return true
+    }
+
     /** Whether the owned results page can scroll up. Main thread only. */
     fun canScrollPageUp(): Boolean {
         val web = synchronized(lock) { if (closed) null else ownedWebView } ?: return false
