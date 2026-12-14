@@ -18,11 +18,14 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
@@ -39,6 +42,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.snipsearch.R
 import com.snipsearch.extraction.PixelRegion
+import com.snipsearch.ui.theme.SnipColors
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -94,6 +98,8 @@ internal fun rememberCropBoxGestures(
     }
 }
 
+internal val CropScrim = Color.Black.copy(alpha = 0.55f)
+
 /**
  * The selected image area: a scrim around it, a white border and corner handles, with screen
  * reader nodes that move and resize it. With [handleGestures] off, the caller handles touches,
@@ -125,7 +131,7 @@ internal fun AdjustableCropBox(
 
     Box(modifier.semantics { isTraversalGroup = true }) {
         Canvas(Modifier.fillMaxSize().then(if (handleGestures) rememberCropBoxGestures(region, viewport, onChange) else Modifier)) {
-            val scrim = Color.Black.copy(alpha = 0.55f)
+            val scrim = CropScrim
             drawRect(scrim, size = Size(size.width, rect.top.coerceAtLeast(0f)))
             drawRect(scrim, Offset(0f, rect.bottom), Size(size.width, (size.height - rect.bottom).coerceAtLeast(0f)))
             drawRect(scrim, Offset(0f, rect.top), Size(rect.left.coerceAtLeast(0f), rect.height))
@@ -196,6 +202,19 @@ internal fun AdjustableCropBox(
                     },
             )
         }
+    }
+}
+
+/** Fade outwards only, leaving even a small crop's pixels untouched. */
+internal fun DrawScope.drawCropHalo(rect: Rect) {
+    val blue = SnipColors.SnipBlueGlow
+    clipRect(rect.left, rect.top, rect.right, rect.bottom, ClipOp.Difference) {
+        // Overlapping translucent strokes keep the glow local without another blurred screen layer.
+        for (step in 8 downTo 1) {
+            val alpha = (9 - step) * 0.004f
+            drawRect(blue.copy(alpha = alpha), rect.topLeft, rect.size, style = Stroke(step * 3.dp.toPx(), join = StrokeJoin.Round))
+        }
+        drawRect(blue.copy(alpha = 0.15f), rect.topLeft, rect.size, style = Stroke(2.dp.toPx()))
     }
 }
 
