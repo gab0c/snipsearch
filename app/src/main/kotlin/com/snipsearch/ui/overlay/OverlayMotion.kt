@@ -8,6 +8,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -15,6 +16,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
@@ -26,6 +28,8 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
  * and border glow.
  */
 internal class OverlayMotion {
+    var resultsSheet: ResultsSheet? = null
+
     /** Set once the overlay should fade out; the host then calls its `onExited`. */
     var exiting by mutableStateOf(false)
         private set
@@ -96,7 +100,7 @@ internal class OverlayMotion {
 /**
  * Routes one predictive back gesture to the overlay it started on. A gesture that began before a
  * repeated show replaced the overlay neither ducks nor closes the new one. A Back without a
- * gesture, such as three-button Back, closes the current overlay.
+ * gesture, such as three-button Back, also goes through the current sheet first.
  */
 internal class OverlayBackGesture(
     private val current: () -> OverlayMotion,
@@ -122,9 +126,17 @@ internal class OverlayBackGesture(
     fun onInvoked() {
         val gesture = started
         started = null
-        if (gesture == null || gesture === current()) close()
+        val motion = current()
+        if (gesture != null && gesture !== motion) return
+        if (!motion.exiting && motion.resultsSheet?.goBack() == true) {
+            motion.onBackCancelled()
+        } else {
+            close()
+        }
     }
 }
+
+internal val LocalOverlayMotion = staticCompositionLocalOf<OverlayMotion?> { null }
 
 /**
  * Fades [content] in when it first composes and out once [motion] exits, then calls [onExited].
@@ -160,5 +172,7 @@ internal fun OverlayMotionHost(
     )
     val fade = Modifier.graphicsLayer { alpha = presence.value }
     // A closing overlay offers no accessibility actions, as it takes no touches or keys.
-    content(if (motion.exiting) fade.clearAndSetSemantics {} else fade) { emphasis }
+    CompositionLocalProvider(LocalOverlayMotion provides motion) {
+        content(if (motion.exiting) fade.clearAndSetSemantics {} else fade) { emphasis }
+    }
 }

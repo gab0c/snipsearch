@@ -239,6 +239,17 @@ internal class TextSearchSession(
     fun noteInteraction() { cookieSession?.noteInteraction() }
     fun canScrollPageUp(): Boolean = webView?.canScrollVertically(-1) == true
 
+    fun goBack(): Boolean {
+        val web = webView ?: return false
+        if (!authorized || !granted() || !web.canGoBack()) return false
+        noteInteraction() // Expiry can synchronously close the session.
+        if (webView !== web || !authorized || !granted()) return false
+        redirectArmedAt = null
+        clearBangRedirectArm()
+        web.goBack()
+        return true
+    }
+
     fun renderInto(parent: ViewGroup, fallback: View) {
         val web = webView
         val content: View = if (failed || web == null) fallback else web
