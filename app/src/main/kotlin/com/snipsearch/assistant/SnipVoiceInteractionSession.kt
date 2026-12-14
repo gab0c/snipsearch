@@ -418,12 +418,6 @@ class SnipVoiceInteractionSession @VisibleForTesting internal constructor(
                         OverlayScreen(
                             screenshot = overlayScreenshot.value,
                             assistStructures = overlayAssist.value,
-                            onScreenshotConsumed = {
-                                ocrRunner.cancelActiveScan()
-                                fullScreenScanId.longValue = 0L
-                                overlayScreenshot.value = null
-                                memory.scrub()
-                            },
                             onDismiss = ::hide,
                             modifier = fade,
                             displayId = view.display?.displayId ?: Display.DEFAULT_DISPLAY,

@@ -92,55 +92,33 @@ internal class ScreenCodeScans(
     }
 
     /**
-     * Scans [bitmapRegion] of [bitmap], which shows [imageRegion] of the screenshot at the same
-     * size. Does nothing once the full scan has started, or when this region was already scanned.
+     * Scans [region] of [screenshot]. Does nothing once the full scan has started, or when this
+     * region was already scanned.
      */
-    fun scanRegion(bitmap: Bitmap, bitmapRegion: PixelRegion, imageRegion: PixelRegion) {
-        if (closed || fullScan != Status.IDLE || bitmap.isRecycled) return
-        if (imageRegion in scannedRegions || imageRegion == regionInFlight) return
-        require(bitmapRegion.width == imageRegion.width && bitmapRegion.height == imageRegion.height)
+    fun scanRegion(screenshot: Bitmap, region: PixelRegion) {
+        if (closed || fullScan != Status.IDLE || screenshot.isRecycled) return
+        if (region in scannedRegions || region == regionInFlight) return
         regionJob?.cancel()
         val plane = try {
-            CodeLuminance.snapshot(bitmap, bitmapRegion)
+            CodeLuminance.snapshot(screenshot, region)
         } catch (_: RuntimeException) {
             null
         }
         if (plane == null) {
             regionInFlight = null
-            scannedRegions += imageRegion
+            scannedRegions += region
             regionScans++
             return
         }
-        regionInFlight = imageRegion
-        regionJob = launchScan(plane, imageRegion) { found, done ->
+        regionInFlight = region
+        regionJob = launchScan(plane, region) { found, done ->
             codes = codes.mergedWith(found)
             if (done) {
-                scannedRegions += imageRegion
-                if (regionInFlight == imageRegion) regionInFlight = null
+                scannedRegions += region
+                if (regionInFlight == region) regionInFlight = null
                 regionScans++
             }
         }
-    }
-
-    /**
-     * Narrows the session to a locked crop. A running full-screen scan stops, so its uncropped
-     * pixels are zeroed when the current decoding pass returns, and the crop can then be scanned
-     * on its own. A scan of an earlier selection stops the same way. Codes outside [crop] are
-     * dropped.
-     */
-    fun lockTo(crop: PixelRegion) {
-        if (regionInFlight != null && regionInFlight != crop) {
-            // An earlier, wider selection's pixels must not outlive the locked crop.
-            regionJob?.cancel()
-            regionJob = null
-            regionInFlight = null
-        }
-        if (fullScan == Status.RUNNING) {
-            fullJob?.cancel()
-            fullJob = null
-            fullScan = Status.IDLE
-        }
-        codes = codes.filter { it.isInside(crop) }
     }
 
     /**

@@ -74,6 +74,7 @@ class VisualResultsSheetTest {
         private var time = 1_000L
         lateinit var body: FrameLayout
         lateinit var sheet: ResultsSheet
+        var backs = 0
         var handoffs = 0
 
         init {
@@ -85,7 +86,7 @@ class VisualResultsSheetTest {
         fun search() {
             session.begin(crop)
             body = FrameLayout(activity)
-            sheet = visualResultsSheet(activity, session, body) { handoffs++ }
+            sheet = visualResultsSheet(activity, session, body, onBack = { backs++; session.cancel() }) { handoffs++ }
             activity.setContentView(sheet, ViewGroup.LayoutParams(1000, 1000))
             sheet.updateContent(0xff202124.toInt(), 0xffffffff.toInt(), 0xff9ccbff.toInt())
             shadowOf(Looper.getMainLooper()).idle()
@@ -181,7 +182,7 @@ class VisualResultsSheetTest {
         } finally { f.close() }
     }
 
-    @Test fun backToCropAndSwipingTheReducedTrayAwayReturnToTheCrop() {
+    @Test fun backToCropAndSwipingTheReducedTrayAwayReturnToTheSelection() {
         val f = Fixture()
         try {
             f.search()
@@ -202,6 +203,7 @@ class VisualResultsSheetTest {
             f.touch(MotionEvent.ACTION_UP, f.header, x)
             f.idle()
             assertFalse(f.session.isOpen)
+            assertEquals(1, f.backs)
             assertEquals(ResultsPaneMode.FULL, f.sheet.mode)
             assertFalse(f.crop.isRecycled)
 
@@ -211,6 +213,8 @@ class VisualResultsSheetTest {
             assertEquals(ResultsPaneMode.REDUCED, f.sheet.mode)
             f.drag(400f + f.header, 700f)
             assertFalse(f.session.isOpen)
+            assertEquals(2, f.backs)
+            assertEquals(0, f.handoffs)
             assertTrue(f.jobs.isEmpty())
             assertFalse(f.crop.isRecycled)
         } finally { f.close() }

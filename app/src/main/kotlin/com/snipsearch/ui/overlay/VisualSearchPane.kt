@@ -25,12 +25,18 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.snipsearch.R
 
 /**
- * Image results in the same sheet as text results: it opens fully expanded, the header or a
- * reduced sheet drags between sizes, and swiping the reduced sheet down returns to the crop.
- * [onHandoff] ends the overlay after Open in browser.
+ * Image results in the same sheet as text results: it opens fully expanded and the header or a
+ * reduced sheet drags between sizes. Whenever the sheet ends the search (Back to crop, swiping the
+ * reduced sheet away, or Open in browser just before [onHandoff] ends the overlay), it calls
+ * [onBack], which must end [session].
  */
 @Composable
-internal fun VisualSearchPane(session: VisualSearchSession, onHandoff: () -> Unit, modifier: Modifier = Modifier) {
+internal fun VisualSearchPane(
+    session: VisualSearchSession,
+    onBack: () -> Unit,
+    onHandoff: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val shapes = MaterialTheme.shapes
@@ -39,7 +45,7 @@ internal fun VisualSearchPane(session: VisualSearchSession, onHandoff: () -> Uni
         val body = ComposeView(context).apply {
             setContent { MaterialTheme(colors, shapes, typography) { VisualSearchBody(session) } }
         }
-        visualResultsSheet(context, session, body, onHandoff)
+        visualResultsSheet(context, session, body, onBack, onHandoff)
     }
     ResultsSheetPane(host, colors.surface, modifier) {
         it.updateContent(colors.surface.toArgb(), colors.onSurface.toArgb(), colors.primary.toArgb())
@@ -47,14 +53,20 @@ internal fun VisualSearchPane(session: VisualSearchSession, onHandoff: () -> Uni
 }
 
 /** The shared results sheet for an image search, fully expanded from the start. */
-internal fun visualResultsSheet(context: Context, session: VisualSearchSession, body: View, onHandoff: () -> Unit) =
-    ResultsSheet(context, VisualSheetSession(session, body), onDismiss = {},
-        initialMode = ResultsPaneMode.FULL, backLabel = R.string.visual_cancel, onHandoff = onHandoff)
+internal fun visualResultsSheet(
+    context: Context,
+    session: VisualSearchSession,
+    body: View,
+    onBack: () -> Unit,
+    onHandoff: () -> Unit,
+) = ResultsSheet(context, VisualSheetSession(session, body, onBack), onDismiss = {},
+    initialMode = ResultsPaneMode.FULL, backLabel = R.string.visual_cancel, onHandoff = onHandoff)
 
 /** Adapts the image search to the shared results sheet. */
 private class VisualSheetSession(
     private val visual: VisualSearchSession,
     private val content: View,
+    private val onBack: () -> Unit,
 ) : ResultsSheetSession {
     override val isOpen get() = visual.isOpen
     /** A status page with Retry, not results; a tap there must not expand the sheet. */
@@ -73,8 +85,8 @@ private class VisualSheetSession(
         (content.parent as? ViewGroup)?.removeView(content)
         parent.addView(content, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     }
-    /** Back to crop and swiping the reduced sheet away both return to the crop. */
-    override fun close() = visual.cancel()
+    /** Back to crop and swiping the reduced sheet away both return to the selection. */
+    override fun close() = onBack()
 }
 
 @Composable

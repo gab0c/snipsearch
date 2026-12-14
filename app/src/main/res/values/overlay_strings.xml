@@ -27,7 +27,6 @@
     </plurals>
     <string name="overlay_screenshot_no_text">Captured screen, no text found</string>
     <string name="overlay_screenshot_crop_mode">Captured screen, image selection</string>
-    <string name="overlay_screenshot_locked_crop">Selected image area</string>
     <string name="overlay_clear_selection">Clear text selection</string>
     <string name="overlay_select_image_action">Select image region</string>
     <string name="overlay_selection_cleared">Text selection cleared</string>
@@ -56,7 +55,6 @@
     <string name="overlay_results_action_expand">Expand search results</string>
     <string name="overlay_results_action_reduce">Reduce search results</string>
     <string name="overlay_results_action_close">Close search results</string>
-    <string name="visual_search">Search</string>
     <string name="visual_search_description">Search selected image</string>
     <string name="visual_cancel">Back to crop</string>
     <string name="visual_retry">Retry</string>
