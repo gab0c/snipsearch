@@ -49,7 +49,7 @@ internal class VisualSearchSession(
 
     var phase by mutableStateOf(Phase.IDLE); private set
     var isBridgeSubmitting by mutableStateOf(false); private set
-    /** The results page Open in browser hands off, once one has loaded. */
+    /** The results page Open in browser hands off, once one has loaded; never a Google Lens page. */
     var resultsPage by mutableStateOf<Uri?>(null); private set
 
     private var crop: Bitmap? = null
@@ -266,8 +266,15 @@ internal class VisualSearchSession(
         }
     }
 
-    /** Records the page the bridge committed; null when the WebView shows no reopenable results. */
-    internal fun showResultsPage(page: Uri?) { if (phase == Phase.RESULTS) resultsPage = page }
+    /**
+     * Records the page the bridge committed; null when the WebView shows no reopenable results.
+     * Google Lens pages are never recorded, so Open in browser stays hidden for them: the
+     * browser lacks the upload's WebView session and shows the page without the image or
+     * any matches (issue #89).
+     */
+    internal fun showResultsPage(page: Uri?) {
+        if (phase == Phase.RESULTS) resultsPage = page.takeUnless { provider?.id == "google-lens" }
+    }
 
     fun attachTo(parent: ViewGroup) {
         if (phase == Phase.RESULTS) bridge.attachTo(parent)

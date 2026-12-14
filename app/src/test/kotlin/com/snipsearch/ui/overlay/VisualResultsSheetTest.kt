@@ -59,7 +59,7 @@ class VisualResultsSheetTest {
         }
     }
 
-    private class Fixture {
+    private class Fixture(provider: String = "google-lens") {
         val activity: Activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         val jobs = ArrayDeque<Runnable>()
         lateinit var page: Page
@@ -79,7 +79,7 @@ class VisualResultsSheetTest {
 
         init {
             activity.getSharedPreferences("snipsearch_settings", Context.MODE_PRIVATE).edit().clear()
-                .putString("default_visual_provider_id", "google-lens").commit()
+                .putString("default_visual_provider_id", provider).commit()
         }
 
         /** What the crop's Search tap does: start the search and show its tray. */
@@ -220,22 +220,29 @@ class VisualResultsSheetTest {
         } finally { f.close() }
     }
 
+    /** The header's Open in browser button, after the results page reported [page]. */
+    private fun browserAfterResults(f: Fixture, page: android.net.Uri): Button {
+        f.search()
+        f.encode()
+        val header = (f.sheet.getChildAt(0) as ViewGroup).getChildAt(0) as ViewGroup
+        val browser = (0 until header.childCount).map(header::getChildAt).filterIsInstance<Button>()
+            .single { it.contentDescription == f.activity.getString(R.string.overlay_open_browser) }
+        // Nothing to hand off until the upload's results page has loaded.
+        assertEquals(View.GONE, browser.visibility)
+        f.session.showResultsPage(page)
+        f.sheet.updateContent(0xff202124.toInt(), 0xffffffff.toInt(), 0xff9ccbff.toInt())
+        f.sheet.measure(View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY))
+        f.sheet.layout(0, 0, 1000, 1000)
+        return browser
+    }
+
     @Test fun openInBrowserAppearsWithTheResultsPageAndHandsItOff() {
-        val f = Fixture()
+        val f = Fixture("yandex-images")
         try {
-            f.search()
-            f.encode()
-            val header = (f.sheet.getChildAt(0) as ViewGroup).getChildAt(0) as ViewGroup
-            val browser = (0 until header.childCount).map(header::getChildAt).filterIsInstance<Button>()
-                .single { it.contentDescription == f.activity.getString(R.string.overlay_open_browser) }
-            // Nothing to hand off until the upload's results page has loaded.
-            assertEquals(View.GONE, browser.visibility)
-            val page = android.net.Uri.parse("https://lens.google.com/search?p=synthetic")
-            f.session.showResultsPage(page)
-            f.sheet.updateContent(0xff202124.toInt(), 0xffffffff.toInt(), 0xff9ccbff.toInt())
-            f.sheet.measure(View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY))
-            f.sheet.layout(0, 0, 1000, 1000)
+            val page = android.net.Uri.parse("https://yandex.com/images/search?rpt=imageview&cbir_id=synthetic")
+            val browser = browserAfterResults(f, page)
             assertEquals(View.VISIBLE, browser.visibility)
+            val header = browser.parent as ViewGroup
             val back = header.getChildAt(2)
             val clear = header.getChildAt(1)
             assertTrue(back.right <= browser.left && browser.right <= clear.left)
@@ -249,6 +256,18 @@ class VisualResultsSheetTest {
             assertFalse(f.session.isOpen)
             assertNull(f.session.resultsPage)
             assertEquals(1, f.page.uploads)
+        } finally { f.close() }
+    }
+
+    /** The browser lacks the upload's WebView session, so Lens pages open without results (#89). */
+    @Test fun googleLensResultsOfferNoOpenInBrowser() {
+        val f = Fixture("google-lens")
+        try {
+            val browser = browserAfterResults(f, android.net.Uri.parse("https://www.google.com/search?vsrid=synthetic"))
+            assertEquals(View.GONE, browser.visibility)
+            assertNull(f.session.resultsPage)
+            assertTrue(f.session.isOpen)
+            assertNull(shadowOf(f.activity).nextStartedActivity)
         } finally { f.close() }
     }
 }
