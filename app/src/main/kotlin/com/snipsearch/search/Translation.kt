@@ -1,0 +1,66 @@
+package com.snipsearch.search
+
+import android.content.Context
+import androidx.annotation.StringRes
+import java.util.Locale
+import kotlinx.coroutines.CoroutineScope
+
+/** Target languages offered in the overlay. */
+internal val TRANSLATION_LANGUAGES = listOf(
+    "ar", "bg", "ca", "zh-CN", "zh-TW", "cs", "da", "nl", "en", "et", "fi", "fr", "de", "el",
+    "he", "hi", "hu", "id", "ga", "it", "ja", "ko", "lv", "lt", "ms", "fa", "pl", "pt", "ro",
+    "ru", "sk", "sl", "es", "sv", "th", "tr", "uk", "vi",
+)
+
+/** The offered language closest to [locale], or English when the system language is not offered. */
+internal fun systemTranslationTarget(locale: Locale = Locale.getDefault()): String {
+    val tag = when (val language = locale.language) {
+        "zh" -> if (locale.script == "Hant" || (locale.script.isEmpty() && locale.country in setOf("TW", "HK", "MO"))) "zh-TW" else "zh-CN"
+        "iw" -> "he"
+        "in" -> "id"
+        else -> language
+    }
+    return tag.takeIf { it in TRANSLATION_LANGUAGES } ?: "en"
+}
+
+/** One explicit screen translation. The block index is also its position in the response. */
+internal data class TranslationRequest(val texts: List<String>, val source: String, val target: String) {
+    fun isValid(): Boolean = (source == "auto" || language.matches(source)) &&
+        language.matches(target) && source != target && texts.size in 1..128 &&
+        texts.all { it.isNotBlank() && '\n' !in it && '\r' !in it } &&
+        texts.sumOf { it.length } <= 4800
+
+    override fun toString() = "TranslationRequest(${texts.size} blocks)"
+
+    private companion object {
+        val language = Regex("[a-z]{2,3}(-[A-Z]{2})?")
+    }
+}
+
+internal sealed interface TranslationResult {
+    data class Success(val texts: List<String>, val detectedSource: String?) : TranslationResult {
+        override fun toString() = "Success(${texts.size} blocks)"
+    }
+    data object Failed : TranslationResult
+}
+
+/** Main-thread owner of one overlay's submissions. Closing it cancels work and drops any pending callback. */
+internal interface ScreenTranslator : AutoCloseable {
+    fun submit(request: TranslationRequest, callback: (TranslationResult) -> Unit)
+}
+
+/**
+ * A translation backend the overlay can offer. A [remote] provider receives screen text, so the user
+ * confirms it once before the first submission, and it needs network access.
+ */
+internal class TranslationProvider(
+    val id: String,
+    @param:StringRes val name: Int,
+    val remote: Boolean,
+    val create: (Context, CoroutineScope) -> ScreenTranslator,
+)
+
+internal object TranslationProviders {
+    /** The provider the overlay offers, or null to hide translation. None is registered yet. */
+    fun current(@Suppress("UNUSED_PARAMETER") context: Context): TranslationProvider? = null
+}
