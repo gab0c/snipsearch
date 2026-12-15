@@ -19,6 +19,7 @@
 ## What it does
 
 - **Search any text on screen.** Drag across words, even in images or apps that don't let you select text, then search or copy them. Links, email addresses and phone numbers in the selection get their own buttons.
+- **Translate in place.** Tap **Google Translate** on the frozen screen to read the text where it appeared.
 - **Search or copy part of an image.** Circle something to crop it, adjust the box, then search it with Google Lens, Bing Visual Search or Yandex, or copy it to paste somewhere else.
 - **Open QR codes and barcodes.** Codes on screen are decoded on the phone and labeled with a chip. Tap it to open the link or copy the contents.
 - **See results without leaving the screen.** Results from Google, DuckDuckGo, Brave Search or Startpage open in a sheet over the frozen screen. Results you tap open in your browser.
@@ -34,11 +35,13 @@ flowchart LR
         ocr --> overlay["Overlay<br>select text or<br>circle an image"]
         codes --> overlay
     end
-    subgraph web ["Only after you tap Search"]
+    subgraph web ["Only after you tap Search or Translate"]
         text["Text search<br>Google, DuckDuckGo,<br>Brave, Startpage"]
+        translate["Screen text<br>Google Translate"]
         image["Image search<br>Google Lens,<br>Bing, Yandex"]
     end
     overlay --> text
+    overlay --> translate
     overlay --> image
 ```
 
@@ -48,10 +51,16 @@ flowchart LR
 
 **Explicit search.** A text search loads the search engine's results page in a locked-down WebView inside the sheet. An image search re-encodes the crop as a fresh PNG in memory, which drops any metadata, and uploads it from inside the WebView. To the search engine it looks like an ordinary browser upload, and CAPTCHAs can be solved right in the sheet.
 
+## Translate a screen
+
+Open SnipSearch over the screen you want to read. When recognition finishes, tap **Google Translate**. The first time, check the destination and choose **Translate**. Later taps send the visible recognized text immediately. The screenshot stays on your phone. The target starts as your phone's language. Use the language buttons to change the source or target at any time, even while a translation is loading, and the screen translates again. Select translated words like any other text to search or copy them. Tap away from the text to move the language bar out of the way. Tap the translation icon to return to the original and select images.
+
+Google Translate uses Google's web service, which can change or rate-limit requests. If Google asks for verification, complete it in the embedded browser and tap **Retry**. Translation needs network access.
+
 ## Privacy and security
 
 - **Screen content never touches storage.** Screenshots, crops and recognized text stay in RAM and are zeroed when the overlay closes. A copied image stays in memory for the clipboard and expires after an hour.
-- **Nothing is sent automatically.** Recognized text, QR contents and pixels go nowhere until you tap Search or a chip.
+- **Nothing is sent automatically.** Recognized text, QR contents and pixels go nowhere until you tap Search, Translate or an action chip.
 - **Works without network access.** With GrapheneOS's Network permission turned off, text selection, Copy and QR codes keep working, and Search hands off to your browser.
 - **No Google or tracking SDKs.** No Google Play services, Firebase, ML Kit, analytics or crash reporting.
 - **Hardened for GrapheneOS.** The app opts into synchronous hardware memory tagging (MTE) on phones that support it and ships 16 KB page-aligned native code. The WebView has no file or content access and keeps each search engine to its own HTTPS origins. Cookies can be cleared with one tap, or on every close.

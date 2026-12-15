@@ -7,12 +7,16 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.snipsearch.R
+import com.snipsearch.search.GoogleTranslate
 import com.snipsearch.search.TRANSLATION_LANGUAGES
 import java.util.Locale
 
@@ -33,6 +37,11 @@ internal fun TranslateButton(provider: Int, onClick: () -> Unit, modifier: Modif
 
 @Composable
 internal fun BoxScope.TranslationControls(state: ScreenTranslation) {
+    val challenge = state.verification
+    if (challenge != null) {
+        VerificationPanel(challenge, state::submit, state::close)
+        return
+    }
     val translated = state.success
     val error = state.message
     val providerName = stringResource(state.name)
@@ -110,6 +119,36 @@ private fun RowScope.LanguageChoice(
                 DropdownMenuItem(
                     text = { Text(name(tag)) },
                     onClick = { expanded = false; select(tag) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VerificationPanel(google: GoogleTranslate, retry: () -> Unit, close: () -> Unit) {
+    val web = google.challenge ?: return
+    Surface(Modifier.fillMaxSize()) {
+        Column(Modifier.safeDrawingPadding().imePadding()) {
+            Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(close) { Icon(painterResource(R.drawable.ic_arrow_back), stringResource(R.string.translate_exit)) }
+                Text(stringResource(R.string.translate_verify), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                IconButton({ google.clearSession() }) {
+                    Icon(painterResource(R.drawable.ic_clear_session), stringResource(R.string.privacy_clear_session))
+                }
+                TextButton(retry) { Text(stringResource(R.string.translate_retry)) }
+            }
+            key(web) {
+                AndroidView(
+                    factory = { web },
+                    modifier = Modifier.fillMaxSize().pointerInput(google) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                if (event.changes.any { it.pressed && !it.previousPressed }) google.noteInteraction()
+                            }
+                        }
+                    },
                 )
             }
         }

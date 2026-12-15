@@ -2,6 +2,7 @@ package com.snipsearch.search
 
 import android.content.Context
 import androidx.annotation.StringRes
+import com.snipsearch.R
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 
@@ -42,6 +43,8 @@ internal sealed interface TranslationResult {
         override fun toString() = "Success(${texts.size} blocks)"
     }
     data object Failed : TranslationResult
+    /** The provider needs the user to complete an interactive check before a retry. */
+    data object Challenge : TranslationResult
 }
 
 /** Main-thread owner of one overlay's submissions. Closing it cancels work and drops any pending callback. */
@@ -61,6 +64,10 @@ internal class TranslationProvider(
 )
 
 internal object TranslationProviders {
-    /** The provider the overlay offers, or null to hide translation. None is registered yet. */
-    fun current(@Suppress("UNUSED_PARAMETER") context: Context): TranslationProvider? = null
+    private val google = TranslationProvider("google", R.string.translate_google, remote = true) { context, scope ->
+        GoogleTranslate(context, scope)
+    }
+
+    /** The provider the overlay offers, or null to hide translation. */
+    fun current(@Suppress("UNUSED_PARAMETER") context: Context): TranslationProvider? = google
 }

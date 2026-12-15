@@ -368,7 +368,7 @@ class CookieSessionManager internal constructor(
             val host = uri.host?.lowercase(java.util.Locale.ROOT)
             if (uri.scheme.equals("https", ignoreCase = true) && uri.rawUserInfo == null &&
                 (uri.port == -1 || uri.port == 443) &&
-                host in setOf("google.com", "www.google.com", "lens.google.com", "consent.google.com", "sorry.google.com") &&
+                host in setOf("google.com", "www.google.com", "lens.google.com", "translate.google.com", "consent.google.com", "sorry.google.com") &&
                 (uri.rawPath.isNullOrEmpty() || uri.rawPath == "/") && uri.rawQuery == null && uri.rawFragment == null
             ) "https://$host" else null
         } catch (_: Exception) { null }

@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.snipsearch.R
+import com.snipsearch.search.GoogleTranslate
 import com.snipsearch.search.ScreenTranslator
 import com.snipsearch.search.TranslationProvider
 import com.snipsearch.search.TranslationRequest
@@ -41,6 +42,7 @@ internal class ScreenTranslation(
         private set
     val success get() = result as? TranslationResult.Success
     val isOpen get() = blocks != null
+    val verification get() = (translator as? GoogleTranslate)?.takeIf { result == TranslationResult.Challenge }
 
     /** A local provider, or a remote one the user already confirmed, translates right away. */
     fun open(lines: List<TranslationBlock>) {

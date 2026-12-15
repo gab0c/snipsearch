@@ -181,7 +181,7 @@ internal fun OverlayScreen(
         TranslationProviders.current(sessionContext)?.let { ScreenTranslation(sessionContext, copyScope, it) }
     }
     DisposableEffect(translation) { onDispose { translation?.close() } }
-    val searchResultsVisible = search.isOpen || visual.isOpen
+    val searchResultsVisible = search.isOpen || visual.isOpen || translation?.verification != null
     LaunchedEffect(searchResultsVisible) {
         onSearchResultsVisibilityChanged(searchResultsVisible)
     }
