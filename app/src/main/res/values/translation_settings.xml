@@ -1,0 +1,13 @@
+<resources>
+    <string name="translation_settings_title">Screen translation</string>
+    <string name="translation_settings_scope">When you tap Translate, SnipSearch sends the recognized text from the whole screen to this provider. The screenshot stays on your phone.</string>
+    <string name="translation_settings_google">Google Translate</string>
+    <string name="translation_settings_libre">LibreTranslate</string>
+    <string name="translation_settings_endpoint">LibreTranslate URL</string>
+    <string name="translation_settings_endpoint_hint">Use a trusted HTTPS address ending in /translate. Leave out credentials and query parameters.</string>
+    <string name="translation_settings_proxy">Local proxy port (optional)</string>
+    <string name="translation_settings_proxy_hint">For a USB tunnel, enter the forwarded CONNECT proxy port. Leave blank to connect directly.</string>
+    <string name="translation_settings_proxy_invalid">Enter a port from 1 to 65535 or leave blank.</string>
+    <string name="translation_settings_save">Save translation settings</string>
+    <string name="translation_settings_saved">Translation settings saved</string>
+</resources>

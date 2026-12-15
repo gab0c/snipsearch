@@ -176,7 +176,9 @@ internal fun OverlayScreen(
     val clipLabel = stringResource(R.string.overlay_clip_label)
     val search = rememberTextSearchSession(onHandoff = onDismiss)
     val visual = remember(sessionContext) { VisualSearchSession(sessionContext, onDismiss = onDismiss) }
-    val searchResultsVisible = search.isOpen || visual.isOpen
+    val translation = remember(screenshot, sessionContext) { ScreenTranslation(sessionContext, copyScope) }
+    DisposableEffect(translation) { onDispose { translation.close() } }
+    val searchResultsVisible = search.isOpen || visual.isOpen || translation.verification != null
     LaunchedEffect(searchResultsVisible) {
         onSearchResultsVisibilityChanged(searchResultsVisible)
     }
@@ -296,10 +298,14 @@ internal fun OverlayScreen(
                 activeRegion,
                 Modifier.fillMaxSize(),
                 screenshotDescription = cropViewportDescription,
-                dimAlpha = emphasis,
+                dimAlpha = if (translation.success != null) ({ 0f }) else emphasis,
                 uncoveredTop = liveStatusBar,
             ) { viewport ->
-                if (crop == null) {
+                if (translation.isOpen) {
+                    translation.success?.let { reply ->
+                        TranslatedTextLayer(source, viewport, translation.blocks.orEmpty(), reply.texts)
+                    }
+                } else if (crop == null) {
                     val region = imageSelection
                     val codes = region?.let(codeScans::codesIn)
                     if (region != null) {
@@ -337,6 +343,8 @@ internal fun OverlayScreen(
                         viewport = viewport,
                         ocrLines = ocrLines,
                         ocrComplete = ocrComplete,
+                        translation = translation.takeIf { region == null },
+                        uncoveredTop = liveStatusBar,
                         links = if (search.isOpen) emptyList() else codeScans.visibleCodes(region),
                         // A resumed scan would log time spent in image mode as OCR latency.
                         timing = timing.takeIf { resumedFullScanId == 0L },
@@ -432,7 +440,8 @@ internal fun OverlayScreen(
             )
         }
         if (search.isOpen) TextSearchPane(search, onDismiss, Modifier.align(Alignment.BottomCenter))
-        if (!search.isOpen && !visual.isOpen) {
+        if (translation.isOpen) TranslationControls(translation)
+        if (!searchResultsVisible) {
             CloseButton(
                 onClose,
                 Modifier
@@ -458,6 +467,8 @@ internal fun BoxScope.TextSelection(
     viewport: CropViewport,
     ocrLines: List<OcrLine>,
     ocrComplete: Boolean,
+    translation: ScreenTranslation?,
+    uncoveredTop: Int,
     links: List<ScreenCode>,
     timing: OcrTiming?,
     search: TextSearchSession,
@@ -570,6 +581,18 @@ internal fun BoxScope.TextSelection(
         Modifier.fillMaxSize().semantics { traversalIndex = 3f },
         onCopied = onCopied,
     )
+    // Translation uses only visible OCR lines. Assist-only fallback bounds can be displaced.
+    if (translation != null && selection == null && !search.isOpen && ocrComplete && ocrLines.isNotEmpty()) {
+        TranslateButton(
+            translation.provider,
+            onClick = {
+                val visible = ocrLines.filter { it.words.isNotEmpty() && viewport.toCanvas(it.bounds).top >= uncoveredTop }
+                translation.open(translationBlocks(visible))
+            },
+            modifier = Modifier.align(Alignment.TopEnd).safeDrawingPadding()
+                .padding(horizontal = TOP_CONTROL_SIDE_MARGIN, vertical = TOP_CONTROL_TOP_MARGIN),
+        )
+    }
     if (selected.isNotEmpty() && resolvedOptions != null && !search.isOpen) {
         val rects = selectableWordCanvasRects(resolvedOptions.words, screen, viewport)
         val endpoint = activeSelectionHandle(resolvedOptions.words, rects, selection, activeHandle)
@@ -866,7 +889,7 @@ internal fun copyCrop(screenshot: Bitmap, region: PixelRegion): Bitmap? =
         crop
     }
 
-private inline fun <T> Bitmap.withSoftwarePixels(read: (Bitmap) -> T): T? {
+internal inline fun <T> Bitmap.withSoftwarePixels(read: (Bitmap) -> T): T? {
     if (config != Bitmap.Config.HARDWARE) return read(this)
     val software = copy(Bitmap.Config.ARGB_8888, true) ?: return null
     try {

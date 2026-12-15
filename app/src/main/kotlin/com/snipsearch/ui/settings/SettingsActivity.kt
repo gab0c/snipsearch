@@ -89,6 +89,7 @@ class SettingsActivity : ComponentActivity() {
                             Text(store.visualProvider.displayName)
                             Text(stringResource(R.string.settings_visual_scope), style = MaterialTheme.typography.bodySmall)
                         }
+                        TranslationSettings()
                         if (offerTile) AddTileRow()
                         Spacer(Modifier.height(12.dp))
                         OpensElsewhereButton(R.string.settings_assistant_button, onClick = ::openAssistantSettingsOrExplain)
