@@ -63,6 +63,7 @@ internal object ProviderEndpointPolicy {
         field: String,
         allowQuery: Boolean,
         maxLength: Int = MAX_URL_LENGTH,
+        allowCustomPort: Boolean = false,
     ): ProviderConfigError? {
         if (url.length > maxLength) {
             return error(ProviderConfigErrorCode.URL_TOO_LONG, field, "The URL exceeds the maximum length.")
@@ -120,8 +121,9 @@ internal object ProviderEndpointPolicy {
         if (host != host.lowercase(Locale.ROOT)) {
             return error(ProviderConfigErrorCode.NON_CANONICAL_URL, field, "The URL is not in canonical form.")
         }
-        if (uri.port != -1 && uri.port != 443) {
-            return error(ProviderConfigErrorCode.PORT_NOT_ALLOWED, field, "The URL port must be 443.")
+        if (uri.port != -1 && uri.port != 443 && !(allowCustomPort && uri.port in 1..65535)) {
+            val message = if (allowCustomPort) "The URL port is invalid." else "The URL port must be 443."
+            return error(ProviderConfigErrorCode.PORT_NOT_ALLOWED, field, message)
         }
         val lastLabel = host.substringAfterLast('.')
         // Resolvers read forms such as 127.1, 0177.0.0.1, 0x7f000001 or 1.0x7f as IPv4 addresses.

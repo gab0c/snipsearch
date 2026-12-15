@@ -1,0 +1,104 @@
+package com.snipsearch.search
+
+import android.webkit.WebSettings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import org.json.JSONArray
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.ConscryptMode
+import java.net.URLDecoder
+
+@RunWith(RobolectricTestRunner::class)
+@ConscryptMode(ConscryptMode.Mode.OFF)
+class GoogleTranslateTest {
+    private val request = TranslationRequest(listOf("Hello. How are you?", "English"), "auto", "es")
+
+    @Test fun preservesBlockIdentityAcrossSentencesVariantsAndReorderedReplies() {
+        val body = String(googleTranslationBody(request))
+        val calls = JSONArray(URLDecoder.decode(body.removePrefix("f.req="), "UTF-8")).getJSONArray(0)
+        assertEquals("1", calls.getJSONArray(0).getString(3))
+        assertEquals("Hello. How are you?", JSONArray(calls.getJSONArray(0).getString(1)).getJSONArray(0).getString(0))
+        fun reply(index: Int, variant: String) = JSONArray()
+            .put("wrb.fr").put("MkEWBc").put("""[null,[[$variant],"es",1,"en"]]""")
+            .put(org.json.JSONObject.NULL).put(org.json.JSONObject.NULL).put(org.json.JSONObject.NULL).put(index.toString())
+        val a = reply(1, """[null,null,null,null,null,[["Hola."],["¿Cómo estás?"]]]""")
+        val b = reply(2, """["Inglés",null,"(masculine)"]""")
+        assertEquals(
+            TranslationResult.Success(listOf("Hola. ¿Cómo estás?", "Inglés"), "en"),
+            parseGoogleTranslation(")]}'\n\n[$b,$a]", request),
+        )
+        for (rows in listOf("[$a]", "[$b,$a,$a]", "[$b,null]", "[]", "junk")) {
+            assertEquals(TranslationResult.Failed, parseGoogleTranslation(")]}'\n$rows", request))
+        }
+    }
+
+    private val scope = CoroutineScope(Dispatchers.Unconfined)
+    private fun translator(
+        online: Boolean = true,
+        send: suspend () -> TranslationResponse?,
+    ) = GoogleTranslate(
+        RuntimeEnvironment.getApplication(), scope,
+        CookieSessionManager(object : CookieSessionManager.Backend {
+            override fun remove(done: () -> Unit) = done()
+            override fun seed(origin: String, done: (Boolean) -> Unit) {
+                assertEquals(GOOGLE_TRANSLATE_ORIGIN, origin)
+                done(true)
+            }
+            override fun clearStorage() = Unit
+        }, { false }, { 60000 }, { 0 }, {}),
+        online = { online }, send = { _, _ -> send() },
+    )
+
+    @Test fun challengeIsScopedHardenedAndNeedsAnExplicitRetry() {
+        var calls = 0
+        val url = "https://www.google.com/sorry/index"
+        val client = translator {
+            calls++
+            TranslationResponse(302, "", if (calls == 1) url else "https://www.google.com.evil.test/")
+        }
+        var result: TranslationResult? = null
+        assertEquals(0, calls)
+        client.submit(request) { result = it }
+        assertEquals(TranslationResult.Challenge, result)
+        val web = requireNotNull(client.challenge)
+        assertEquals(url, shadowOf(web).lastLoadedUrl)
+        assertFalse(web.settings.allowFileAccess)
+        assertFalse(web.settings.allowContentAccess)
+        assertFalse(web.settings.domStorageEnabled)
+        assertEquals(WebSettings.LOAD_NO_CACHE, web.settings.cacheMode)
+        assertEquals(1, calls)
+        client.submit(request) { result = it }
+        assertTrue(shadowOf(web).wasDestroyCalled())
+        assertEquals(TranslationResult.Failed, result)
+        assertNull(client.challenge)
+        client.close()
+        scope.cancel()
+    }
+
+    @Test fun offlineAndDismissedSubmissionsCannotLoadOrPublish() {
+        var calls = 0
+        val offline = translator(online = false) { calls++; null }
+        var result: TranslationResult? = null
+        offline.submit(request) { result = it }
+        assertEquals(TranslationResult.Failed, result)
+        assertEquals(0, calls)
+        offline.close()
+        var cancelled = false
+        val active = translator {
+            try { awaitCancellation() } finally { cancelled = true }
+        }
+        result = null
+        active.submit(request) { result = it }
+        active.close()
+        assertTrue(cancelled)
+        assertNull(result)
+        scope.cancel()
+    }
+}
