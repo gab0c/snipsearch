@@ -79,6 +79,13 @@
                 android:value="android.service.quicksettings.CATEGORY_UTILITIES" />
         </service>
 
+        <!-- A temporary read grant to the default browser after an explicit Lens handoff. -->
+        <provider
+            android:name=".ui.overlay.LensBrowserProvider"
+            android:authorities="${applicationId}.lens"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
         <!-- Serves an image the user copied from the overlay to the app that pastes it, from RAM.
              Only the clipboard's own grant opens it. -->
         <provider

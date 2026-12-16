@@ -6,6 +6,8 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.view.ViewGroup
+import android.widget.Toast
+import com.snipsearch.R
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -49,7 +51,8 @@ internal class VisualSearchSession(
 
     var phase by mutableStateOf(Phase.IDLE); private set
     var isBridgeSubmitting by mutableStateOf(false); private set
-    /** The results page Open in browser hands off, once one has loaded; never a Google Lens page. */
+    val isLens get() = provider == BuiltInProviders.GOOGLE_LENS
+    /** Marks a committed result. A Lens URL is session-bound and must never be launched. */
     var resultsPage by mutableStateOf<Uri?>(null); private set
 
     private var crop: Bitmap? = null
@@ -130,16 +133,84 @@ internal class VisualSearchSession(
             phase = Phase.OFFLINE
             return
         }
+        phase = Phase.PREPARING
+        val ticket = generation
+        encodeCrop(image, imageFormat) { readyEncoded ->
+            if (!online() || readyEncoded == null) {
+                readyEncoded?.close()
+                phase = if (!online()) Phase.OFFLINE else Phase.ERROR
+                return@encodeCrop
+            }
+            stagedEncoder.stage(readyEncoded)
+            val result = try {
+                bridge.submit(UploadFormRequest(
+                    originUrl = origin,
+                    uploadEndpointUrl = if (protocol == UploadProtocol.BING_IMAGE_UPLOAD) {
+                        bingImageEndpoint(selected.uploadEndpointUrl, readyEncoded)
+                    } else selected.uploadEndpointUrl,
+                    fileFormFieldName = selected.fileFormFieldName,
+                    extraFormFields = selected.extraFormFields,
+                    // Only the crop is uploaded; no text accompanies it.
+                    imageFormat = imageFormat,
+                    protocol = protocol,
+                    imageQuality = DEFAULT_UPLOAD_QUALITY,
+                    allowedNavigationOrigins = if (selected.id == "google-lens") GOOGLE_ORIGINS else emptySet(),
+                ), image)
+            } catch (_: RuntimeException) {
+                if (generation == ticket) {
+                    isBridgeSubmitting = false
+                    phase = Phase.ERROR
+                }
+                bridge.cancelActiveSubmission()
+                return@encodeCrop
+            } finally { stagedEncoder.consumeUnstaged()?.close() }
+            // Synchronous WebView failure/cancellation can change generation during submit.
+            if (generation != ticket || phase != Phase.PREPARING) return@encodeCrop
+            when (result) {
+                is UploadSubmissionResult.Pending, is UploadSubmissionResult.Dispatched -> {
+                    phase = Phase.RESULTS
+                }
+                is UploadSubmissionResult.Failed -> {
+                    isBridgeSubmitting = false
+                    phase = if (result.reason == UploadFailureReason.OFFLINE) Phase.OFFLINE else Phase.ERROR
+                }
+            }
+        }
+    }
+
+    /** Re-submit only the original locked crop, after the user taps Open in browser. */
+    fun openLensInBrowser(onOpened: () -> Unit) {
+        val image = crop ?: return
+        val page = resultsPage ?: return
+        if (!isLens || phase != Phase.RESULTS || pendingEncoding != null || image.isRecycled) return
+        if (!online()) {
+            Toast.makeText(context, R.string.visual_offline, Toast.LENGTH_SHORT).show()
+            return
+        }
+        encodeCrop(image, DEFAULT_UPLOAD_FORMAT) { encoded ->
+            encoded.use {
+                if (phase != Phase.RESULTS || resultsPage != page) return@encodeCrop
+                if (!online()) {
+                    Toast.makeText(context, R.string.visual_offline, Toast.LENGTH_SHORT).show()
+                    return@encodeCrop
+                }
+                val bytes = encoded?.detachBytes()
+                if (bytes != null && LensBrowserHandoff.launch(context, bytes)) onOpened()
+                else Toast.makeText(context, R.string.overlay_no_action_app, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    /** A worker owns its private copy until it finishes, even if the session ends first. */
+    private fun encodeCrop(image: Bitmap, imageFormat: UploadImageFormat, onEncoded: (UploadEncodedImage?) -> Unit) {
         val ownedCopy = try { image.copy(Bitmap.Config.ARGB_8888, true) }
         catch (_: RuntimeException) { null }
         catch (_: OutOfMemoryError) { null }
-        if (ownedCopy == null) { phase = Phase.ERROR; return }
+        if (ownedCopy == null) return onEncoded(null)
         val work = EncodingCrop(ownedCopy)
         pendingEncoding?.close()
         pendingEncoding = work
-        phase = Phase.PREPARING
-        isBridgeSubmitting = false
-        val ticket = ++generation
+        val ticket = generation
         try {
             encodeExecutor.execute {
                 val working = work.acquire()
@@ -161,55 +232,17 @@ internal class VisualSearchSession(
                 val readyEncoded = encoded
                 runOnMain {
                     if (pendingEncoding === work) pendingEncoding = null
-                    if (generation != ticket || phase != Phase.PREPARING || image.isRecycled) {
+                    if (generation != ticket || image.isRecycled) {
                         readyEncoded?.close()
                         return@runOnMain
                     }
-                    if (!online() || readyEncoded == null) {
-                        readyEncoded?.close()
-                        phase = if (!online()) Phase.OFFLINE else Phase.ERROR
-                        return@runOnMain
-                    }
-                    stagedEncoder.stage(readyEncoded)
-                    val result = try {
-                        bridge.submit(UploadFormRequest(
-                            originUrl = origin,
-                            uploadEndpointUrl = if (protocol == UploadProtocol.BING_IMAGE_UPLOAD) {
-                                bingImageEndpoint(selected.uploadEndpointUrl, readyEncoded)
-                            } else selected.uploadEndpointUrl,
-                            fileFormFieldName = selected.fileFormFieldName,
-                            extraFormFields = selected.extraFormFields,
-                            // Only the crop is uploaded; no text accompanies it.
-                            imageFormat = imageFormat,
-                            protocol = protocol,
-                            imageQuality = DEFAULT_UPLOAD_QUALITY,
-                            allowedNavigationOrigins = if (selected.id == "google-lens") GOOGLE_ORIGINS else emptySet(),
-                        ), image)
-                    } catch (_: RuntimeException) {
-                        if (generation == ticket) {
-                            isBridgeSubmitting = false
-                            phase = Phase.ERROR
-                        }
-                        bridge.cancelActiveSubmission()
-                        return@runOnMain
-                    } finally { stagedEncoder.consumeUnstaged()?.close() }
-                    // Synchronous WebView failure/cancellation can change generation during submit.
-                    if (generation != ticket || phase != Phase.PREPARING) return@runOnMain
-                    when (result) {
-                        is UploadSubmissionResult.Pending, is UploadSubmissionResult.Dispatched -> {
-                            phase = Phase.RESULTS
-                        }
-                        is UploadSubmissionResult.Failed -> {
-                            isBridgeSubmitting = false
-                            phase = if (result.reason == UploadFailureReason.OFFLINE) Phase.OFFLINE else Phase.ERROR
-                        }
-                    }
+                    onEncoded(readyEncoded)
                 }
             }
         } catch (_: RuntimeException) {
             work.close()
             if (pendingEncoding === work) pendingEncoding = null
-            if (generation == ticket) phase = Phase.ERROR
+            if (generation == ticket) onEncoded(null)
         }
     }
 
@@ -266,14 +299,13 @@ internal class VisualSearchSession(
         }
     }
 
-    /**
-     * Records the page the bridge committed; null when the WebView shows no reopenable results.
-     * Google Lens pages are never recorded, so Open in browser stays hidden for them: the
-     * browser lacks the upload's WebView session and shows the page without the image or
-     * any matches (issue #89).
-     */
     internal fun showResultsPage(page: Uri?) {
-        if (phase == Phase.RESULTS) resultsPage = page.takeUnless { provider?.id == "google-lens" }
+        if (phase != Phase.RESULTS) return
+        // Consent, CAPTCHA and the upload endpoint are not result pages.
+        resultsPage = page?.takeIf {
+            !isLens || (it.scheme == "https" && it.encodedAuthority == "www.google.com" &&
+                it.encodedPath == "/search" && !it.getQueryParameter("vsrid").isNullOrBlank())
+        }
     }
 
     fun attachTo(parent: ViewGroup) {

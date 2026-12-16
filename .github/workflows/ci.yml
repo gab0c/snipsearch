@@ -35,7 +35,8 @@ jobs:
           cache-provider: basic
 
       - name: Verify dependency checksums and signatures
-        run: ./gradlew --dependency-verification strict help
+        # Revalidate cached metadata so a cached missing plugin cannot break every PR.
+        run: ./gradlew --refresh-dependencies --dependency-verification strict help --info --stacktrace
 
       - name: Android Lint security gate
         run: ./gradlew lintRelease
