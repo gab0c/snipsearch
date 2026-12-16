@@ -1,0 +1,219 @@
+package com.snipsearch.translation.ondevice
+
+import com.snipsearch.search.TranslationRequest
+import com.snipsearch.search.TranslationResult
+import java.io.File
+import java.nio.ByteBuffer
+import java.util.concurrent.AbstractExecutorService
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.ConscryptMode
+
+@RunWith(RobolectricTestRunner::class)
+@ConscryptMode(ConscryptMode.Mode.OFF)
+class OnDeviceScreenTranslatorTest {
+    /** Runs queued tasks only when asked, so tests control the order of submissions and work. */
+    private class ManualExecutor : AbstractExecutorService() {
+        val queue = ArrayDeque<Runnable>()
+        var shut = false
+        override fun execute(command: Runnable) { queue += command }
+        fun runAll() { while (queue.isNotEmpty()) queue.removeFirst().run() }
+        override fun shutdown() { shut = true }
+        override fun shutdownNow(): MutableList<Runnable> = queue.toMutableList().also { shut = true; queue.clear() }
+        override fun isShutdown() = shut
+        override fun isTerminated() = shut && queue.isEmpty()
+        override fun awaitTermination(timeout: Long, unit: TimeUnit) = true
+    }
+
+    private class Packs(override val pairs: Set<String>) : LanguagePacks {
+        val opened = mutableListOf<String>()
+        override fun open(pair: String): PackFiles {
+            opened += pair
+            return PackFiles(ByteBuffer.allocate(0), ByteBuffer.allocate(0), ByteBuffer.allocate(0)) { ByteArray(0) }
+        }
+    }
+
+    private inner class FakeEngine(val pair: String) : Engine {
+        var closed = false
+        override fun translate(sentences: List<String>, checkCancelled: () -> Unit): List<String> {
+            calls += pair to sentences
+            beforeTranslate(checkCancelled)
+            return sentences.map { "$pair[$it]" }
+        }
+        override fun close() { closed = true }
+    }
+
+    private val calls = mutableListOf<Pair<String, List<String>>>()
+    private val engines = mutableListOf<FakeEngine>()
+    private var beforeTranslate: (() -> Unit) -> Unit = {}
+    private val executor = ManualExecutor()
+    private val results = mutableListOf<TranslationResult>()
+
+    /** Idle releases scheduled by the models, run only when a test asks. */
+    private val idle = mutableListOf<FutureTask<Unit>>()
+
+    private fun models(vararg pairs: String, failing: Boolean = false, factory: ((Packs) -> Engine)? = null): OnDeviceModels {
+        val packs = Packs(pairs.toSet())
+        return OnDeviceModels(
+            packs = packs,
+            engineFactory = {
+                when {
+                    failing -> throw IllegalArgumentException("bad pack")
+                    factory != null -> factory(packs)
+                    else -> FakeEngine(packs.opened.last()).also(engines::add)
+                }
+            },
+            executor = executor,
+            schedule = { task, _ -> FutureTask(task, Unit).also(idle::add) },
+        )
+    }
+
+    private fun translator(vararg pairs: String, failing: Boolean = false): Pair<OnDeviceScreenTranslator, Packs> {
+        val models = models(*pairs, failing = failing)
+        return OnDeviceScreenTranslator(models, deliver = Runnable::run) to models.packs as Packs
+    }
+
+    private fun OnDeviceScreenTranslator.translate(source: String, target: String, vararg texts: String) {
+        submit(TranslationRequest(texts.toList(), source, target)) { results += it }
+        executor.runAll()
+    }
+
+    @Test
+    fun translatesEverySentenceOfTheScreenInOneCallAndRejoinsBlocks() {
+        val (translator, _) = translator("de-en")
+        translator.translate("de", "en", "Hallo. Wie geht's?", "Einstellungen")
+        assertEquals(listOf("de-en" to listOf("Hallo.", "Wie geht's?", "Einstellungen")), calls)
+        assertEquals(TranslationResult.Success(listOf("de-en[Hallo.] de-en[Wie geht's?]", "de-en[Einstellungen]"), "de"), results.single())
+    }
+
+    @Test
+    fun pivotsThroughEnglishAndJoinsWithoutSpacesForJapanese() {
+        val (translator, packs) = translator("ru-en", "en-ja")
+        translator.translate("ru", "ja", "Привет. Пока.")
+        assertEquals(listOf("ru-en", "en-ja"), packs.opened)
+        assertEquals(listOf("en-ja[ru-en[Привет.]]en-ja[ru-en[Пока.]]"), (results.single() as TranslationResult.Success).texts)
+    }
+
+    @Test
+    fun detectsTheSourceForAutoAndReportsIt() {
+        val (translator, _) = translator("de-en", "ru-en")
+        translator.translate("auto", "en", "Настройки приватности")
+        assertEquals("ru", (results.single() as TranslationResult.Success).detectedSource)
+    }
+
+    @Test
+    fun returnsTheTextUnchangedWhenSourceAndTargetMatch() {
+        val (translator, packs) = translator("de-en")
+        translator.translate("auto", "en", "The settings are not available for this account")
+        assertEquals(TranslationResult.Success(listOf("The settings are not available for this account"), "en"), results.single())
+        assertTrue(packs.opened.isEmpty())
+    }
+
+    @Test
+    fun failsWhenNoPackCoversTheDirectionOrAPackIsBroken() {
+        translator("de-en").first.translate("de", "fr", "Hallo")
+        assertEquals(TranslationResult.Failed, results.removeLast())
+        translator("de-en", failing = true).first.translate("de", "en", "Hallo")
+        assertEquals(TranslationResult.Failed, results.removeLast())
+    }
+
+    @Test
+    fun keepsTheOriginalForABlockThatTranslatesToNothing() {
+        val models = models("de-en") { object : Engine {
+            override fun translate(sentences: List<String>, checkCancelled: () -> Unit) = sentences.map { "" }
+            override fun close() = Unit
+        } }
+        OnDeviceScreenTranslator(models, Runnable::run).translate("de", "en", "Hallo")
+        assertEquals(listOf("Hallo"), (results.single() as TranslationResult.Success).texts)
+    }
+
+    @Test
+    fun aNewerSubmissionStopsTheRunningOneAndOnlyTheNewestIsDelivered() {
+        val (translator, _) = translator("de-en")
+        var resubmitted = false
+        beforeTranslate = { check ->
+            if (!resubmitted) {
+                resubmitted = true
+                translator.submit(TranslationRequest(listOf("Neu"), "de", "en")) { results += it }
+                check()  // the first request is now stale
+            }
+        }
+        translator.translate("de", "en", "Alt")
+        assertEquals(listOf("de-en[Neu]"), results.map { (it as TranslationResult.Success).texts.single() })
+    }
+
+    @Test
+    fun overlaysShareLoadedDirectionsUntilIdleAndClosingOnlyDropsLateResults() {
+        val models = models("de-en", "ru-en", "en-de")
+        val packs = models.packs as Packs
+        val first = OnDeviceScreenTranslator(models, Runnable::run)
+        first.translate("de", "en", "Eins")
+        first.translate("de", "en", "Zwei")
+        assertEquals(listOf("de-en"), packs.opened)
+        first.translate("ru", "de", "Три")  // needs two more: the oldest is released
+        assertEquals(listOf("de-en", "ru-en", "en-de"), packs.opened)
+        assertTrue(engines[0].closed)
+        first.submit(TranslationRequest(listOf("Vier"), "de", "en")) { results += it }
+        first.close()
+        executor.runAll()
+        assertEquals(3, results.size)
+        first.translate("de", "en", "Fünf")
+        assertEquals(3, results.size)
+
+        // The next overlay reuses what is loaded, and each request restarts the idle countdown.
+        assertFalse(engines[1].closed || engines[2].closed)
+        val second = OnDeviceScreenTranslator(models, Runnable::run)
+        second.translate("ru", "de", "Шесть")
+        assertEquals(3, packs.opened.size)
+        assertEquals(4, results.size)
+        idle.dropLast(1).forEach(FutureTask<Unit>::run)
+        assertTrue(idle.dropLast(1).all { it.isCancelled })
+        assertFalse(engines[1].closed)
+        idle.last().run()
+        executor.runAll()
+        assertTrue(engines.all { it.closed })
+        second.translate("ru", "en", "Семь")
+        assertEquals(listOf("de-en", "ru-en", "en-de", "ru-en"), packs.opened)
+    }
+
+    @Test
+    fun releaseUnderMemoryPressureClosesEveryModel() {
+        val models = models("de-en")
+        OnDeviceScreenTranslator(models, Runnable::run).translate("de", "en", "Eins")
+        models.release()
+        executor.runAll()
+        assertTrue(engines.single().closed)
+    }
+
+    @Test
+    fun providerOffersOnlyTheLanguagesItsPacksCover() {
+        val provider = OnDeviceTranslation.provider(models("de-en", "en-de", "ru-en", "ja-en"))!!
+        assertEquals(listOf("en", "de", "ja", "ru"), provider.sources)
+        assertEquals(listOf("en", "de"), provider.targets)
+        assertFalse(provider.remote)
+        assertEquals(listOf("ru"), OnDeviceTranslation.provider(models("ru-en"))!!.sources)
+        assertEquals(listOf("zh-CN", "zh-TW"), OnDeviceTranslation.provider(models("zh-en"))!!.sources)
+        assertEquals(null, OnDeviceTranslation.provider(models()))
+    }
+
+    @Test
+    fun packageStaysOffTheNetworkAndOutOfStorage() {
+        val root = listOf(File("src/main/kotlin"), File("app/src/main/kotlin")).first { it.isDirectory }
+        val sources = root.resolve("com/snipsearch/translation/ondevice").walkTopDown().filter { it.extension == "kt" }.toList()
+        assertTrue(sources.size >= 5)
+        val forbidden = listOf(
+            "HttpsURLConnection", "HttpURLConnection", "openConnection", "java.net", "Socket", "WebView",
+            "FileOutputStream", "RandomAccessFile", "filesDir", "cacheDir", "SharedPreferences", "openFileOutput",
+        )
+        for (source in sources) {
+            val text = source.readText()
+            for (token in forbidden) assertFalse("${source.name} uses $token", text.contains(token))
+        }
+    }
+}

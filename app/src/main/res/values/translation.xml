@@ -2,6 +2,7 @@
     <string name="translate_google">Google Translate</string>
     <string name="translate_screen">Translate screen</string>
     <string name="translate_provider">Translate with %1$s. Choose another service</string>
+    <string name="translate_on_device">On device</string>
     <string name="translate_disclosure">Send the text visible on this screen to %1$s? Future taps on Translate will send screen text to this provider. The image stays on your phone.</string>
     <string name="translate_local">Translate the text on this screen. It stays on your phone.</string>
     <string name="translate_submit">Translate</string>

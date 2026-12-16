@@ -3,6 +3,7 @@ package com.snipsearch.search
 import android.content.Context
 import androidx.annotation.StringRes
 import com.snipsearch.R
+import com.snipsearch.translation.ondevice.OnDeviceTranslation
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 
@@ -77,6 +78,9 @@ internal object TranslationProviders {
         GoogleTranslate(context, scope)
     }
 
-    /** The providers the overlay offers, in order of preference. An empty list hides translation. */
-    fun available(@Suppress("UNUSED_PARAMETER") context: Context): List<TranslationProvider> = listOf(google)
+    /**
+     * The providers the overlay offers, in order of preference. On-device translation comes first when
+     * language packs are installed, because screen text never leaves the phone.
+     */
+    fun available(context: Context): List<TranslationProvider> = listOfNotNull(OnDeviceTranslation.provider(context), google)
 }
