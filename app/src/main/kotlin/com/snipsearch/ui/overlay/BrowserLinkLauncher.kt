@@ -15,7 +15,7 @@ internal object BrowserLinkLauncher {
     internal const val SESSION = "android.support.customtabs.extra.SESSION"
     internal val browserProbe: Uri = Uri.parse("https://example.invalid/")
 
-    private fun defaultBrowserPackage(context: Context): String? {
+    internal fun defaultBrowserPackage(context: Context): String? {
         // Resolve a generic web URL, so a result URL's app-link handler cannot override the browser.
         val probe = Intent(Intent.ACTION_VIEW, browserProbe).addCategory(Intent.CATEGORY_BROWSABLE)
         val manager = context.packageManager

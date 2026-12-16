@@ -65,6 +65,10 @@ internal interface ResultsSheetSession {
     val loading: Boolean get() = false
     /** The search or results page that Open in browser hands off, if any. */
     val target: String?
+    fun openInBrowser(context: Context, onOpened: () -> Unit) {
+        val url = target ?: return
+        if (BrowserLinkLauncher.openSearch(context, Uri.parse(url))) onOpened()
+    }
     val canClearSession: Boolean
     fun clearSession(onComplete: (Boolean) -> Unit)
     fun noteInteraction()
@@ -427,8 +431,7 @@ internal class ResultsSheet(
     }
 
     private fun openBrowser() {
-        val target = session.target ?: return
-        if (BrowserLinkLauncher.openSearch(context, Uri.parse(target))) {
+        session.openInBrowser(context) {
             dismissed = true
             session.close()
             onHandoff()

@@ -2,6 +2,8 @@ package com.snipsearch.ui.overlay
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.graphics.Bitmap
 import android.os.Looper
 import android.view.MotionEvent
@@ -64,7 +66,8 @@ class VisualResultsSheetTest {
         val jobs = ArrayDeque<Runnable>()
         lateinit var page: Page
         private val cookies = immediateCookies()
-        val session = VisualSearchSession(activity, cookies = cookies, online = { true },
+        var online = true
+        val session = VisualSearchSession(activity, cookies = cookies, online = { online },
             encodeExecutor = Executor { jobs.addLast(it) }, bridgeFactory = { callback ->
                 WebViewFormUploadBridge(activity, isNetworkAvailable = { true }, cookieSessionManager = { cookies },
                     createWebView = { Page(activity).also { page = it } }, onStateChanged = callback)
@@ -259,14 +262,91 @@ class VisualResultsSheetTest {
         } finally { f.close() }
     }
 
-    /** The browser lacks the upload's WebView session, so Lens pages open without results (#89). */
-    @Test fun googleLensResultsOfferNoOpenInBrowser() {
-        val f = Fixture("google-lens")
+    @Test fun lensTapGivesOnlyTheDefaultBrowserATemporaryFormInsteadOfTheSessionUrl() {
+        val f = Fixture()
         try {
-            val browser = browserAfterResults(f, android.net.Uri.parse("https://www.google.com/search?vsrid=synthetic"))
-            assertEquals(View.GONE, browser.visibility)
-            assertNull(f.session.resultsPage)
+            resolveLensBrowser(f.activity)
+            val page = Uri.parse("https://www.google.com/search?vsrid=synthetic&gsessionid=private")
+            val browser = browserAfterResults(f, page)
+            assertEquals(View.VISIBLE, browser.visibility)
+            assertTrue(f.jobs.isEmpty())
+            assertNull(shadowOf(f.activity).nextStartedActivity)
+            browser.performClick()
+            browser.performClick()
+            assertEquals(1, f.jobs.size)
             assertTrue(f.session.isOpen)
+            f.jobs.removeFirst().run()
+            f.idle()
+            val intent = shadowOf(f.activity).nextStartedActivity
+            assertEquals(Intent.ACTION_VIEW, intent.action)
+            assertEquals("example.browser", intent.`package`)
+            assertEquals("text/html", intent.type)
+            assertEquals("content", intent.scheme)
+            assertEquals("${f.activity.packageName}.lens", intent.data!!.authority)
+            assertFalse(intent.dataString!!.contains("private"))
+            assertNull(intent.extras)
+            assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION, intent.flags)
+            assertNotNull(LensBrowserHandoff.size(intent.data!!, "example.browser"))
+            assertEquals(1, f.handoffs)
+            assertFalse(f.session.isOpen)
+            assertEquals(1, f.page.uploads)
+        } finally { LensBrowserHandoff.clear(); f.close() }
+    }
+
+    @Test fun lensHidesBrowserForNonResultsAndCancelsAnOutstandingHandoffOnBack() {
+        val f = Fixture()
+        try {
+            resolveLensBrowser(f.activity)
+            val browser = browserAfterResults(f, Uri.parse("https://consent.google.com/m"))
+            for (url in listOf(
+                "https://sorry.google.com/search?vsrid=x", "https://lens.google.com/v3/upload",
+                "https://www.google.com/search?q=x", "https://www.google.com/search?vsrid=",
+                "https://www.google.com/url?vsrid=x", "https://www.google.com.evil.test/search?vsrid=x",
+            )) {
+                f.session.showResultsPage(Uri.parse(url))
+                assertNull(url, f.session.resultsPage)
+            }
+            assertEquals(View.GONE, browser.visibility)
+            f.session.showResultsPage(Uri.parse("https://www.google.com/search?vsrid=synthetic"))
+            f.session.openLensInBrowser { fail() }
+            f.session.cancel()
+            f.jobs.removeFirst().run()
+            f.idle()
+            assertNull(shadowOf(f.activity).nextStartedActivity)
+        } finally { f.close() }
+    }
+
+    @Test fun losingNetworkOrChangingPagesDuringLensEncodingDoesNotLaunchTheBrowser() {
+        val f = Fixture()
+        try {
+            resolveLensBrowser(f.activity)
+            val browser = browserAfterResults(f, Uri.parse("https://www.google.com/search?vsrid=synthetic"))
+            browser.performClick()
+            f.online = false
+            f.jobs.removeFirst().run()
+            f.idle()
+            browser.performClick()
+            assertTrue(f.jobs.isEmpty())
+            f.online = true
+            browser.performClick()
+            f.session.showResultsPage(null)
+            f.jobs.removeFirst().run()
+            f.idle()
+            assertTrue(f.session.isOpen)
+            assertEquals(0, f.handoffs)
+            assertNull(shadowOf(f.activity).nextStartedActivity)
+        } finally { f.close() }
+    }
+
+    @Test fun noDefaultBrowserLeavesLensResultsAvailableWithoutLaunchingAChooser() {
+        val f = Fixture()
+        try {
+            val browser = browserAfterResults(f, Uri.parse("https://www.google.com/search?vsrid=synthetic"))
+            browser.performClick()
+            f.jobs.removeFirst().run()
+            f.idle()
+            assertTrue(f.session.isOpen)
+            assertEquals(0, f.handoffs)
             assertNull(shadowOf(f.activity).nextStartedActivity)
         } finally { f.close() }
     }

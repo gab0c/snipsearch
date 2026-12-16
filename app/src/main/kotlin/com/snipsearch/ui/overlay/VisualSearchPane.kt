@@ -74,6 +74,9 @@ private class VisualSheetSession(
         visual.phase != VisualSearchSession.Phase.RESULTS
     override val loading get() = visual.phase == VisualSearchSession.Phase.PREPARING || visual.isBridgeSubmitting
     override val target: String? get() = visual.resultsPage?.toString()
+    override fun openInBrowser(context: Context, onOpened: () -> Unit) {
+        if (visual.isLens) visual.openLensInBrowser(onOpened) else super.openInBrowser(context, onOpened)
+    }
     override val canClearSession get() = visual.canClearSession
     override fun clearSession(onComplete: (Boolean) -> Unit) = visual.clearSession(onComplete)
     // The upload bridge's page records its own touches for Smart retention.
