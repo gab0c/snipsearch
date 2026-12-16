@@ -97,4 +97,44 @@ class TranslatedTextLayerTest {
         assertEquals(scale(drawn[1].second), merged.words[1].bounds)
         assertEquals("Buenos días\n12.50", selectedText(merged.blocks, merged.words, 0..2))
     }
+
+    @Test
+    fun textWithoutSpacesStaysSelectableByWordAcrossWrappedLines() {
+        val lines = listOf(PixelRegion(0, 0, 120, 30), PixelRegion(0, 30, 120, 60))
+        val block = TranslationBlock("Lisbon is the capital and largest city of Portugal", PixelRegion(0, 0, 120, 60), lines)
+        val text = "里斯本是葡萄牙的首都和最大城市"
+        val layout = fitTranslation(block, text, Color.BLACK)
+        assertTrue(layout.lineCount > 1)
+        val ranges = selectableRanges(text, layout)
+        assertTrue(ranges.size >= 4)
+        assertEquals(text, ranges.joinToString("") { text.substring(it) })
+        for (range in ranges) assertEquals(layout.getLineForOffset(range.first), layout.getLineForOffset(range.last))
+        // Punctuation stays with its word, as it does after OCR.
+        val latin = fitTranslation(TranslationBlock("x", PixelRegion(0, 0, 400, 30)), "capital, (Lisbon)", Color.BLACK)
+        assertEquals(listOf("capital,", "(Lisbon)"), selectableRanges("capital, (Lisbon)", latin).map { "capital, (Lisbon)".substring(it) })
+        val list = "東京、大阪、京都。well-known"
+        val oneLine = fitTranslation(TranslationBlock("x", PixelRegion(0, 0, 900, 30)), list, Color.BLACK)
+        assertEquals(1, oneLine.lineCount)
+        assertEquals(listOf("東京、", "大阪、", "京都。", "well-known"), selectableRanges(list, oneLine).map { list.substring(it) })
+    }
+
+    @Test
+    fun aPartlyTranslatedLineNeverCopiesTheReplacedWords() {
+        val bitmap = Bitmap.createBitmap(400, 100, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+        val labels = translatedLabels(
+            bitmap, listOf(TranslationBlock("Morning meeting", PixelRegion(100, 20, 300, 50))), listOf("Reunión matutina"),
+        )
+        val base = ResolvedTextOptions(
+            listOf(AssistTextBlock("09:00 Morning meeting 15", PixelRegion(10, 20, 360, 50))),
+            listOf(
+                SelectableWord(0, 0..4, PixelRegion(10, 22, 80, 48), false),
+                SelectableWord(0, 6..12, PixelRegion(100, 22, 190, 48), false),
+                SelectableWord(0, 14..20, PixelRegion(200, 22, 300, 48), false),
+                SelectableWord(0, 22..23, PixelRegion(330, 22, 360, 48), false),
+            ),
+        )
+        val merged = withTranslatedText(base, labels) { it }
+        assertEquals(listOf("09:00", "Reunión", "matutina", "15"), merged.words.map { merged.blocks[it.block].text.substring(it.characters) })
+        assertEquals("09:00\nReunión matutina\n15", selectedText(merged.blocks, merged.words, merged.words.indices))
+    }
 }

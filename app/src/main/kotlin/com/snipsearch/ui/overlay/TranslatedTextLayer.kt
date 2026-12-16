@@ -5,6 +5,8 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
+import android.icu.text.BreakIterator
+import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import androidx.compose.foundation.Canvas
@@ -126,14 +128,15 @@ internal data class TranslatedLabel(val block: TranslationBlock, val background:
     /** Where the layout's first line starts, vertically centred in the paragraph's box. */
     val top get() = block.bounds.top + (block.bounds.height - layout.height) / 2
 
-    /** Each drawn word's characters, image-pixel bounds and direction, clipped to the box like the drawing. */
+    /**
+     * Each drawn word's characters, image-pixel bounds and direction, clipped to the box like the drawing.
+     * Words come from [selectableRanges], so wrapped tokens and text without spaces stay selectable.
+     */
     fun words(): List<Triple<IntRange, PixelRegion, Boolean>> {
         val box = block.bounds
         val path = Path()
         val rect = RectF()
-        return wordPattern.findAll(text).mapNotNull { match ->
-            val range = match.range
-            if (layout.getLineForOffset(range.first) != layout.getLineForOffset(range.last)) return@mapNotNull null
+        return selectableRanges(text, layout).mapNotNull { range ->
             path.reset()
             layout.getSelectionPath(range.first, range.last + 1, path)
             path.computeBounds(rect)
@@ -143,7 +146,41 @@ internal data class TranslatedLabel(val block: TranslationBlock, val background:
                 box.left + ceil(rect.right).toInt(), top + ceil(rect.bottom).toInt(),
             ).intersection(box) ?: return@mapNotNull null
             Triple(range, bounds, layout.isRtlCharAt(range.first))
-        }.toList()
+        }
+    }
+}
+
+/**
+ * Non-blank runs, cut where the layout wraps and between dictionary words, so Chinese, Japanese and
+ * Thai select by word instead of by paragraph. Punctuation stays attached to the word before it.
+ */
+internal fun selectableRanges(text: String, layout: Layout): List<IntRange> {
+    val cuts = BooleanArray(text.length + 1)
+    val words = BreakIterator.getWordInstance().apply { setText(text) }
+    var previousWord = false
+    var start = words.first()
+    var end = words.next()
+    while (end != BreakIterator.DONE) {
+        val word = words.ruleStatus != BreakIterator.WORD_NONE
+        if (word && previousWord) cuts[start] = true
+        // Full-width punctuation such as 、 and 。 ends a word but separates nothing, so the next word
+        // still starts a new range. Spaces and ASCII punctuation keep "well-known" and "(Lisbon)" whole.
+        if (word) previousWord = true else if (text[start].isWhitespace() || text[start].code < 128) previousWord = false
+        start = end
+        end = words.next()
+    }
+    for (line in 1 until layout.lineCount) cuts[layout.getLineStart(line)] = true
+    return buildList {
+        for (match in wordPattern.findAll(text)) {
+            var from = match.range.first
+            for (i in from + 1..match.range.last) {
+                if (cuts[i]) {
+                    add(from until i)
+                    from = i
+                }
+            }
+            add(from..match.range.last)
+        }
     }
 }
 
@@ -165,21 +202,48 @@ internal fun withTranslatedText(
         blocks += AssistTextBlock(label.text, toScreen(label.block.bounds))
         label.words().map { (range, bounds, rtl) -> SelectableWord(index, range, toScreen(bounds), rtl) }
     }
+    val cover = base.words.map { word ->
+        val x = (word.bounds.left + word.bounds.right) / 2
+        val y = (word.bounds.top + word.bounds.bottom) / 2
+        strips.indexOfFirst { lines -> lines.any { x in it.left until it.right && y in it.top until it.bottom } }
+    }
+    // An original line that lost words keeps each remaining run as its own text, so a selection
+    // across it never copies the replaced words between them.
+    val split = base.words.indices.filter { cover[it] >= 0 }.mapTo(HashSet()) { base.words[it].block }
     val placed = BooleanArray(labels.size)
-    val words = buildList {
-        for (word in base.words) {
-            val x = (word.bounds.left + word.bounds.right) / 2
-            val y = (word.bounds.top + word.bounds.bottom) / 2
-            val label = strips.indexOfFirst { lines -> lines.any { x in it.left until it.right && y in it.top until it.bottom } }
-            if (label < 0) {
-                add(word)
-            } else if (!placed[label]) {
-                placed[label] = true
-                addAll(translated[label])
+    val words = mutableListOf<SelectableWord>()
+    val run = mutableListOf<SelectableWord>()
+    fun flush() {
+        if (run.isEmpty()) return
+        val from = run.first().characters.first
+        val original = base.blocks[run.first().block]
+        val index = blocks.size
+        blocks += original.copy(text = original.text.substring(from, run.last().characters.last + 1))
+        run.mapTo(words) { it.copy(block = index, characters = it.characters.first - from..it.characters.last - from) }
+        run.clear()
+    }
+    for ((i, word) in base.words.withIndex()) {
+        val label = cover[i]
+        when {
+            label >= 0 -> {
+                flush()
+                if (!placed[label]) {
+                    placed[label] = true
+                    words += translated[label]
+                }
+            }
+            word.block in split -> {
+                if (run.isNotEmpty() && run.last().block != word.block) flush()
+                run += word
+            }
+            else -> {
+                flush()
+                words += word
             }
         }
-        for (label in labels.indices) if (!placed[label]) addAll(translated[label])
     }
+    flush()
+    for (label in labels.indices) if (!placed[label]) words += translated[label]
     return ResolvedTextOptions(blocks, words)
 }
 

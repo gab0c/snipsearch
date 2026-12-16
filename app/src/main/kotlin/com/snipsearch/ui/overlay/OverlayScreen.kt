@@ -328,7 +328,8 @@ internal fun OverlayScreen(
                             onAnnounce = announce,
                             onCopied = announceCopied,
                             translated = labels,
-                            onEmptyTap = translation::moveControls,
+                            // The bar is hidden behind search results, so a tap there must not move it.
+                            onEmptyTap = { if (!search.isOpen) translation.moveControls() },
                         )
                     }
                 } else if (crop == null) {
