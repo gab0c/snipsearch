@@ -1,6 +1,5 @@
 package com.snipsearch.ui.overlay
 
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -8,7 +7,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
@@ -38,13 +36,8 @@ internal fun BoxScope.TranslationControls(state: ScreenTranslation) {
     val translated = state.success
     val error = state.message
     val providerName = stringResource(state.name)
-    var controlsAtTop by remember { mutableStateOf(false) }
-    if (translated != null) {
-        // Move the bar out of the way to read the bottom of the page without a second request.
-        Box(Modifier.fillMaxSize().pointerInput(Unit) {
-            detectTapGestures { controlsAtTop = !controlsAtTop }
-        })
-    }
+    // A tap away from the translated text moves the bar, to read the bottom of the page without a second request.
+    val controlsAtTop = state.controlsAtTop
     Surface(
         Modifier.align(if (controlsAtTop && translated != null) Alignment.TopCenter else Alignment.BottomCenter)
             .safeDrawingPadding().padding(horizontal = 16.dp)

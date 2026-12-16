@@ -3,10 +3,12 @@ package com.snipsearch.ui.overlay
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.text.Layout
+import com.snipsearch.extraction.AssistTextBlock
 import com.snipsearch.extraction.OcrLine
 import com.snipsearch.extraction.OcrWord
 import com.snipsearch.extraction.PixelRegion
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -57,5 +59,42 @@ class TranslatedTextLayerTest {
         assertEquals(text.length, layout.getLineEnd(layout.lineCount - 1))
         assertTrue(layout.height <= block.bounds.height)
         for (i in 0 until layout.lineCount) assertTrue(layout.getLineMax(i) <= block.bounds.width)
+    }
+
+    @Test
+    fun translatedWordsReplaceTheCoveredOriginalsInReadingOrder() {
+        val bitmap = Bitmap.createBitmap(400, 200, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+        val greeting = PixelRegion(20, 20, 220, 50)
+        val price = PixelRegion(20, 80, 120, 110)
+        val name = PixelRegion(20, 140, 220, 170)
+        val blocks = listOf(TranslationBlock("Good morning", greeting), TranslationBlock("Lisbon", name))
+        val labels = translatedLabels(bitmap, blocks, listOf("Buenos días", "Lisbon"))
+        // An unchanged reply draws nothing, so its original words stay selectable where they are.
+        assertEquals(listOf("Buenos días"), labels.map { it.text })
+        val drawn = labels.single().words()
+        assertEquals(listOf(0..5, 7..10), drawn.map { it.first })
+        for ((_, bounds, rtl) in drawn) {
+            assertTrue(bounds.left >= greeting.left && bounds.right <= greeting.right)
+            assertTrue(bounds.top >= greeting.top && bounds.bottom <= greeting.bottom)
+            assertFalse(rtl)
+        }
+        assertTrue(drawn[0].second.right <= drawn[1].second.left)
+
+        val lines = listOf("Good morning" to greeting, "12.50" to price, "Lisbon" to name)
+        val base = ResolvedTextOptions(
+            lines.map { (text, bounds) -> AssistTextBlock(text, bounds) },
+            listOf(
+                SelectableWord(0, 0..3, PixelRegion(20, 22, 100, 48), false),
+                SelectableWord(0, 5..11, PixelRegion(110, 22, 220, 48), false),
+                SelectableWord(1, 0..4, PixelRegion(20, 82, 120, 108), false),
+                SelectableWord(2, 0..5, PixelRegion(20, 142, 140, 168), false),
+            ),
+        )
+        // Screen coordinates are twice the image pixels here.
+        fun scale(r: PixelRegion) = PixelRegion(r.left * 2, r.top * 2, r.right * 2, r.bottom * 2)
+        val merged = withTranslatedText(base.copy(words = base.words.map { it.copy(bounds = scale(it.bounds)) }), labels, ::scale)
+        assertEquals(listOf("Buenos", "días", "12.50", "Lisbon"), merged.words.map { merged.blocks[it.block].text.substring(it.characters) })
+        assertEquals(scale(drawn[1].second), merged.words[1].bounds)
+        assertEquals("Buenos días\n12.50", selectedText(merged.blocks, merged.words, 0..2))
     }
 }

@@ -36,6 +36,9 @@ internal class ScreenTranslation(
         private set
     var message by mutableStateOf<Int?>(null)
         private set
+    /** Over a translated screen, a tap away from text moves the bar between the bottom and the top. */
+    var controlsAtTop by mutableStateOf(false)
+        private set
     val success get() = result as? TranslationResult.Success
     val isOpen get() = blocks != null
 
@@ -56,6 +59,10 @@ internal class ScreenTranslation(
         source = from
         target = to
         if (!blocks.isNullOrEmpty() && (!provider.remote || store.confirmed(provider.id))) submit()
+    }
+
+    fun moveControls() {
+        controlsAtTop = !controlsAtTop
     }
 
     fun submit() {
@@ -105,5 +112,6 @@ internal class ScreenTranslation(
         reset()
         blocks = null
         source = "auto"
+        controlsAtTop = false
     }
 }

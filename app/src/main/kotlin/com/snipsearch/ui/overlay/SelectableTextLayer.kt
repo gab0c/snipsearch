@@ -53,7 +53,7 @@ internal fun activeSelectionHandle(words: List<SelectableWord>, rects: List<Rect
     return selectionHandleAnchor(words, rects, if (start) selection.first else selection.last, start)
 }
 
-private val wordPattern = Regex("\\S+")
+internal val wordPattern = Regex("\\S+")
 
 /** Positions are estimates from Android's view bounds, line baselines and text size. */
 internal fun selectableWords(blocks: List<AssistTextBlock>, screen: PixelRegion): List<SelectableWord> = buildList {
@@ -144,7 +144,8 @@ internal class PendingSelection {
  * is set: a lasso suggests its bounds, and a tap away from text suggests a small square around the
  * tap. While [pending], a tap or an unclear stroke waits for OCR and [onQueued] is called.
  * [priorityGestures] sees each touch first, so a crop box drawn above can claim its own handles
- * and leave every other touch to this layer.
+ * and leave every other touch to this layer. Without [onSuggestCrop], a tap that neither hits a
+ * word nor clears a selection calls [onEmptyTap].
  */
 @Composable
 internal fun SelectableTextLayer(
@@ -159,6 +160,7 @@ internal fun SelectableTextLayer(
     onSuggestCrop: ((PixelRegion) -> Unit)? = null,
     onQueued: () -> Unit = {},
     priorityGestures: Modifier = Modifier,
+    onEmptyTap: () -> Unit = {},
 ) {
     val rects = selectableWordCanvasRects(words, screen, viewport)
     val trail = rememberSelectionGlowTrail(viewport, screen)
@@ -170,6 +172,7 @@ internal fun SelectableTextLayer(
     val suggestCrop by rememberUpdatedState(onSuggestCrop)
     val pendingState by rememberUpdatedState(pending)
     val queued by rememberUpdatedState(onQueued)
+    val emptyTap by rememberUpdatedState(onEmptyTap)
     var livePreview by remember(viewport, screen) { mutableStateOf<GesturePreview>(GesturePreview.None) }
     val queue = remember(viewport, screen) { PendingSelection() }
     val pendingStroke = queue.stroke
@@ -261,11 +264,13 @@ internal fun SelectableTextLayer(
                     update(null)
                     var range = if (fixed >= 0) fixed..fixed else null
                     var endpoint = SelectionHandle.END
+                    var moved = false
                     do {
                         val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
                         if (change.isConsumed) break
                         if (change.position != change.previousPosition) {
                             val liveRects = rectsState
+                            if ((change.position - p).getDistance() > viewConfiguration.touchSlop) moved = true
                             if (change.pressed) trail.extend(change.position, change.uptimeMillis, density)
                             if (fixed < 0) {
                                 fixed = firstCrossedWord(liveRects, change.previousPosition, change.position)
@@ -281,6 +286,7 @@ internal fun SelectableTextLayer(
                         if (!change.pressed && change.previousPressed) {
                             updateHandle(endpoint)
                             update(range)
+                            if (range == null && previous == null && !moved) emptyTap()
                         }
                         change.consume()
                     } while (change.pressed)

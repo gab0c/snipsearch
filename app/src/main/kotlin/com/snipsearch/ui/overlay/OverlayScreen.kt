@@ -306,7 +306,30 @@ internal fun OverlayScreen(
             ) { viewport ->
                 if (translation != null && translation.isOpen) {
                     translation.success?.let { reply ->
-                        TranslatedTextLayer(source, viewport, translation.blocks.orEmpty(), reply.texts)
+                        val blocks = translation.blocks.orEmpty()
+                        val labels = remember(source, blocks, reply.texts) { translatedLabels(source, blocks, reply.texts) }
+                        TranslatedTextLayer(viewport, labels, remember(reply.texts) { reply.texts.joinToString("\n") })
+                        // The translated words are selectable like the original text: Search and Copy act on them.
+                        TextSelection(
+                            bitmap = source,
+                            region = fullImage,
+                            structures = assistStructures,
+                            displayId = displayId,
+                            screen = screen,
+                            viewport = viewport,
+                            ocrLines = ocrLines,
+                            ocrComplete = ocrComplete,
+                            translation = null,
+                            uncoveredTop = liveStatusBar,
+                            links = emptyList(),
+                            timing = null,
+                            search = search,
+                            onDismiss = onDismiss,
+                            onAnnounce = announce,
+                            onCopied = announceCopied,
+                            translated = labels,
+                            onEmptyTap = translation::moveControls,
+                        )
                     }
                 } else if (crop == null) {
                     val region = imageSelection
@@ -443,7 +466,7 @@ internal fun OverlayScreen(
             )
         }
         if (search.isOpen) TextSearchPane(search, onDismiss, Modifier.align(Alignment.BottomCenter))
-        if (translation != null && translation.isOpen) TranslationControls(translation)
+        if (translation != null && translation.isOpen && !search.isOpen) TranslationControls(translation)
         if (!searchResultsVisible) {
             CloseButton(
                 onClose,
@@ -482,6 +505,8 @@ internal fun BoxScope.TextSelection(
     onTextSelected: () -> Unit = {},
     onQueued: () -> Unit = {},
     priorityGestures: Modifier = Modifier,
+    translated: List<TranslatedLabel>? = null,
+    onEmptyTap: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val clipLabel = stringResource(R.string.overlay_clip_label)
@@ -498,8 +523,11 @@ internal fun BoxScope.TextSelection(
     }
 
     val lines = remember(ocrLines, ocrComplete) { if (!ocrComplete) null else ocrLines }
-    val resolvedOptions = remember(lines, assist, region, imageBounds, screen) {
-        resolveOverlayTextOptions(lines, assist, region, imageBounds, screen)
+    val resolvedOptions = remember(lines, assist, region, imageBounds, screen, translated) {
+        resolveOverlayTextOptions(lines, assist, region, imageBounds, screen)?.let { options ->
+            if (translated == null) options
+            else withTranslatedText(options, translated) { it.translated(region.left, region.top).mapBetween(imageBounds, screen) }
+        }
     }
     LaunchedEffect(timing, resolvedOptions?.words?.isNotEmpty(), lines?.isNotEmpty()) {
         val currentOptions = resolvedOptions ?: return@LaunchedEffect
@@ -575,6 +603,7 @@ internal fun BoxScope.TextSelection(
             onSuggestCrop = onSuggestCrop,
             onQueued = onQueued,
             priorityGestures = priorityGestures,
+            onEmptyTap = onEmptyTap,
         )
     }
     ScreenCodeLinkLayer(
