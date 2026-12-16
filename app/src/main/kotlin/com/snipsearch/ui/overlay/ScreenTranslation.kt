@@ -14,22 +14,36 @@ import com.snipsearch.search.UploadNetworkCheck
 import com.snipsearch.storage.TranslationStore
 import kotlinx.coroutines.CoroutineScope
 
-/** Screen words and replies belong to one composition. Only the target and consent survive a dismissal. */
+/**
+ * Screen words and replies belong to one composition. Only the target, the provider of the last
+ * submission and consent survive a dismissal.
+ */
 internal class ScreenTranslation(
     private val context: Context,
     private val scope: CoroutineScope,
-    private val provider: TranslationProvider,
+    val providers: List<TranslationProvider>,
     private val online: () -> Boolean = { UploadNetworkCheck.hasInternetCapability(context) },
 ) {
+    init {
+        require(providers.isNotEmpty())
+    }
+
     private val store = TranslationStore(context)
-    val name = provider.name
-    val remote = provider.remote
+    /** The last provider used, otherwise the first that offers the saved target. */
+    var provider by mutableStateOf(
+        providers.firstOrNull { it.id == store.provider }
+            ?: providers.firstOrNull { store.target in it.targets }
+            ?: providers.first(),
+    )
+        private set
+    val name get() = provider.name
+    val remote get() = provider.remote
     private var translator: ScreenTranslator? = null
     var blocks by mutableStateOf<List<TranslationBlock>?>(null)
         private set
     var source by mutableStateOf("auto")
         private set
-    var target by mutableStateOf(store.target)
+    var target by mutableStateOf(provider.target(store.target))
         private set
     var loading by mutableStateOf(false)
         private set
@@ -63,6 +77,19 @@ internal class ScreenTranslation(
         if (!blocks.isNullOrEmpty() && (!provider.remote || store.confirmed(provider.id))) submit()
     }
 
+    /**
+     * Switching providers cancels any request in flight and keeps the languages the new one offers. Like a
+     * language change, it translates again only for a local provider or a remote one the user already confirmed.
+     */
+    fun choose(next: TranslationProvider) {
+        if (next === provider || next !in providers) return
+        reset()
+        provider = next
+        if (source != "auto" && source !in next.sources) source = "auto"
+        target = next.target(target)
+        if (!blocks.isNullOrEmpty() && (!next.remote || store.confirmed(next.id))) submit()
+    }
+
     fun moveControls() {
         controlsAtTop = !controlsAtTop
     }
@@ -84,6 +111,7 @@ internal class ScreenTranslation(
             return
         }
         store.target = target
+        store.provider = provider.id
         if (provider.remote) store.confirm(provider.id)
         loading = true
         result = null

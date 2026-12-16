@@ -4,6 +4,7 @@ import android.content.Context
 import com.snipsearch.R
 import com.snipsearch.extraction.PixelRegion
 import com.snipsearch.search.ScreenTranslator
+import com.snipsearch.search.TRANSLATION_LANGUAGES
 import com.snipsearch.search.TranslationProvider
 import com.snipsearch.search.TranslationRequest
 import com.snipsearch.search.TranslationResult
@@ -37,15 +38,17 @@ class ScreenTranslationTest {
         override fun close() { closed = true }
     }
 
-    private fun provider(remote: Boolean, fakes: MutableList<Fake>) =
-        TranslationProvider("fake", R.string.translate_screen, remote) { _, _ -> Fake().also { fakes += it } }
+    private fun provider(
+        remote: Boolean, fakes: MutableList<Fake>, id: String = "fake",
+        sources: List<String> = TRANSLATION_LANGUAGES, targets: List<String> = TRANSLATION_LANGUAGES,
+    ) = TranslationProvider(id, R.string.translate_screen, remote, sources, targets) { _, _ -> Fake().also { fakes += it } }
 
     @After fun tearDown() = scope.cancel()
 
     @Test fun remoteProviderNeedsConsentOnceAndEditsBeforeItNeverSendOrPersistText() {
         val fakes = mutableListOf<Fake>()
         val store = TranslationStore(context)
-        val controller = ScreenTranslation(context, scope, provider(remote = true, fakes)) { true }
+        val controller = ScreenTranslation(context, scope, listOf(provider(remote = true, fakes))) { true }
         controller.open(blocks)
         assertTrue(controller.isOpen)
         assertFalse(controller.loading)
@@ -85,7 +88,7 @@ class ScreenTranslationTest {
         })
 
         // After consent, opening the same provider submits at once.
-        val next = ScreenTranslation(context, scope, provider(remote = true, fakes)) { true }
+        val next = ScreenTranslation(context, scope, listOf(provider(remote = true, fakes))) { true }
         next.open(blocks)
         assertEquals(3, fakes.size)
         assertEquals("de", fakes.last().requests.single().target)
@@ -93,7 +96,7 @@ class ScreenTranslationTest {
 
     @Test fun localProviderTranslatesAtOnceWithoutConsentOrNetwork() {
         val fakes = mutableListOf<Fake>()
-        val controller = ScreenTranslation(context, scope, provider(remote = false, fakes)) { false }
+        val controller = ScreenTranslation(context, scope, listOf(provider(remote = false, fakes))) { false }
         controller.open(blocks)
         assertEquals(1, fakes.single().requests.size)
         assertFalse(TranslationStore(context).confirmed("fake"))
@@ -111,7 +114,7 @@ class ScreenTranslationTest {
         val fakes = mutableListOf<Fake>()
         TranslationStore(context).confirm("fake")
         var online = true
-        val controller = ScreenTranslation(context, scope, provider(remote = true, fakes)) { online }
+        val controller = ScreenTranslation(context, scope, listOf(provider(remote = true, fakes))) { online }
         controller.open(blocks)
         fakes.single().callback!!(TranslationResult.Failed)
         online = false
@@ -124,12 +127,66 @@ class ScreenTranslationTest {
     @Test fun offlineRemoteProviderAndEmptyScreensNeverCreateATranslator() {
         val fakes = mutableListOf<Fake>()
         TranslationStore(context).confirm("fake")
-        val controller = ScreenTranslation(context, scope, provider(remote = true, fakes)) { false }
+        val controller = ScreenTranslation(context, scope, listOf(provider(remote = true, fakes))) { false }
         controller.open(blocks)
         assertEquals(R.string.translate_offline, controller.message)
         controller.close()
         controller.open(emptyList())
         assertEquals(R.string.translate_empty, controller.message)
         assertTrue(fakes.isEmpty())
+    }
+
+    @Test fun switchingProvidersCancelsTheRequestKeepsOfferedLanguagesAndNeverAuthorizesARemoteOne() {
+        val localFakes = mutableListOf<Fake>()
+        val remoteFakes = mutableListOf<Fake>()
+        val store = TranslationStore(context)
+        store.target = "de"
+        val local = provider(remote = false, localFakes, id = "local", sources = listOf("de", "en", "ru"), targets = listOf("de", "en"))
+        val remote = provider(remote = true, remoteFakes, id = "remote")
+        val controller = ScreenTranslation(context, scope, listOf(local, remote)) { true }
+        // Nothing submitted yet, so the first provider that offers the saved target starts.
+        assertSame(local, controller.provider)
+        controller.open(blocks)
+        controller.languages("ru", "de")
+        assertTrue(localFakes[0].closed)
+        assertEquals(TranslationRequest(listOf("Travel notes"), "ru", "de"), localFakes[1].requests.single())
+
+        // An unconfirmed remote provider cancels the local request but sends nothing until Translate.
+        controller.choose(remote)
+        assertTrue(localFakes[1].closed)
+        assertFalse(controller.loading)
+        assertTrue(remoteFakes.isEmpty())
+        assertEquals("local", store.provider)
+        controller.languages("ru", "fr")
+        assertTrue(remoteFakes.isEmpty())
+        controller.submit()
+        assertEquals("fr", remoteFakes.single().requests.single().target)
+        assertEquals("remote", store.provider)
+
+        // Back to the local provider: French isn't offered, so the target falls back and it translates at once.
+        controller.choose(local)
+        assertTrue(remoteFakes.single().closed)
+        assertEquals("en", controller.target)
+        assertEquals(TranslationRequest(listOf("Travel notes"), "ru", "en"), localFakes[2].requests.single())
+        localFakes[2].callback!!(TranslationResult.Success(listOf("Travel notes"), null))
+        assertEquals("local", store.provider)
+
+        // A source the next provider lacks becomes Detect.
+        controller.close()
+        val narrow = provider(remote = false, localFakes, id = "narrow", sources = listOf("en"), targets = listOf("de"))
+        val other = ScreenTranslation(context, scope, listOf(narrow, remote)) { true }
+        // The last provider isn't offered, and only the remote one offers the saved English target.
+        assertSame(remote, other.provider)
+        other.open(blocks)
+        assertEquals("en", remoteFakes.last().requests.single().target)
+        other.languages("fr", "de")
+        other.choose(narrow)
+        assertEquals("auto", other.source)
+        assertEquals("de", other.target)
+        assertEquals(TranslationRequest(listOf("Travel notes"), "auto", "de"), localFakes.last().requests.single())
+        // Choosing the current provider again changes nothing.
+        val before = localFakes.size
+        other.choose(narrow)
+        assertEquals(before, localFakes.size)
     }
 }

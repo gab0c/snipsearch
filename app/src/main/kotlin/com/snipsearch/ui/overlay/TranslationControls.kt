@@ -17,7 +17,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.snipsearch.R
 import com.snipsearch.search.GoogleTranslate
-import com.snipsearch.search.TRANSLATION_LANGUAGES
 import java.util.Locale
 
 @Composable
@@ -55,6 +54,7 @@ internal fun BoxScope.TranslationControls(state: ScreenTranslation) {
         shape = RoundedCornerShape(32.dp), shadowElevation = 8.dp,
     ) {
         Column(Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (state.providers.size > 1) ProviderChoice(state)
             if (translated == null && !state.loading) {
                 Text(
                     if (error != null) stringResource(error)
@@ -66,11 +66,14 @@ internal fun BoxScope.TranslationControls(state: ScreenTranslation) {
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (!state.blocks.isNullOrEmpty()) {
-                    LanguageChoice(state.source, translated?.detectedSource?.takeIf { state.source == "auto" }, true) {
+                    LanguageChoice(
+                        state.source, translated?.detectedSource?.takeIf { state.source == "auto" },
+                        listOf("auto") + state.provider.sources, true,
+                    ) {
                         state.languages(it, state.target)
                     }
                     Text("→", style = MaterialTheme.typography.titleLarge)
-                    LanguageChoice(state.target, null, false) {
+                    LanguageChoice(state.target, null, state.provider.targets, false) {
                         state.languages(state.source, it)
                     }
                 }
@@ -97,9 +100,37 @@ internal fun BoxScope.TranslationControls(state: ScreenTranslation) {
     }
 }
 
+/** Offered only when several providers exist. Picking one translates again, or asks first for an unconfirmed remote one. */
+@Composable
+private fun ProviderChoice(state: ScreenTranslation) {
+    var expanded by remember { mutableStateOf(false) }
+    val name = stringResource(state.name)
+    val description = stringResource(R.string.translate_provider, name)
+    Box {
+        TextButton(
+            onClick = { expanded = true }, contentPadding = PaddingValues(horizontal = 12.dp),
+            modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = description },
+        ) {
+            Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Icon(painterResource(R.drawable.ic_expand_more), null, Modifier.padding(start = 4.dp).size(18.dp))
+        }
+        DropdownMenu(expanded, { expanded = false }) {
+            for (provider in state.providers) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(provider.name)) },
+                    onClick = { expanded = false; state.choose(provider) },
+                    leadingIcon = if (provider === state.provider) {
+                        { Icon(painterResource(R.drawable.ic_check), null) }
+                    } else null,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun RowScope.LanguageChoice(
-    code: String, detected: String?, from: Boolean, select: (String) -> Unit,
+    code: String, detected: String?, options: List<String>, from: Boolean, select: (String) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
     val auto = stringResource(R.string.translate_detect)
@@ -114,7 +145,6 @@ private fun RowScope.LanguageChoice(
             Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         DropdownMenu(expanded, { expanded = false }, modifier = Modifier.heightIn(max = 380.dp)) {
-            val options = if (from) listOf("auto") + TRANSLATION_LANGUAGES else TRANSLATION_LANGUAGES
             for (tag in options) {
                 DropdownMenuItem(
                     text = { Text(name(tag)) },

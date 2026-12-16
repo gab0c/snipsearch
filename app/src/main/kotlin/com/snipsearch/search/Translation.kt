@@ -54,20 +54,29 @@ internal interface ScreenTranslator : AutoCloseable {
 
 /**
  * A translation backend the overlay can offer. A [remote] provider receives screen text, so the user
- * confirms it once before the first submission, and it needs network access.
+ * confirms it once before the first submission, and it needs network access. [sources] (besides
+ * "auto") and [targets] are the languages its menus offer.
  */
 internal class TranslationProvider(
     val id: String,
     @param:StringRes val name: Int,
     val remote: Boolean,
+    val sources: List<String> = TRANSLATION_LANGUAGES,
+    val targets: List<String> = TRANSLATION_LANGUAGES,
     val create: (Context, CoroutineScope) -> ScreenTranslator,
-)
+) {
+    /** [preferred] when this provider offers it, otherwise the system language or English, otherwise its first target. */
+    fun target(preferred: String): String = preferred.takeIf { it in targets }
+        ?: systemTranslationTarget().takeIf { it in targets }
+        ?: "en".takeIf { it in targets }
+        ?: targets.first()
+}
 
 internal object TranslationProviders {
     private val google = TranslationProvider("google", R.string.translate_google, remote = true) { context, scope ->
         GoogleTranslate(context, scope)
     }
 
-    /** The provider the overlay offers, or null to hide translation. */
-    fun current(@Suppress("UNUSED_PARAMETER") context: Context): TranslationProvider? = google
+    /** The providers the overlay offers, in order of preference. An empty list hides translation. */
+    fun available(@Suppress("UNUSED_PARAMETER") context: Context): List<TranslationProvider> = listOf(google)
 }
