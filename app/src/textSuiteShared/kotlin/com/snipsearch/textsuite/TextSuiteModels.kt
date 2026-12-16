@@ -33,6 +33,7 @@ internal enum class FixtureCategory {
     NEGATIVE_CONTROL,
     LANDSCAPE_LARGE_SCREEN,
     OCCLUDED_CROPPED,
+    CYRILLIC_SCRIPT,
 }
 
 internal enum class RegionRole {

@@ -76,6 +76,11 @@
         "occluded_upper_visible_drag",
         "occluded_cropped_letterboxed_drag",
         "occluded_cropped_tap"
+      ],
+      "cyrillic_article": [
+        "cyr_headline_tap",
+        "cyr_body_ltr",
+        "cyr_nav_tap"
       ]
     },
     "requireAllQrChecks": true,

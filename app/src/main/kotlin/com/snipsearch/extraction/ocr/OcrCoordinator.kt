@@ -329,7 +329,19 @@ internal class OcrCoordinator(
             context.assets.openFd("ocr/PP-OCRv6_tiny_det_infer.onnx").use { det ->
                 context.assets.openFd("ocr/PP-OCRv6_tiny_rec_infer.onnx").use { rec ->
                     context.assets.openFd("ocr/ppocrv6_tiny_keys.txt").use { keys ->
-                        PaddleOcrEngine.open(det, rec, keys)
+                        PaddleOcrEngine.open(det, rec, keys) {
+                            context.assets.openFd("ocr/cyrillic_PP-OCRv5_mobile_rec_infer.onnx").use { cyrillic ->
+                                context.assets.openFd("ocr/ppocrv5_cyrillic_keys.txt").use { cyrillicKeys ->
+                                    val source = PaddleOcrEngine.readModelSource(cyrillic)
+                                    try {
+                                        source to PaddleOcrEngine.readModelBytes(cyrillicKeys)
+                                    } catch (failure: Throwable) {
+                                        source.close()
+                                        throw failure
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

@@ -399,6 +399,21 @@ def optimize_graph_structure(
     def rebuild_node(entry: list) -> bytes:
         return make_node(entry[1], entry[2], entry[3], entry[4], name=entry[0])
 
+    # 0. Lift Constant tensors into initializers (PP-OCRv5 exports store every weight as a Constant node),
+    # so the folding and weight quantization below see them.
+    lifted: list[list] = []
+    for entry in decoded:
+        nm, op, ins, outs, attrs = entry
+        if op == "Constant" and not ins and len(outs) == 1 and outs[0] not in graph_out_names:
+            values = [attr_name_and_info(a) for a in attrs]
+            if len(values) == 1 and values[0][0] == "value" and values[0][3] is not None:
+                _, dims, dt, raw = decode_tensor_raw(values[0][3])
+                if raw or not dims or 0 in dims:
+                    init_map[outs[0]] = (dims, dt, raw)
+                    continue
+        lifted.append(entry)
+    decoded = lifted
+
     # 1. Eliminate Identity nodes by aliasing outputs to resolved inputs.
     alias: dict[str, str] = {}
 
@@ -801,15 +816,57 @@ def extract_dict_from_yml(yml_path: Path) -> list[str]:
     return chars
 
 
-def upgrade_squeeze_opset_13(
+def upgrade_to_opset_13(
     nodes: list[bytes],
     initializers: list[bytes],
 ) -> tuple[list[bytes], list[bytes]]:
+    """Rewrites the operators whose signature changed before opset 13.
+
+    PP-OCRv5 exports use opset 7: Slice takes its ranges as attributes (inputs since opset 10) and
+    BatchNormalization carries `spatial` (removed in opset 9). Squeeze and Unsqueeze take axes as an input
+    since opset 13. Softmax changed from flattening to a single axis in opset 13; PP-OCR applies it to the
+    last axis, where both agree.
+    """
     upgraded_nodes = []
     extra_axes_inits: list[bytes] = []
     axes_counter = 0
     for nb in nodes:
         name, op, ins, outs, attrs = decode_node(nb)
+        if op == "BatchNormalization":
+            kept_attrs = []
+            for ab in attrs:
+                an, ival, _, _ = attr_name_and_info(ab)
+                if an == "spatial":
+                    if ival != 1:
+                        raise ValueError(f"BatchNormalization {name} uses spatial={ival}, which opset 13 cannot express")
+                else:
+                    kept_attrs.append(ab)
+            if len(kept_attrs) != len(attrs):
+                upgraded_nodes.append(make_node(op, ins, outs, kept_attrs, name=name))
+                continue
+        if op == "Slice" and len(ins) == 1:
+            ranges: dict[str, list[int]] = {}
+            kept_attrs = []
+            for ab in attrs:
+                an, _, ints_val, _ = attr_name_and_info(ab)
+                if an in ("starts", "ends", "axes"):
+                    ranges[an] = ints_val
+                else:
+                    kept_attrs.append(ab)
+            if "starts" not in ranges or "ends" not in ranges:
+                raise ValueError(f"Slice {name} has no starts or ends")
+            slice_inputs = [ins[0]]
+            for key in ("starts", "ends", "axes"):
+                if key not in ranges:
+                    continue
+                range_name = f"__opset13_{key}_{axes_counter}"
+                extra_axes_inits.append(
+                    encode_tensor(range_name, [len(ranges[key])], TENSOR_INT64, pack_int64_le(ranges[key]))
+                )
+                slice_inputs.append(range_name)
+            axes_counter += 1
+            upgraded_nodes.append(make_node(op, slice_inputs, outs, kept_attrs, name=name))
+            continue
         if op in ("Squeeze", "Unsqueeze") and len(ins) == 1:
             kept_attrs = []
             axes_list: list[int] | None = None
@@ -914,7 +971,7 @@ def transform_model(
     needs_opset_13 = optimize_graph or quantize_weights or dynamic_quant_matmul
     target_opset = max(current_opset, 13) if needs_opset_13 else current_opset
     if needs_opset_13 and current_opset < 13:
-        nodes, initializers = upgrade_squeeze_opset_13(nodes, initializers)
+        nodes, initializers = upgrade_to_opset_13(nodes, initializers)
 
     if optimize_graph:
         nodes, initializers, outputs = optimize_graph_structure(nodes, initializers, outputs)

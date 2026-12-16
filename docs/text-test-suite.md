@@ -6,7 +6,7 @@ The SnipSearch Text Test Suite validates on-device OCR accuracy, bounding-box ti
 
 1. **Host CI Tier (no device or emulator required):**
    - Runs automatically in [ci.yml](../.github/workflows/ci.yml) and `./scripts/verify-local.sh`.
-   - `FixtureCatalogPipelineTest` renders all 13 synthetic fixtures deterministically via Robolectric Native Graphics (`@GraphicsMode(GraphicsMode.Mode.NATIVE)`) and verifies ground-truth invariants, oracle-perfect scoring, gestures, QR/barcode decoding, crop reuse, Assist correction, and RTL Assist fallback.
+   - `FixtureCatalogPipelineTest` renders all 14 synthetic fixtures deterministically via Robolectric Native Graphics (`@GraphicsMode(GraphicsMode.Mode.NATIVE)`) and verifies ground-truth invariants, oracle-perfect scoring, gestures, QR/barcode decoding, crop reuse, Assist correction, and RTL Assist fallback.
    - `GeometryOracleTest` runs `GeometryOracleVerifier` across 7 edge cases against an independent `ForegroundColorSpan` pixel reference (including wrapped multi-line URLs, opaque occlusion via `PorterDuff.Mode.CLEAR`, and a swapped-bounds negative self-test).
    - `TextDetectorCapTest` verifies `TextDetector`'s 96-region cap and `(centerY, centerX)` sort order across 95/96/97 synthetic blobs.
    - `WordBoundsRefinerMatrixTest` verifies horizontal/vertical ink refinement across light, dark, gradient, underlined, and chat-bubble crops plus flat/sub-threshold contrast fallbacks.
@@ -20,7 +20,7 @@ The SnipSearch Text Test Suite validates on-device OCR accuracy, bounding-box ti
    - Runs inside `androidTest` via `com.snipsearch.textsuite.TextSuiteInstrumentation`, sharing fixture/scoring code from `app/src/textSuiteShared/kotlin` (never compiled into `main`, `debug`, or `release`).
    - Renders synthetic scenes strictly in RAM via `TextLayoutRecorder`, invokes production `OcrCoordinator` + `SessionOcrRunner` + `OcrTiming`, evaluates gestures via production `resolveOverlayTextOptions` / `selectableWordCanvasRects` / `classifyGestureIntent`, and streams integrity-verified JSON/PNG status events to [run-text-suite.py](../scripts/run-text-suite.py).
 
-## 13-Fixture Coverage Matrix
+## 14-Fixture Coverage Matrix
 
 | Order | Fixture ID | Category | Dimensions | Primary Verification Scope |
 | :---: | :--- | :--- | :---: | :--- |
@@ -37,6 +37,7 @@ The SnipSearch Text Test Suite validates on-device OCR accuracy, bounding-box ti
 | 11 | `nontext_icons_negative` | `NEGATIVE_CONTROL` | `1080×2340` | Zero text blocks (`0` FP gate), toggles/checkboxes/gears/dots/chevron/gradient/textured panel + `LASSO_IMAGE` |
 | 12 | `landscape_two_pane` | `LANDSCAPE_LARGE_SCREEN` | `2340×1080` | Tablet-width two-pane navigation & article split with 80px `ColumnGutter` & leak guards |
 | 13 | `occluded_cropped_scaled` | `OCCLUDED_CROPPED` | `1080×2340` | Opaque modal `PorterDuff.Mode.CLEAR` occlusion, 2 `CropCheck`s (exact & empty), letterboxed `1440×2340` 2x `CropViewport` |
+| 14 | `cyrillic_article` | `CYRILLIC_SCRIPT` | `1080×2340` | Russian article, Ukrainian line, all-caps heading, Latin brand inside Cyrillic, English navigation (Cyrillic recognizer re-read) |
 
 ## Policy, Matching & Gates
 

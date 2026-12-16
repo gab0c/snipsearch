@@ -141,6 +141,11 @@ DEFAULT_POLICY: dict[str, Any] = {
                 "occluded_cropped_letterboxed_drag",
                 "occluded_cropped_tap",
             ],
+            "cyrillic_article": [
+                "cyr_headline_tap",
+                "cyr_body_ltr",
+                "cyr_nav_tap",
+            ],
         },
         "requireAllQrChecks": True,
         "requireAllAssistCases": True,
