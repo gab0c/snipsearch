@@ -64,6 +64,10 @@ class SettingsActivity : ComponentActivity() {
                             onClick = { startActivity(Intent(this@SettingsActivity, PrivacySettingsActivity::class.java)) },
                             modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
                         ) { Text(stringResource(R.string.privacy_title)) }
+                        OutlinedButton(
+                            onClick = { startActivity(Intent(this@SettingsActivity, TranslationLanguagesActivity::class.java)) },
+                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                        ) { Text(stringResource(R.string.packs_button)) }
                         val textProviderTitle = stringResource(R.string.settings_text_provider)
                         Text(textProviderTitle, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
                         Text(stringResource(R.string.settings_text_scope))

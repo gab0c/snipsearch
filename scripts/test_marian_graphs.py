@@ -8,7 +8,7 @@ spec = importlib.util.spec_from_file_location("quantize", Path(__file__).with_na
 q = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(q)
 
-GRAPHS = Path(__file__).resolve().parents[1] / "app/src/translation/assets/translation/graphs"
+GRAPHS = Path(__file__).resolve().parents[1] / "app/src/main/assets/translation/graphs"
 EXTERNAL = 1  # TensorProto.DataLocation.EXTERNAL
 
 

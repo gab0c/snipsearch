@@ -67,12 +67,31 @@ class CapturePrivacyRegressionTest {
             "ACCESS_LOCAL_NETWORK",
             "java.io.File",
         )
-        val sources = file("src/main/kotlin").walkTopDown().filter { it.extension == "kt" }
+        // Language packs are the one exception: Mozilla's model files, never screen content (see below).
+        val packs = file(PACKS).canonicalFile
+        val sources = file("src/main/kotlin").walkTopDown()
+            .filter { it.extension == "kt" && !it.canonicalFile.startsWith(packs) }
         val hits = sources.flatMap { source ->
             // The exception a ContentProvider throws for a missing item; it opens nothing.
             val text = source.readText().replace("java.io.FileNotFoundException", "")
             forbidden.filter { token -> text.contains(token) }.map { token -> "${source.path}:$token" }
         }.toList()
+        assertTrue(hits.joinToString("\n"), hits.isEmpty())
+    }
+
+    @Test
+    fun languagePacksNeverHandleScreenContent() {
+        val sources = file(PACKS).walkTopDown().filter { it.extension == "kt" }.toList()
+        assertTrue(sources.isNotEmpty())
+        // Pack code downloads and stores model files. It must not see captures, OCR or extracted text.
+        val forbidden = listOf(
+            "Bitmap", "HardwareBuffer", "AssistStructure", "com.snipsearch.extraction", "com.snipsearch.ui",
+            "com.snipsearch.assistant", "TranslationRequest", "TranslationResult", "ScreenTranslator", "OcrText",
+        )
+        val hits = sources.flatMap { source ->
+            val text = source.readText()
+            forbidden.filter(text::contains).map { "${source.path}:$it" }
+        }
         assertTrue(hits.joinToString("\n"), hits.isEmpty())
     }
 
@@ -90,6 +109,8 @@ class CapturePrivacyRegressionTest {
         assertFalse(file("src/main/aidl").exists())
     }
 }
+
+private const val PACKS = "src/main/kotlin/com/snipsearch/translation/packs"
 
 private fun file(relative: String): File {
     val cwd = File("").absoluteFile

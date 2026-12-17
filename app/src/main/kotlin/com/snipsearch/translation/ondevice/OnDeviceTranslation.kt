@@ -3,7 +3,6 @@ package com.snipsearch.translation.ondevice
 import ai.onnxruntime.OrtEnvironment
 import android.content.ComponentCallbacks2
 import android.content.Context
-import android.content.res.AssetManager
 import android.content.res.Configuration
 import android.os.Handler
 import android.os.Looper
@@ -16,8 +15,9 @@ import com.snipsearch.search.TRANSLATION_LANGUAGES
 import com.snipsearch.search.TranslationProvider
 import com.snipsearch.search.TranslationRequest
 import com.snipsearch.search.TranslationResult
-import java.nio.ByteBuffer
-import java.nio.channels.FileChannel
+import com.snipsearch.translation.packs.PackDownloader
+import com.snipsearch.translation.packs.PackDownloads
+import com.snipsearch.translation.packs.PackStore
 import java.util.Locale
 import java.util.concurrent.CancellationException
 import java.util.concurrent.Executor
@@ -28,22 +28,27 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Translation on the phone with Firefox Translations models, offered when language packs are installed.
- * Packs live in assets under `translation/<from>-<to>/`; only debug and dogfood builds package them for
- * now (see `scripts/fetch-translation-packs.py`). Screen text never leaves the process and nothing is
+ * Translation on the phone with Firefox Translations models, offered once a language is downloaded in
+ * Settings (see `translation.packs`). Screen text never leaves the process and nothing about it is
  * written to storage.
  */
 internal object OnDeviceTranslation {
+    private class Shared(val models: OnDeviceModels, val downloads: PackDownloads)
+
     @Volatile
-    private var shared: Pair<OnDeviceModels, TranslationProvider?>? = null
+    private var shared: Shared? = null
 
     /** The on-device provider, offering the languages its packs cover, or null when none is installed. */
-    fun provider(context: Context): TranslationProvider? = setup(context).second
+    fun provider(context: Context): TranslationProvider? = provider(setup(context).models)
+
+    /** Language downloads, shared by every screen in the process. */
+    fun downloads(context: Context): PackDownloads = setup(context).downloads
 
     private fun setup(context: Context) = shared ?: synchronized(this) {
         shared ?: run {
             val app = context.applicationContext
-            val models = OnDeviceModels(AssetPacks(app.assets))
+            val store = PackStore.forApp(app)
+            val models = OnDeviceModels(store)
             app.registerComponentCallbacks(object : ComponentCallbacks2 {
                 override fun onTrimMemory(level: Int) {
                     // UI_HIDDEN arrives whenever the overlay closes; only real pressure releases the models.
@@ -56,7 +61,13 @@ internal object OnDeviceTranslation {
                 @Deprecated("Deprecated in Java")
                 override fun onLowMemory() = models.release()
             })
-            (models to provider(models)).also { shared = it }
+            val downloads = PackDownloads(
+                store, PackDownloader(),
+                Executors.newSingleThreadExecutor { task -> Thread(task, "snip-packs").apply { isDaemon = true } },
+                Handler(Looper.getMainLooper())::post,
+                installedChanged = models::release,
+            )
+            Shared(models, downloads).also { shared = it }
         }
     }
 
@@ -79,45 +90,6 @@ internal interface LanguagePacks {
     val pairs: Set<String>
 
     fun open(pair: String): PackFiles
-}
-
-internal class AssetPacks(private val assets: AssetManager) : LanguagePacks {
-    override val pairs: Set<String>
-        get() = installed ?: synchronized(AssetPacks) {
-            installed ?: scan().also { installed = it }
-        }
-
-    private fun scan(): Set<String> {
-        val graphs = assets.list("$ROOT/graphs").orEmpty().toSet()
-        if ("base-memory" !in graphs && "tiny" !in graphs) return emptySet()
-        return assets.list(ROOT).orEmpty().filter { name ->
-            PAIR.matches(name) && assets.list("$ROOT/$name").orEmpty().toSet().containsAll(FILES)
-        }.toSet()
-    }
-
-    override fun open(pair: String): PackFiles {
-        require(pair in pairs) { "no pack for $pair" }
-        return PackFiles(
-            model = map("$ROOT/$pair/model.bin"),
-            vocabulary = map("$ROOT/$pair/vocab.spm"),
-            shortlist = map("$ROOT/$pair/lex.bin"),
-            graph = { name -> assets.open("$ROOT/graphs/$name").use { it.readBytes() } },
-        )
-    }
-
-    /** Maps an uncompressed asset read-only; the mapping outlives the descriptor. */
-    private fun map(path: String): ByteBuffer = assets.openFd(path).use { afd ->
-        afd.createInputStream().use { stream -> stream.channel.map(FileChannel.MapMode.READ_ONLY, afd.startOffset, afd.length) }
-    }
-
-    private companion object {
-        const val ROOT = "translation"
-        val PAIR = Regex("[a-z]{2,3}-[a-z]{2,3}")
-        val FILES = setOf("model.bin", "vocab.spm", "lex.bin")
-
-        @Volatile
-        var installed: Set<String>? = null
-    }
 }
 
 /** One loaded direction. */
@@ -298,7 +270,14 @@ internal class OnDeviceScreenTranslator(
         private const val TAG = "SnipTranslate"
         private val NO_SPACES = setOf("ja", "zh", "th", "lo", "km", "my")
 
-        /** A pack's language code for a request's language, such as `zh` for `zh-CN`. */
-        fun language(code: String) = code.substringBefore('-').lowercase(Locale.ROOT)
+        /**
+         * A pack's language code for a request's language, such as `zh` for `zh-CN`. Packs use Mozilla's codes
+         * without a script, so a direction always reads `from-to`; `zh` is Simplified Chinese, and Traditional
+         * gets a code no pack has until Mozilla's Traditional models can be read.
+         */
+        fun language(code: String) = when (code) {
+            "zh-TW" -> "zh-hant"
+            else -> code.substringBefore('-').lowercase(Locale.ROOT)
+        }
     }
 }

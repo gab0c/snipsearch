@@ -116,15 +116,18 @@ Keep the Pixel display awake (`interactiveVerified=True`) while timed trials exe
 
 ### Try on-device translation
 
-Debug and dogfood builds package Firefox Translations language packs when they are present in the git-ignored `app/translation-packs/`. Fetch the directions to test, then build as usual:
+Open SnipSearch's Settings, then **Languages for on-device translation**, and download a language. Every build type offers the same catalog; packs live in the app's no-backup storage, so reinstalling over an existing build keeps them, and uninstalling deletes them. With at least one language, the translation bar's provider menu offers **On device** next to Google Translate. The overlay starts with the provider used last, otherwise On device when its packs offer the saved target language. It logs one timing line per submission under the `SnipTranslate` tag, with sentence and block counts but no text; downloads log under `SnipPacks`.
+
+When Mozilla ships new models, regenerate the catalog and review the diff:
 
 ```bash
-python3 scripts/fetch-translation-packs.py --list          # pinned directions and sizes
-python3 scripts/fetch-translation-packs.py de-en en-de ru-en
-./gradlew --dependency-verification strict assembleDogfood
+python3 scripts/build-translation-catalog.py           # rewrites translation/packs/PackCatalogData.kt
+python3 scripts/build-translation-catalog.py --check   # fails if the committed catalog is out of date
 ```
 
-The script downloads Mozilla's unmodified files from the Remote Settings CDN and installs each one only if its SHA-256 matches the pin. `--from DIR` copies files already on disk instead. Each direction adds 22–55 MB to the APK. With at least one pack, the translation bar's provider menu offers **On device** next to Google Translate. The overlay starts with the provider used last, otherwise On device when its packs offer the saved target language. It logs one timing line per submission under the `SnipTranslate` tag, with sentence and block counts but no text. Release builds never include packs. Regenerate the weightless graphs in `app/src/translation/assets/translation/graphs/` with `scripts/build-marian-graphs.py` (needs `onnx`) when the graph code changes, and the tokenizer test fixture with `scripts/make-sentencepiece-fixture.py`.
+A changed catalog needs its files on the mirror too. `--mirror DIR` downloads every catalogued file into `DIR`, verified; upload them to a new `translation-models-N` release and bump the tag in `PackCatalog.kt`.
+
+Regenerate the weightless graphs in `app/src/main/assets/translation/graphs/` with `scripts/build-marian-graphs.py` (needs `onnx`) when the graph code changes, and the tokenizer test fixture with `scripts/make-sentencepiece-fixture.py`.
 
 ## Supplemental emulator testing
 

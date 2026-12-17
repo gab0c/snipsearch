@@ -79,12 +79,6 @@ android {
         }
     }
 
-    // On-device translation for phone testing: the generated graphs, plus any language packs fetched with
-    // scripts/fetch-translation-packs.py into the git-ignored translation-packs/. Release builds get neither.
-    for (buildType in listOf("debug", "dogfood")) {
-        sourceSets.getByName(buildType).assets.directories.addAll(listOf("src/translation/assets", "translation-packs"))
-    }
-
     lint {
         abortOnError = true
         warningsAsErrors = false

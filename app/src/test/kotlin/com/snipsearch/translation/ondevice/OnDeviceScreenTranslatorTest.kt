@@ -225,7 +225,8 @@ class OnDeviceScreenTranslatorTest {
         assertEquals(listOf("en", "de"), provider.targets)
         assertFalse(provider.remote)
         assertEquals(listOf("ru"), OnDeviceTranslation.provider(models("ru-en"))!!.sources)
-        assertEquals(listOf("zh-CN", "zh-TW"), OnDeviceTranslation.provider(models("zh-en"))!!.sources)
+        // zh is Simplified Chinese; no pack reads Traditional yet.
+        assertEquals(listOf("zh-CN"), OnDeviceTranslation.provider(models("zh-en"))!!.sources)
         assertEquals(null, OnDeviceTranslation.provider(models()))
     }
 
