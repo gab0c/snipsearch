@@ -108,6 +108,26 @@ class OnDeviceScreenTranslatorTest {
     }
 
     @Test
+    fun detectTranslatesOnlyTheBlocksInAnotherLanguage() {
+        val (translator, packs) = translator("zh-en", "de-en")
+        translator.translate("auto", "en", "Top songs", "认真你就输了", "Play all", "你怎么知道", "Größe")
+        assertEquals(
+            TranslationResult.Success(listOf("Top songs", "zh-en[认真你就输了]", "Play all", "zh-en[你怎么知道]", "de-en[Größe]"), "zh"),
+            results.single(),
+        )
+        assertEquals(listOf("zh-en" to listOf("认真你就输了", "你怎么知道"), "de-en" to listOf("Größe")), calls)
+        assertEquals(listOf("zh-en", "de-en"), packs.opened)
+    }
+
+    @Test
+    fun detectKeepsBlocksNoPackCoversAndFailsOnlyWhenNothingCanBeTranslated() {
+        translator("zh-en").first.translate("auto", "en", "Настройки", "认真你就输了")
+        assertEquals(listOf("Настройки", "zh-en[认真你就输了]"), (results.removeLast() as TranslationResult.Success).texts)
+        translator("de-en").first.translate("auto", "en", "认真你就输了")
+        assertEquals(TranslationResult.Failed, results.removeLast())
+    }
+
+    @Test
     fun returnsTheTextUnchangedWhenSourceAndTargetMatch() {
         val (translator, packs) = translator("de-en")
         translator.translate("auto", "en", "The settings are not available for this account")

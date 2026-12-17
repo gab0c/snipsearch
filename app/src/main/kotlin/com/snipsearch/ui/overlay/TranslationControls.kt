@@ -66,14 +66,12 @@ internal fun BoxScope.TranslationControls(state: ScreenTranslation) {
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (!state.blocks.isNullOrEmpty()) {
-                    LanguageChoice(
-                        state.source, translated?.detectedSource?.takeIf { state.source == "auto" },
-                        listOf("auto") + state.provider.sources, true,
-                    ) {
+                    // Detect stays "Detect": a screen can mix languages, so one guessed name would mislead.
+                    LanguageChoice(state.source, listOf("auto") + state.provider.sources, true) {
                         state.languages(it, state.target)
                     }
                     Text("→", style = MaterialTheme.typography.titleLarge)
-                    LanguageChoice(state.target, null, state.provider.targets, false) {
+                    LanguageChoice(state.target, state.provider.targets, false) {
                         state.languages(state.source, it)
                     }
                 }
@@ -130,12 +128,12 @@ private fun ProviderChoice(state: ScreenTranslation) {
 
 @Composable
 private fun RowScope.LanguageChoice(
-    code: String, detected: String?, options: List<String>, from: Boolean, select: (String) -> Unit,
+    code: String, options: List<String>, from: Boolean, select: (String) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
     val auto = stringResource(R.string.translate_detect)
     fun name(tag: String) = if (tag == "auto") auto else Locale.forLanguageTag(tag).displayName
-    val label = name(detected ?: code)
+    val label = name(code)
     val description = stringResource(if (from) R.string.translate_source else R.string.translate_target, label)
     Box(Modifier.weight(1f)) {
         FilledTonalButton(

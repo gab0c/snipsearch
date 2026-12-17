@@ -36,12 +36,31 @@ class TextSegmentationTest {
     @Test
     fun guessesTheSourceByScriptThenByFunctionWords() {
         val packs = setOf("de", "ru", "ja", "en")
-        assertEquals("ru", SourceLanguageGuess.guess(listOf("Настройки приватности"), packs))
-        assertEquals("ja", SourceLanguageGuess.guess(listOf("設定を開いてください"), packs))
-        assertEquals("de", SourceLanguageGuess.guess(listOf("Die Einstellungen sind nicht verfügbar und das ist gut"), packs))
-        assertEquals("en", SourceLanguageGuess.guess(listOf("The settings are not available for this account"), packs))
-        assertEquals("de", SourceLanguageGuess.guess(listOf("Einstellungen"), setOf("de")))
-        assertNull(SourceLanguageGuess.guess(listOf("Настройки"), setOf("de", "en")))
-        assertNull(SourceLanguageGuess.guess(listOf("text"), emptySet()))
+        fun guess(text: String, candidates: Set<String> = packs) = SourceLanguageGuess.guessEach(listOf(text), candidates).single()
+        assertEquals("ru", guess("Настройки приватности"))
+        assertEquals("ja", guess("設定を開いてください"))
+        assertEquals("de", guess("Die Einstellungen sind nicht verfügbar und das ist gut"))
+        assertEquals("en", guess("The settings are not available for this account"))
+        assertEquals("de", guess("Einstellungen", setOf("de")))
+        assertEquals(SourceLanguageGuess.UNKNOWN, guess("Настройки", setOf("de", "en")))
+        assertNull(guess("text", emptySet()))
+    }
+
+    @Test
+    fun guessesEachBlockOfAMixedScreenOnItsOwn() {
+        val packs = setOf("zh", "de", "en")
+        // Mostly English UI around Chinese song titles, as on a music app.
+        assertEquals(
+            listOf("en", "zh", "en", "zh", null),
+            SourceLanguageGuess.guessEach(listOf("Top songs", "认真你就输了", "Play all", "你怎么知道", "2026 · 255"), packs),
+        )
+        // Short labels follow the screen's language, or their own telling letters.
+        assertEquals(
+            listOf("de", "de", "de"),
+            SourceLanguageGuess.guessEach(listOf("Die Einstellungen sind nicht verfügbar", "Konto", "Größe"), packs),
+        )
+        assertEquals("de", SourceLanguageGuess.guessEach(listOf("Play all", "Straße"), packs)[1])
+        // Kanji without kana are Japanese when the screen has kana elsewhere.
+        assertEquals(listOf("ja", "ja"), SourceLanguageGuess.guessEach(listOf("設定", "開いてください"), setOf("ja", "zh", "en")))
     }
 }

@@ -60,8 +60,11 @@ internal object SentenceSplitter {
 }
 
 /**
- * Guesses the source language of screen text among the languages the installed packs translate from:
- * by writing system first, then, for Latin script, by common short words.
+ * Guesses each block's source language among the languages the installed packs translate from, so a screen
+ * that mixes languages, such as English UI around Chinese titles, translates each block from its own.
+ * Writing systems decide per block. A Latin block goes by its own common short words and letters with
+ * diacritics, and a block with neither by the whole screen's common words: short labels such as "Play all"
+ * carry no evidence of their own.
  */
 internal object SourceLanguageGuess {
     private val FUNCTION_WORDS = mapOf(
@@ -78,45 +81,87 @@ internal object SourceLanguageGuess {
         "tr" to setOf("ve", "bir", "bu", "için", "de", "da", "ile", "çok", "ne", "mi", "değil", "olarak"),
     )
 
-    fun guess(texts: List<String>, candidates: Collection<String>): String? {
-        if (candidates.isEmpty()) return null
-        var latin = 0
-        var cyrillic = 0
-        var kana = 0
-        var han = 0
-        var hangul = 0
-        for (text in texts) {
-            var i = 0
-            while (i < text.length) {
-                val cp = text.codePointAt(i)
-                when (Character.UnicodeScript.of(cp)) {
-                    Character.UnicodeScript.LATIN -> latin++
-                    Character.UnicodeScript.CYRILLIC -> cyrillic++
-                    Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA -> kana++
-                    Character.UnicodeScript.HAN -> han++
-                    Character.UnicodeScript.HANGUL -> hangul++
-                    else -> Unit
-                }
-                i += Character.charCount(cp)
+    /** Letters that point to a few languages, which is what a short label often has instead of common words. */
+    private val LETTERS = mapOf(
+        'ß' to listOf("de"), 'ä' to listOf("de", "sv", "fi", "et"), 'ö' to listOf("de", "sv", "fi", "et", "hu", "tr"),
+        'ü' to listOf("de", "tr", "hu", "et"), 'ñ' to listOf("es"), '¿' to listOf("es"), '¡' to listOf("es"),
+        'ç' to listOf("fr", "pt", "tr", "ca"), 'è' to listOf("fr", "it", "ca"), 'ê' to listOf("fr", "pt"),
+        'à' to listOf("fr", "it", "pt", "ca"), 'ã' to listOf("pt"), 'õ' to listOf("pt", "et"), 'å' to listOf("sv", "da"),
+        'ø' to listOf("da"), 'æ' to listOf("da"), 'ł' to listOf("pl"), 'ą' to listOf("pl"), 'ę' to listOf("pl"),
+        'ś' to listOf("pl"), 'ż' to listOf("pl"), 'ź' to listOf("pl"), 'ř' to listOf("cs"), 'ů' to listOf("cs"),
+        'ě' to listOf("cs"), 'ğ' to listOf("tr"), 'ı' to listOf("tr"), 'ş' to listOf("tr", "ro"), 'ș' to listOf("ro"),
+        'ț' to listOf("ro"), 'ă' to listOf("ro", "vi"), 'ő' to listOf("hu"), 'ű' to listOf("hu"), 'ā' to listOf("lv"),
+        'ē' to listOf("lv"), 'ī' to listOf("lv"), 'ū' to listOf("lv", "lt"), 'ė' to listOf("lt"), 'ų' to listOf("lt"),
+        'đ' to listOf("vi"), 'ơ' to listOf("vi"), 'ư' to listOf("vi"),
+    )
+
+    private class Scripts(var latin: Int = 0, var cyrillic: Int = 0, var kana: Int = 0, var han: Int = 0, var hangul: Int = 0)
+
+    private fun scripts(text: String) = Scripts().also { s ->
+        var i = 0
+        while (i < text.length) {
+            val cp = text.codePointAt(i)
+            when (Character.UnicodeScript.of(cp)) {
+                Character.UnicodeScript.LATIN -> s.latin++
+                Character.UnicodeScript.CYRILLIC -> s.cyrillic++
+                Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA -> s.kana++
+                Character.UnicodeScript.HAN -> s.han++
+                Character.UnicodeScript.HANGUL -> s.hangul++
+                else -> Unit
             }
+            i += Character.charCount(cp)
         }
-        val scripts = listOf(
-            listOf("ru", "uk", "bg") to cyrillic,
-            listOf("ja") to kana + if (kana > 0) han else 0,
-            listOf("zh") to if (kana == 0) han else 0,
-            listOf("ko") to hangul,
-        )
-        val (languages, count) = scripts.maxBy { it.second }
-        if (count > latin) return languages.firstOrNull { it in candidates }
-        val latinCandidates = candidates.filter { it in FUNCTION_WORDS || it !in NON_LATIN }
-        if (latinCandidates.size <= 1) return latinCandidates.firstOrNull()
+    }
+
+    /** Common short words of each Latin language in one block. */
+    private fun wordEvidence(text: String, languages: Collection<String>): Map<String, Int> {
         val counts = HashMap<String, Int>()
-        for (text in texts) {
-            for (word in text.lowercase(Locale.ROOT).split(Regex("[^\\p{L}]+"))) {
-                for ((language, words) in FUNCTION_WORDS) if (language in latinCandidates && word in words) counts.merge(language, 1, Int::plus)
+        for (word in text.lowercase(Locale.ROOT).split(Regex("[^\\p{L}]+"))) {
+            for ((language, words) in FUNCTION_WORDS) if (language in languages && word in words) counts.merge(language, 1, Int::plus)
+        }
+        return counts
+    }
+
+    /** A block's own evidence: common words count twice, telling letters once. */
+    private fun blockEvidence(text: String, words: Map<String, Int>, languages: Collection<String>): Map<String, Int> {
+        val counts = HashMap<String, Int>()
+        words.forEach { (language, n) -> counts[language] = 2 * n }
+        for (c in text.lowercase(Locale.ROOT)) LETTERS[c]?.forEach { if (it in languages) counts.merge(it, 1, Int::plus) }
+        return counts
+    }
+
+    /** A block whose writing system no candidate covers. */
+    const val UNKNOWN = "und"
+
+    /**
+     * Each block's language among [candidates], [UNKNOWN] when its writing system matches none of them, or
+     * null when it has no letters. Han without kana counts as Japanese when another block has kana.
+     */
+    fun guessEach(texts: List<String>, candidates: Collection<String>): List<String?> {
+        if (candidates.isEmpty()) return texts.map { null }
+        val scripts = texts.map(::scripts)
+        val japanese = scripts.any { it.kana > 0 }
+        val latinCandidates = candidates.filter { it in FUNCTION_WORDS || it !in NON_LATIN }
+        val words = texts.map { wordEvidence(it, latinCandidates) }
+        val evidence = texts.indices.map { blockEvidence(texts[it], words[it], latinCandidates) }
+        // The screen's default comes from common words only: one "Größe" shouldn't make every English label German.
+        val screen = HashMap<String, Int>().apply { words.forEach { block -> block.forEach { (k, v) -> merge(k, v, Int::plus) } } }
+        val screenLatin = screen.maxByOrNull { it.value }?.key
+            ?: latinCandidates.firstOrNull { it == "en" } ?: latinCandidates.firstOrNull()
+        return texts.indices.map { i ->
+            val s = scripts[i]
+            val (languages, count) = listOf(
+                listOf("ru", "uk", "bg") to s.cyrillic,
+                listOf("ja") to s.kana + if (s.kana > 0 || japanese) s.han else 0,
+                listOf("zh") to if (s.kana == 0 && !japanese) s.han else 0,
+                listOf("ko") to s.hangul,
+            ).maxBy { it.second }
+            when {
+                count > s.latin -> languages.firstOrNull { it in candidates } ?: UNKNOWN
+                s.latin == 0 -> null
+                else -> evidence[i].maxByOrNull { it.value }?.key ?: screenLatin
             }
         }
-        return counts.maxByOrNull { it.value }?.key ?: latinCandidates.firstOrNull { it == "en" } ?: latinCandidates.first()
     }
 
     private val NON_LATIN = setOf("ru", "uk", "bg", "ja", "zh", "ko", "ar", "fa", "he", "el", "hi", "th")

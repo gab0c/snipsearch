@@ -227,36 +227,53 @@ internal class OnDeviceScreenTranslator(
         }
     }
 
+    /**
+     * Translates each block from its own language. With an explicit source every block uses it. With Detect,
+     * each block is guessed separately, so blocks already in the target language, or in a language no pack
+     * covers, stay as they are while the rest of the screen translates.
+     */
     private fun translate(request: TranslationRequest, check: () -> Unit): TranslationResult {
         val target = language(request.target)
-        val sources = packs.pairs.map { it.substringBefore('-') }.toSet() + "en"
-        val source = if (request.source == "auto") {
-            SourceLanguageGuess.guess(request.texts, sources) ?: return TranslationResult.Failed
+        val texts = request.texts
+        val detect = request.source == "auto"
+        val sources: List<String?> = if (detect) {
+            SourceLanguageGuess.guessEach(texts, packs.pairs.map { it.substringBefore('-') }.toSet() + "en")
         } else {
-            language(request.source)
+            List(texts.size) { language(request.source) }
         }
-        if (source == target) return TranslationResult.Success(request.texts, source)
-        val route = route(source, target) ?: return TranslationResult.Failed
+        val foreign = texts.indices.groupBy { sources[it] }.filterKeys { it != null && it != target }
+        val routes = foreign.mapValues { (source, _) -> route(source!!, target) }
+        if (foreign.isNotEmpty() && routes.values.all { it == null }) return TranslationResult.Failed
         val started = SystemClock.elapsedRealtime()
-        val blocks = request.texts.map(SentenceSplitter::split)
-        var sentences = blocks.flatten()
-        var loadMs = 0L
-        for (pair in route) {
-            val loadStart = SystemClock.elapsedRealtime()
-            val engine = models.engine(pair)
-            loadMs += SystemClock.elapsedRealtime() - loadStart
-            check()
-            sentences = engine.translate(sentences, check)
-        }
         val joiner = if (target in NO_SPACES) "" else " "
-        var next = 0
-        val texts = request.texts.mapIndexed { index, original ->
-            val translated = blocks[index].indices.map { sentences[next++] }
-            translated.joinToString(joiner).trim().ifEmpty { original }
+        val out = texts.toMutableList()
+        var loadMs = 0L
+        var sentenceCount = 0
+        for ((source, indices) in foreign) {
+            val route = routes.getValue(source) ?: continue
+            val blocks = indices.map { SentenceSplitter.split(texts[it]) }
+            var sentences = blocks.flatten()
+            sentenceCount += sentences.size
+            for (pair in route) {
+                val loadStart = SystemClock.elapsedRealtime()
+                val engine = models.engine(pair)
+                loadMs += SystemClock.elapsedRealtime() - loadStart
+                check()
+                sentences = engine.translate(sentences, check)
+            }
+            var next = 0
+            indices.forEachIndexed { k, index ->
+                val translated = blocks[k].indices.map { sentences[next++] }
+                out[index] = translated.joinToString(joiner).trim().ifEmpty { texts[index] }
+            }
         }
-        Log.i(TAG, "${route.joinToString("+")}: ${blocks.sumOf { it.size }} sentences in ${request.texts.size} blocks, " +
+        val translated = foreign.filterKeys { routes[it] != null }
+        Log.i(TAG, "${translated.keys.joinToString { routes.getValue(it)!!.joinToString("+") }.ifEmpty { "nothing to translate" }}: " +
+            "$sentenceCount sentences in ${translated.values.sumOf { it.size }} of ${texts.size} blocks, " +
             "${SystemClock.elapsedRealtime() - started} ms (loading $loadMs ms)")
-        return TranslationResult.Success(texts, source)
+        val detected = translated.maxByOrNull { it.value.size }?.key
+            ?: sources.filter { it != null && it != SourceLanguageGuess.UNKNOWN }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
+        return TranslationResult.Success(out, detected)
     }
 
     /** The packs that translate [source] to [target]: directly, or through English. */
