@@ -105,20 +105,20 @@ python3 scripts/run-text-suite.py update-baseline \
 
 ## Committed Pixel 7 Pro Calibration Summary
 
-Baseline file: [pixel-7-pro-arm64.json](benchmarks/text-suite/baselines/pixel-7-pro-arm64.json) (`Pixel 7 Pro`, `arm64-v8a`, Android API 37).
+Baseline file: [pixel-7-pro-arm64.json](benchmarks/text-suite/baselines/pixel-7-pro-arm64.json) (`Pixel 7 Pro`, `arm64-v8a`, Android API 37), promoted when `cyrillic_article` joined the catalog. The previous 13-fixture baseline could not be compared with a 14-fixture run, so it was removed and the median of three runs was promoted.
 
-Three independent awake, non-throttled `standard` runs produced bit-identical accuracy and tight latency reproducibility:
+Three awake, non-throttled `standard` runs of the same build produced identical accuracy:
 
 | Metric | Run 1 | Run 2 (Promoted) | Run 3 | 3-Run Spread | 4th `--compare` Verify |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| Macro Exact Word F1 | `95.29%` | `95.29%` | `95.29%` | `0.00%` | `95.29%` |
-| Macro Char Accuracy | `98.41%` | `98.41%` | `98.41%` | `0.00%` | `98.41%` |
-| Median Ink IoU / Target IoU | `0.686` / `0.873` | `0.686` / `0.873` | `0.686` / `0.873` | `0.000` | `0.686` / `0.873` |
+| Macro Exact Word F1 | `95.58%` | `95.58%` | `95.58%` | `0.00%` | `95.58%` |
+| Macro Char Accuracy | `98.49%` | `98.49%` | `98.49%` | `0.00%` | `98.49%` |
+| Median Ink IoU / Target IoU | `0.683` / `0.873` | `0.683` / `0.873` | `0.683` / `0.873` | `0.000` | `0.683` / `0.873` |
 | Negative-Control FPs | `0` | `0` | `0` | `0` | `0` |
-| Process-Cold Median (ms) | `1309.0ms` | `1297.6ms` | `1313.0ms` | `1.18%` | `1312.3ms` (`PASS`) |
-| Summed Warm Median (ms) | `25868.5ms` | `26095.5ms` | `27087.0ms` | `4.67%` | `27582.8ms` (`PASS`) |
+| Process-Cold Median (ms) | `731.6ms` | `800.4ms` | `734.7ms` | `8.6%` | `761.5ms` (`PASS`) |
+| Summed Warm Median (ms) | `20839.8ms` | `22700.3ms` | `24962.8ms` | `18.2%` | `22792.9ms` (`PASS`) |
 
-Across all 13 fixtures, the maximum single-fixture 3-run warm-median spread was `12.05%` (on `occluded_cropped_scaled`), well inside the `20.0%` fixture margin and `15.0%` warm-suite sum margin in [policy.json](benchmarks/text-suite/policy.json).
+Latency was noisier than at the first calibration. The largest single-fixture warm-median spread was on `nontext_icons_negative` (`1045.8`–`2152.3ms`), which never reaches recognition. The 4th verify run of the same build failed one fixture gate (`commerce_receipt_entities`, `1883.7ms` against a `1669.8ms` limit), with no change in code or output. Read a single fixture failure with that in mind, and confirm latency claims with `compare-ab --pairs 3`.
 
 ## Security & Privacy Guardrails
 
