@@ -176,14 +176,15 @@ internal object SourceLanguageGuess {
         return texts.indices.map { i ->
             val s = scripts[i]
             val (languages, count) = listOf(
-                listOf("ru", "uk", "bg") to s.cyrillic,
+                CYRILLIC to s.cyrillic,
                 listOf("el") to s.greek,
                 listOf("ja") to s.kana + if (s.kana > 0 || japanese) s.han else 0,
                 chinese(texts[i], traditionalScreen) to if (s.kana == 0 && !japanese) s.han else 0,
                 listOf("ko") to s.hangul,
             ).maxBy { it.second }
             when {
-                count > s.latin -> languages.firstOrNull { it in candidates } ?: UNKNOWN
+                // A Cyrillic or Greek letter weighs as much as a Latin one, a kana, Han or Hangul character about two.
+                (if (languages.first() in CYRILLIC || languages.first() == "el") count else 2 * count) > s.latin -> languages.firstOrNull { it in candidates } ?: UNKNOWN
                 s.latin == 0 -> null
                 else -> {
                     // The screen's language gets a point, so one shared letter doesn't move a block away from it,
@@ -197,11 +198,14 @@ internal object SourceLanguageGuess {
         }
     }
 
+    private val CYRILLIC = listOf("ru", "uk", "bg")
+
     private val NON_LATIN = setOf("ru", "uk", "bg", "ja", "zh", "zh_hant", "ko", "ar", "fa", "he", "el", "hi", "th")
 
-    // Common characters written differently in Simplified and Traditional Chinese, in the same order.
-    private const val SIMPLIFIED = "们这说时国会来对过发问开间无为个与么还进动学长见门东车书电话语实现经气关点让认给难员头听买卖钱观网页设视频载务业级"
-    private const val TRADITIONAL = "們這說時國會來對過發問開間無為個與麼還進動學長見門東車書電話語實現經氣關點讓認給難員頭聽買賣錢觀網頁設視頻載務業級"
+    // Common characters written differently in Simplified and Traditional Chinese, in the same order. Only
+    // Traditional forms the OCR dictionary has: it reads the others as their Simplified forms.
+    const val SIMPLIFIED = "们这时国会来对过发问开间无为个与还进动学长见门东车书电话语实现经气关点给难员头买卖观网设视载务业级后于辑当样种应机图号历条际热万写乐标题类双线处据压带欢运达录钟传"
+    const val TRADITIONAL = "們這時國會來對過發問開間無為個與還進動學長見門東車書電話語實現經氣關點給難員頭買賣觀網設視載務業級後於輯當樣種應機圖號歷條際熱萬寫樂標題類雙線處據壓帶歡運達錄鐘傳"
 
     private fun traditionalForms(text: String) = text.count { it in TRADITIONAL }
 

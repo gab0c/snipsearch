@@ -1,7 +1,9 @@
 package com.snipsearch.translation.ondevice
 
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TextSegmentationTest {
@@ -81,10 +83,26 @@ class TextSegmentationTest {
             listOf("zh_hant", "zh", "zh"),
             SourceLanguageGuess.guessEach(listOf("這個應用程式需要存取你的相機", "这个应用程序需要访问你的相机", "你好"), both),
         )
+        // A Latin user name doesn't outweigh the Chinese around it.
+        assertEquals("zh_hant", SourceLanguageGuess.guessEach(listOf("Nostalgiacn 最後編輯於 8天前"), both).single())
+        assertEquals("en", SourceLanguageGuess.guessEach(listOf("Download the 设置 file"), both).single())
         // A block with no telling characters follows the screen.
         assertEquals(listOf("zh_hant", "zh_hant"), SourceLanguageGuess.guessEach(listOf("這個應用程式", "你好"), both))
         // With one Chinese pack installed, every Chinese block goes to it.
         assertEquals("zh", SourceLanguageGuess.guessEach(listOf("這個應用程式"), setOf("zh", "en")).single())
         assertEquals("zh_hant", SourceLanguageGuess.guessEach(listOf("这个应用程序"), setOf("zh_hant", "en")).single())
+    }
+
+    @Test
+    fun countsOnlyTraditionalFormsTheOcrCanRead() {
+        // The OCR reads a Traditional character missing from its dictionary as the Simplified one, which would
+        // count against Traditional.
+        val assets = listOf(File("src/main/assets"), File("app/src/main/assets")).first { it.isDirectory }
+        val dictionary = assets.resolve("ocr/ppocrv6_tiny_keys.txt").readLines().toSet()
+        val traditional = SourceLanguageGuess.TRADITIONAL
+        val simplified = SourceLanguageGuess.SIMPLIFIED
+        assertEquals(simplified.length, traditional.length)
+        for (c in traditional + simplified) assertTrue("$c", c.toString() in dictionary)
+        assertTrue(traditional.toSet().intersect(simplified.toSet()).isEmpty())
     }
 }
