@@ -7,13 +7,16 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.snipsearch.R
-import com.snipsearch.search.TRANSLATION_LANGUAGES
+import com.snipsearch.search.GoogleTranslate
 import java.util.Locale
 
 @Composable
@@ -33,6 +36,11 @@ internal fun TranslateButton(provider: Int, onClick: () -> Unit, modifier: Modif
 
 @Composable
 internal fun BoxScope.TranslationControls(state: ScreenTranslation) {
+    val challenge = state.verification
+    if (challenge != null) {
+        VerificationPanel(challenge, state::submit, state::close)
+        return
+    }
     val translated = state.success
     val error = state.message
     val providerName = stringResource(state.name)
@@ -46,6 +54,7 @@ internal fun BoxScope.TranslationControls(state: ScreenTranslation) {
         shape = RoundedCornerShape(32.dp), shadowElevation = 8.dp,
     ) {
         Column(Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (state.providers.size > 1) ProviderChoice(state)
             if (translated == null && !state.loading) {
                 Text(
                     if (error != null) stringResource(error)
@@ -57,11 +66,14 @@ internal fun BoxScope.TranslationControls(state: ScreenTranslation) {
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (!state.blocks.isNullOrEmpty()) {
-                    LanguageChoice(state.source, translated?.detectedSource?.takeIf { state.source == "auto" }, true) {
+                    LanguageChoice(
+                        state.source, translated?.detectedSource?.takeIf { state.source == "auto" },
+                        listOf("auto") + state.provider.sources, true,
+                    ) {
                         state.languages(it, state.target)
                     }
                     Text("→", style = MaterialTheme.typography.titleLarge)
-                    LanguageChoice(state.target, null, false) {
+                    LanguageChoice(state.target, null, state.provider.targets, false) {
                         state.languages(state.source, it)
                     }
                 }
@@ -88,9 +100,37 @@ internal fun BoxScope.TranslationControls(state: ScreenTranslation) {
     }
 }
 
+/** Offered only when several providers exist. Picking one translates again, or asks first for an unconfirmed remote one. */
+@Composable
+private fun ProviderChoice(state: ScreenTranslation) {
+    var expanded by remember { mutableStateOf(false) }
+    val name = stringResource(state.name)
+    val description = stringResource(R.string.translate_provider, name)
+    Box {
+        TextButton(
+            onClick = { expanded = true }, contentPadding = PaddingValues(horizontal = 12.dp),
+            modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = description },
+        ) {
+            Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Icon(painterResource(R.drawable.ic_expand_more), null, Modifier.padding(start = 4.dp).size(18.dp))
+        }
+        DropdownMenu(expanded, { expanded = false }) {
+            for (provider in state.providers) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(provider.name)) },
+                    onClick = { expanded = false; state.choose(provider) },
+                    leadingIcon = if (provider === state.provider) {
+                        { Icon(painterResource(R.drawable.ic_check), null) }
+                    } else null,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun RowScope.LanguageChoice(
-    code: String, detected: String?, from: Boolean, select: (String) -> Unit,
+    code: String, detected: String?, options: List<String>, from: Boolean, select: (String) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
     val auto = stringResource(R.string.translate_detect)
@@ -105,11 +145,40 @@ private fun RowScope.LanguageChoice(
             Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         DropdownMenu(expanded, { expanded = false }, modifier = Modifier.heightIn(max = 380.dp)) {
-            val options = if (from) listOf("auto") + TRANSLATION_LANGUAGES else TRANSLATION_LANGUAGES
             for (tag in options) {
                 DropdownMenuItem(
                     text = { Text(name(tag)) },
                     onClick = { expanded = false; select(tag) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VerificationPanel(google: GoogleTranslate, retry: () -> Unit, close: () -> Unit) {
+    val web = google.challenge ?: return
+    Surface(Modifier.fillMaxSize()) {
+        Column(Modifier.safeDrawingPadding().imePadding()) {
+            Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(close) { Icon(painterResource(R.drawable.ic_arrow_back), stringResource(R.string.translate_exit)) }
+                Text(stringResource(R.string.translate_verify), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                IconButton({ google.clearSession() }) {
+                    Icon(painterResource(R.drawable.ic_clear_session), stringResource(R.string.privacy_clear_session))
+                }
+                TextButton(retry) { Text(stringResource(R.string.translate_retry)) }
+            }
+            key(web) {
+                AndroidView(
+                    factory = { web },
+                    modifier = Modifier.fillMaxSize().pointerInput(google) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                if (event.changes.any { it.pressed && !it.previousPressed }) google.noteInteraction()
+                            }
+                        }
+                    },
                 )
             }
         }

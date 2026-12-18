@@ -12,6 +12,13 @@ internal class TranslationStore(context: Context) {
 
     fun confirm(id: String) = prefs.edit().putBoolean("confirmed_$id", true).apply()
 
+    /** The provider of the last submission, or null before the first one. */
+    var provider: String?
+        get() = prefs.getString("provider", null)
+        set(value) {
+            if (value != null && value.matches(Regex("[a-z0-9-]{1,32}"))) prefs.edit().putString("provider", value).apply()
+        }
+
     var target: String
         get() = prefs.getString("target", null) ?: systemTranslationTarget()
         set(value) {

@@ -178,10 +178,12 @@ internal fun OverlayScreen(
     val search = rememberTextSearchSession(onHandoff = onDismiss)
     val visual = remember(sessionContext) { VisualSearchSession(sessionContext, onDismiss = onDismiss) }
     val translation = remember(screenshot, sessionContext) {
-        TranslationProviders.current(sessionContext)?.let { ScreenTranslation(sessionContext, copyScope, it) }
+        TranslationProviders.available(sessionContext).takeIf { it.isNotEmpty() }?.let {
+            ScreenTranslation(sessionContext, copyScope, it)
+        }
     }
     DisposableEffect(translation) { onDispose { translation?.close() } }
-    val searchResultsVisible = search.isOpen || visual.isOpen
+    val searchResultsVisible = search.isOpen || visual.isOpen || translation?.verification != null
     LaunchedEffect(searchResultsVisible) {
         onSearchResultsVisibilityChanged(searchResultsVisible)
     }
