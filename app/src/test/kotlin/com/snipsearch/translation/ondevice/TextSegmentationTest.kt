@@ -73,4 +73,18 @@ class TextSegmentationTest {
         // Kanji without kana are Japanese when the screen has kana elsewhere.
         assertEquals(listOf("ja", "ja"), SourceLanguageGuess.guessEach(listOf("設定", "開いてください"), setOf("ja", "zh", "en")))
     }
+
+    @Test
+    fun tellsTraditionalFromSimplifiedChineseByTheirDifferentForms() {
+        val both = setOf("zh", "zh_hant", "en")
+        assertEquals(
+            listOf("zh_hant", "zh", "zh"),
+            SourceLanguageGuess.guessEach(listOf("這個應用程式需要存取你的相機", "这个应用程序需要访问你的相机", "你好"), both),
+        )
+        // A block with no telling characters follows the screen.
+        assertEquals(listOf("zh_hant", "zh_hant"), SourceLanguageGuess.guessEach(listOf("這個應用程式", "你好"), both))
+        // With one Chinese pack installed, every Chinese block goes to it.
+        assertEquals("zh", SourceLanguageGuess.guessEach(listOf("這個應用程式"), setOf("zh", "en")).single())
+        assertEquals("zh_hant", SourceLanguageGuess.guessEach(listOf("这个应用程序"), setOf("zh_hant", "en")).single())
+    }
 }

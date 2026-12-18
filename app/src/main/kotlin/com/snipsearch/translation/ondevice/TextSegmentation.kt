@@ -172,13 +172,14 @@ internal object SourceLanguageGuess {
         val screenLeaders = screen.filterValues { it == screenBest }.keys
         val screenLatin = screenLeaders.firstOrNull { it == "en" } ?: screenLeaders.minOrNull()
             ?: latinCandidates.firstOrNull { it == "en" } ?: latinCandidates.firstOrNull()
+        val traditionalScreen = texts.sumOf(::traditionalForms) > texts.sumOf(::simplifiedForms)
         return texts.indices.map { i ->
             val s = scripts[i]
             val (languages, count) = listOf(
                 listOf("ru", "uk", "bg") to s.cyrillic,
                 listOf("el") to s.greek,
                 listOf("ja") to s.kana + if (s.kana > 0 || japanese) s.han else 0,
-                listOf("zh") to if (s.kana == 0 && !japanese) s.han else 0,
+                chinese(texts[i], traditionalScreen) to if (s.kana == 0 && !japanese) s.han else 0,
                 listOf("ko") to s.hangul,
             ).maxBy { it.second }
             when {
@@ -196,5 +197,23 @@ internal object SourceLanguageGuess {
         }
     }
 
-    private val NON_LATIN = setOf("ru", "uk", "bg", "ja", "zh", "ko", "ar", "fa", "he", "el", "hi", "th")
+    private val NON_LATIN = setOf("ru", "uk", "bg", "ja", "zh", "zh_hant", "ko", "ar", "fa", "he", "el", "hi", "th")
+
+    // Common characters written differently in Simplified and Traditional Chinese, in the same order.
+    private const val SIMPLIFIED = "们这说时国会来对过发问开间无为个与么还进动学长见门东车书电话语实现经气关点让认给难员头听买卖钱观网页设视频载务业级"
+    private const val TRADITIONAL = "們這說時國會來對過發問開間無為個與麼還進動學長見門東車書電話語實現經氣關點讓認給難員頭聽買賣錢觀網頁設視頻載務業級"
+
+    private fun traditionalForms(text: String) = text.count { it in TRADITIONAL }
+
+    private fun simplifiedForms(text: String) = text.count { it in SIMPLIFIED }
+
+    /**
+     * Chinese packs in the order a block's characters suggest: Traditional first when it has more Traditional
+     * forms, or as many and the whole screen has more.
+     */
+    private fun chinese(text: String, traditionalScreen: Boolean): List<String> {
+        val traditional = traditionalForms(text)
+        val simplified = simplifiedForms(text)
+        return if (traditional > simplified || traditional == simplified && traditionalScreen) listOf("zh_hant", "zh") else listOf("zh", "zh_hant")
+    }
 }

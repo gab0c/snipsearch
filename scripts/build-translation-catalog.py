@@ -3,11 +3,13 @@
 
 For each language the app offers, picks the Firefox Translations model Firefox for Android gets in
 release, in both directions with English, from Mozilla's Remote Settings collection
-`translations-models-v2`. It keeps only models the app's engine can run: one shared vocabulary file and
-an architecture with bundled graphs, checked against the settings embedded in each model (read with
-HTTP range requests, so nothing large is downloaded). Each file's URL is its uncompressed copy in the
+`translations-models-v2`. It keeps only models the app's engine can run: an architecture with bundled
+graphs, checked against the settings embedded in each model (read with HTTP range requests, so nothing
+large is downloaded), and either one shared vocabulary or one per language. Each file's URL is its uncompressed copy in the
 older `translations-models` collection, which serves the same bytes without zstd compression, matched
-by SHA-256. A GitHub release on this repository mirrors the files (see --mirror).
+by SHA-256. A GitHub release on this repository mirrors the files (see --mirror) under Mozilla's file
+names, prefixed with the direction when an earlier file already has the name (en-zh-Hans and en-zh-Hant
+both ship model.enzh.intgemm.alphas.bin).
 
 The app downloads only what this catalog lists, and installs a file only when its size and SHA-256
 match. Run it when Mozilla ships new models, then review the diff.
@@ -34,20 +36,24 @@ USER_AGENT = "snipsearch-catalog"
 # Mozilla's language code for each app language whose code differs.
 MOZILLA_CODES = {"zh-CN": "zh-Hans", "zh-TW": "zh-Hant"}
 # The pack code the app uses for each Mozilla code: no hyphen, so a direction reads `from-to`.
-PACK_CODES = {"zh-Hans": "zh"}
+PACK_CODES = {"zh-Hans": "zh", "zh-Hant": "zh_hant"}
 # Settings the bundled graphs assume (MarianTranslator.architectureOf), and the shapes they cover.
 EXPECTED = {
     "type": "transformer", "transformer-decoder-autoreg": "rnn", "dec-cell": "ssru",
     "transformer-postprocess": "dan", "transformer-postprocess-emb": "d", "transformer-preprocess": "",
-    "tied-embeddings-all": "true", "transformer-ffn-activation": "relu", "transformer-ffn-depth": "2",
+    "transformer-ffn-activation": "relu", "transformer-ffn-depth": "2",
     "transformer-decoder-ffn-depth": "0", "transformer-train-position-embeddings": "false",
     "transformer-no-projection": "false", "transformer-tied-layers": "[]",
 }
+# Marian's defaults for settings an older Marian left out of model.yml.
+DEFAULTS = {"transformer-decoder-ffn-depth": "0"}
 ARCHITECTURES = {
     ("384", "8", "6", "4", "1536"): "base-memory",
     ("256", "8", "6", "2", "1536"): "tiny",
 }
-APP_FILES = {"model": "model.bin", "vocab": "vocab.spm", "lex": "lex.bin"}
+# Mozilla's file types and the names the app reads, for a shared vocabulary or one per language.
+SHARED_FILES = {"model": "model.bin", "vocab": "vocab.spm", "lex": "lex.bin"}
+SPLIT_FILES = {"model": "model.bin", "srcvocab": "srcvocab.spm", "trgvocab": "trgvocab.spm", "lex": "lex.bin"}
 
 
 def get(url, byte_range=None):
@@ -108,8 +114,11 @@ def chunks(data, size):
 
 def architecture(settings):
     for key, value in EXPECTED.items():
-        if settings.get(key) != value:
+        if settings.get(key, DEFAULTS.get(key)) != value:
             return None, f"{key} is {settings.get(key)!r}"
+    # One embedding for everything, or one per language with the target's also used as the output layer.
+    if settings.get("tied-embeddings-all") != "true" and settings.get("tied-embeddings") != "true":
+        return None, "the output layer isn't tied to an embedding"
     shape = tuple(settings.get(k) for k in ("dim-emb", "transformer-heads", "enc-depth", "dec-depth", "transformer-dim-ffn"))
     return ARCHITECTURES.get(shape), f"shape {shape}"
 
@@ -131,7 +140,7 @@ def build():
         key = (record["sourceLanguage"], record["targetLanguage"])
         group = groups.setdefault(key, {}).setdefault((record["version"], record["architecture"]), {})
         group[record["fileType"]] = record
-    directions, skipped = [], []
+    directions, skipped, mirror_names = [], [], {}  # mirror name -> SHA-256
     for language in app_languages():
         if language == "en":
             continue
@@ -144,11 +153,12 @@ def build():
                 continue
             version, _ = key = max(candidates, key=lambda k: version_key(k[0]))
             files = candidates[key]
-            if set(files) != set(APP_FILES):
-                skipped.append(f"{label}: {version} has {', '.join(sorted(files))} (separate vocabularies aren't supported)")
+            app_files = next((f for f in (SHARED_FILES, SPLIT_FILES) if set(files) == set(f)), None)
+            if app_files is None:
+                skipped.append(f"{label}: {version} has {', '.join(sorted(files))}")
                 continue
             entries = []
-            for file_type, app_name in APP_FILES.items():
+            for file_type, app_name in app_files.items():
                 record = files[file_type]
                 plain = uncompressed.get(record["decompressedHash"])
                 if plain is None or plain["size"] != record["decompressedSize"]:
@@ -161,8 +171,19 @@ def build():
             if source not in PACK_CODES and "-" in source or target not in PACK_CODES and "-" in target:
                 skipped.append(f"{label}: no pack code")
                 continue
-            directions.append((PACK_CODES.get(source, source), PACK_CODES.get(target, target), arch, version, entries))
+            named = [(name, size, digest, location, mirror_name(label, upstream, digest, mirror_names))
+                     for name, size, digest, location, upstream in entries]
+            directions.append((PACK_CODES.get(source, source), PACK_CODES.get(target, target), arch, version, named))
     return directions, skipped
+
+
+def mirror_name(label, upstream, digest, taken):
+    """A file's asset name on the mirror: Mozilla's name, prefixed with the direction when a different file
+    already has it. [taken] maps each name given so far to its file's SHA-256."""
+    name = upstream if taken.get(upstream, digest) == digest else f"{label}.{upstream}"
+    if taken.setdefault(name, digest) != digest:
+        raise SystemExit(f"{label}: mirror name {name} is taken")
+    return name
 
 
 def kotlin(directions, skipped):
@@ -173,20 +194,20 @@ def kotlin(directions, skipped):
     lines += ["package com.snipsearch.translation.packs", "", "internal val CATALOG: List<CatalogDirection> = listOf("]
     for source, target, arch, version, entries in directions:
         lines.append(f'    CatalogDirection("{source}", "{target}", "{arch}", "{version}", listOf(')
-        for name, size, digest, location, upstream in entries:
-            lines.append(f'        CatalogFile("{name}", {size}, "{digest}", "{location}", "{upstream}"),')
+        for name, size, digest, location, mirror_name in entries:
+            lines.append(f'        CatalogFile("{name}", {size}, "{digest}", "{location}", "{mirror_name}"),')
         lines.append("    )),")
     lines.append(")")
     return "\n".join(lines) + "\n"
 
 
 def mirror(directory):
-    """Downloads every catalogued file, verified, named as Mozilla names it, for the GitHub release."""
+    """Downloads every catalogued file, verified, under its mirror name, for the GitHub release."""
     target = Path(directory)
     target.mkdir(parents=True, exist_ok=True)
     text = OUT.read_text()
-    for name, size, digest, location, upstream in re.findall(r'CatalogFile\("([^"]+)", (\d+), "([0-9a-f]+)", "([^"]+)", "([^"]+)"\)', text):
-        path = target / upstream
+    for name, size, digest, location, mirror_name in re.findall(r'CatalogFile\("([^"]+)", (\d+), "([0-9a-f]+)", "([^"]+)", "([^"]+)"\)', text):
+        path = target / mirror_name
         if path.exists() and path.stat().st_size == int(size) and sha256(path) == digest:
             continue
         request = urllib.request.Request(CDN + location, headers={"User-Agent": USER_AGENT})
@@ -194,9 +215,9 @@ def mirror(directory):
             while block := response.read(1 << 20):
                 out.write(block)
         if path.with_suffix(".part").stat().st_size != int(size) or sha256(path.with_suffix(".part")) != digest:
-            raise SystemExit(f"{upstream}: size or SHA-256 mismatch")
+            raise SystemExit(f"{mirror_name}: size or SHA-256 mismatch")
         path.with_suffix(".part").replace(path)
-        print(f"{upstream}: verified")
+        print(f"{mirror_name}: verified")
 
 
 def sha256(path):

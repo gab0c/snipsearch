@@ -13,12 +13,16 @@ internal object PackTestFiles {
         return CatalogFile(name, bytes.size.toLong(), sha256(bytes), "main-workspace/translations-models/$pair-$name", "$pair.$name")
     }
 
-    fun direction(from: String, to: String) =
-        CatalogDirection(from, to, "base-memory", "3.0", listOf("model.bin", "vocab.spm", "lex.bin").map { file("$from-$to", it) })
+    fun direction(from: String, to: String, split: Boolean = false) = CatalogDirection(
+        from, to, "base-memory", "3.0",
+        (if (split) listOf("model.bin", "srcvocab.spm", "trgvocab.spm", "lex.bin") else listOf("model.bin", "vocab.spm", "lex.bin"))
+            .map { file("$from-$to", it) },
+    )
 
     val germanToEnglish = direction("de", "en")
     val englishToGerman = direction("en", "de")
-    val catalog = listOf(germanToEnglish, englishToGerman, direction("uk", "en"))
+    val englishToJapanese = direction("en", "ja", split = true)
+    val catalog = listOf(germanToEnglish, englishToGerman, direction("uk", "en"), englishToJapanese)
 
     fun lookup(pair: String) = catalog.firstOrNull { it.pair == pair }
 

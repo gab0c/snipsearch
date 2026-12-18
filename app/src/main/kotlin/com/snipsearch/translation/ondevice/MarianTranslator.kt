@@ -16,11 +16,14 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import org.json.JSONObject
 
-/** The files of one translation direction: Mozilla's model, vocabulary and shortlist, and the app's graphs. */
+/** The files of one translation direction: Mozilla's model, vocabularies and shortlist, and the app's graphs. */
 internal class PackFiles(
     val model: ByteBuffer,
+    /** The source language's SentencePiece model, which is the target's too unless [targetVocabulary] is given. */
     val vocabulary: ByteBuffer,
     val shortlist: ByteBuffer,
+    /** The target language's own SentencePiece model, for a direction with separate vocabularies, such as en-ja. */
+    val targetVocabulary: ByteBuffer = vocabulary,
     /** Reads one of the bundled graph files for an architecture, such as `base-memory/encoder.onnx`. */
     val graph: (String) -> ByteArray,
 )
@@ -29,7 +32,12 @@ internal class PackFiles(
  * One translation direction on ONNX Runtime: Mozilla's weights, read in place from their file, run through
  * the weightless graphs built by `scripts/build-marian-graphs.py`. Greedy decoding with Firefox's settings:
  * sentences of at most [MAX_SEGMENT] pieces, output capped at twice the input, and one vocabulary shortlist
- * per call. Not thread-safe; [close] only when no call is running.
+ * per call.
+ *
+ * Most models share one vocabulary and one embedding, `Wemb`, between the languages. Models whose languages
+ * use separate vocabularies (en-ja, en-ko, en-zh, zh-Hant-en) have `encoder_Wemb` for the source and
+ * `decoder_Wemb` for the target, which is also the output layer. Not thread-safe; [close] only when no call
+ * is running.
  */
 internal class MarianTranslator(
     private val environment: OrtEnvironment,
@@ -37,13 +45,16 @@ internal class MarianTranslator(
     threads: Int,
 ) : AutoCloseable {
     private val model = MarianModel.parse(files.model)
-    private val vocabulary = SentencePiece.parse(files.vocabulary)
+    private val sourceVocabulary = SentencePiece.parse(files.vocabulary)
+    private val targetVocabulary =
+        if (files.targetVocabulary === files.vocabulary) sourceVocabulary else SentencePiece.parse(files.targetVocabulary)
     private val shortlist = Shortlist(files.shortlist)
+    private val shared = model.has(SHARED_EMBEDDING)
+    private val targetEmbeddingName = if (shared) SHARED_EMBEDDING else "decoder_Wemb"
     private val dim: Int
     private val layers: Int
-    private val vocabSize: Int
-    private val embedding: ByteBuffer  // Wemb, row-major (vocab, dim) int8, read in place
-    private val embeddingScale: Float
+    private val sourceEmbedding: Embedding
+    private val targetEmbedding: Embedding
     private val logitBias: FloatArray
     private val initializers = ArrayList<OnnxTensor>()
     private val encoder: OrtSession
@@ -54,13 +65,10 @@ internal class MarianTranslator(
         val manifest = JSONObject(files.graph("$architecture/initializers.json").decodeToString())
         dim = manifest.getInt("dim")
         layers = manifest.getInt("dec_depth")
-        val wemb = model["Wemb"]
-        vocabSize = wemb.shape[0]
-        require(wemb.shape.contentEquals(intArrayOf(vocabSize, dim))) { "embedding shape doesn't match the graphs" }
-        require(vocabSize == vocabulary.size) { "vocabulary doesn't match the model" }
-        embedding = wemb.int8()
-        embeddingScale = (sqrt(dim.toDouble()) / wemb.scale()).toFloat()
-        logitBias = model["decoder_ff_logit_out_b"].floats().also { require(it.size == vocabSize) { "bad output bias" } }
+        sourceEmbedding = Embedding(model[if (shared) SHARED_EMBEDDING else "encoder_Wemb"], dim, sourceVocabulary.size)
+        targetEmbedding = Embedding(model[targetEmbeddingName], dim, targetVocabulary.size)
+        logitBias = model["decoder_ff_logit_out_b"].floats()
+            .also { require(it.size == targetEmbedding.size) { "bad output bias" } }
         val positions by lazy { positions(manifest.getInt("max_positions"), dim) }
         val built = HashMap<String, OnnxTensor>()
         fun session(name: String): OrtSession {
@@ -100,7 +108,7 @@ internal class MarianTranslator(
         val segments = ArrayList<IntArray>()
         val owner = ArrayList<Int>()
         sentences.forEachIndexed { index, sentence ->
-            val ids = vocabulary.encode(sentence)
+            val ids = sourceVocabulary.encode(sentence)
             var start = 0
             while (start < ids.size) {
                 val end = minOf(ids.size, start + MAX_SEGMENT)
@@ -111,7 +119,7 @@ internal class MarianTranslator(
         }
         val outputs = arrayOfNulls<IntArray>(segments.size)
         if (segments.isNotEmpty()) {
-            val selected = shortlist.candidates(segments, vocabSize)
+            val selected = shortlist.candidates(segments, targetEmbedding.size, copySource = targetVocabulary === sourceVocabulary)
             ShortlistTensors(selected).use { candidates ->
                 val order = segments.indices.sortedBy { segments[it].size }
                 for (chunk in order.chunked(BATCH)) {
@@ -121,7 +129,7 @@ internal class MarianTranslator(
             }
         }
         val pieces = Array(sentences.size) { ArrayList<String>() }
-        outputs.forEachIndexed { i, ids -> pieces[owner[i]] += vocabulary.decode(ids!!) }
+        outputs.forEachIndexed { i, ids -> pieces[owner[i]] += targetVocabulary.decode(ids!!) }
         return pieces.map { it.joinToString(" ") }
     }
 
@@ -136,7 +144,7 @@ internal class MarianTranslator(
             val biases = direct(k)
             for (j in 0 until k) {
                 val row = selected[j].toInt() * dim
-                for (d in 0 until dim) columns.put(d * k + j, embedding.get(row + d))
+                for (d in 0 until dim) columns.put(d * k + j, targetEmbedding.values.get(row + d))
                 biases.put(j, logitBias[selected[j].toInt()])
             }
             sel = OnnxTensor.createTensor(environment, java.nio.LongBuffer.wrap(selected), longArrayOf(k.toLong()))
@@ -159,7 +167,7 @@ internal class MarianTranslator(
         batch.forEachIndexed { r, ids ->
             ids.forEachIndexed { t, id ->
                 mask.put(r * length + t, 1f)
-                embed(id, emb, (r * length + t) * dim)
+                sourceEmbedding.lookup(id, emb, (r * length + t) * dim)
             }
         }
         val hypotheses = List(rows) { ArrayList<Int>() }
@@ -204,7 +212,7 @@ internal class MarianTranslator(
                                 if (id == EOS || t + 1 >= limits[r]) done[r] = true
                                 if (id != EOS) hypotheses[r] += id
                             }
-                            embed(id, stepEmb, r * dim)
+                            targetEmbedding.lookup(id, stepEmb, r * dim)
                         }
                         if (done.all { it }) break
                     }
@@ -216,13 +224,29 @@ internal class MarianTranslator(
         return hypotheses.map { it.toIntArray() }
     }
 
-    private fun embed(id: Int, into: FloatBuffer, offset: Int) {
-        val row = id * dim
-        for (d in 0 until dim) into.put(offset + d, embedding.get(row + d) * embeddingScale)
+    /** An int8 embedding table, row-major (vocabulary, dim), read in place. */
+    private class Embedding(tensor: MarianModel.Tensor, private val dim: Int, vocabularySize: Int) {
+        val size = tensor.shape[0]
+        val values: ByteBuffer
+        private val scale: Float
+
+        init {
+            require(tensor.shape.contentEquals(intArrayOf(size, dim))) { "${tensor.name} shape doesn't match the graphs" }
+            require(size == vocabularySize) { "vocabulary doesn't match ${tensor.name}" }
+            values = tensor.int8()
+            scale = (sqrt(dim.toDouble()) / tensor.scale()).toFloat()
+        }
+
+        /** Writes piece [id]'s scaled embedding into [into] at [offset]. */
+        fun lookup(id: Int, into: FloatBuffer, offset: Int) {
+            val row = id * dim
+            for (d in 0 until dim) into.put(offset + d, values.get(row + d) * scale)
+        }
     }
 
     private fun initializer(entry: JSONObject, positions: FloatArray): OnnxTensor {
-        val source = entry.getString("source")
+        // The graphs name the output layer's scales after the shared embedding, which is decoder_Wemb when split.
+        val source = entry.getString("source").let { if (it == SHARED_EMBEDDING) targetEmbeddingName else it }
         val shapeJson = entry.getJSONArray("shape")
         val shape = LongArray(shapeJson.length()) { shapeJson.getLong(it) }
         val elements = shape.fold(1L) { a, b -> a * b }.toInt()
@@ -261,10 +285,14 @@ internal class MarianTranslator(
 
     companion object {
         private const val EOS = 0
+        private const val SHARED_EMBEDDING = "Wemb"
         private const val BATCH = 16
         const val MAX_SEGMENT = 128
 
-        /** The bundled graph architecture for a model, or an exception when its settings aren't supported. */
+        /**
+         * The bundled graph architecture for a model, or an exception when its settings aren't supported. A
+         * setting an older Marian left out of model.yml counts as Marian's default.
+         */
         fun architectureOf(config: Map<String, String>): String {
             val expected = mapOf(
                 "type" to "transformer",
@@ -273,7 +301,6 @@ internal class MarianTranslator(
                 "transformer-postprocess" to "dan",
                 "transformer-postprocess-emb" to "d",
                 "transformer-preprocess" to "",
-                "tied-embeddings-all" to "true",
                 "transformer-ffn-activation" to "relu",
                 "transformer-ffn-depth" to "2",
                 "transformer-decoder-ffn-depth" to "0",
@@ -282,11 +309,17 @@ internal class MarianTranslator(
                 "transformer-tied-layers" to "[]",
             )
             for ((key, value) in expected) {
-                require(config[key] == value) { "unsupported model setting $key" }
+                require((config[key] ?: DEFAULTS[key]) == value) { "unsupported model setting $key" }
+            }
+            // One embedding for everything, or one per language with the target's also used as the output layer.
+            require(config["tied-embeddings-all"] == "true" || config["tied-embeddings"] == "true") {
+                "unsupported model setting tied-embeddings"
             }
             val shape = listOf("dim-emb", "transformer-heads", "enc-depth", "dec-depth", "transformer-dim-ffn").map { config[it] }
             return ARCHITECTURES[shape] ?: throw IllegalArgumentException("unsupported model architecture")
         }
+
+        private val DEFAULTS = mapOf("transformer-decoder-ffn-depth" to "0")
 
         private val ARCHITECTURES = mapOf(
             listOf("384", "8", "6", "4", "1536") to "base-memory",

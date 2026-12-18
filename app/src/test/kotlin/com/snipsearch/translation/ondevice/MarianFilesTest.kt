@@ -59,6 +59,16 @@ class MarianFilesTest {
     }
 
     @Test
+    fun shortlistWithSeparateVocabulariesDoesNotCopySourceIdsIntoTheTargets() {
+        // Source piece 10 means something else in the target vocabulary, so only its list counts.
+        val shortlist = Shortlist(lex(frequent = 3, vocab = 40, lists = mapOf(10 to listOf(20, 21), 12 to listOf(39))))
+        val candidates = shortlist.candidates(listOf(intArrayOf(10, 11, 12, 0)), 40, copySource = false)
+        assertArrayEquals(longArrayOf(0, 1, 2, 3, 4, 20, 21, 39), candidates)
+        // A smaller target vocabulary ignores list entries beyond it.
+        assertArrayEquals(longArrayOf(0, 1, 2, 3, 4, 5, 20, 21), shortlist.candidates(listOf(intArrayOf(10, 12)), 30, copySource = false))
+    }
+
+    @Test
     fun shortlistRejectsOtherFiles() {
         assertThrows(IllegalArgumentException::class.java) { Shortlist(ByteBuffer.allocate(48)) }
         val good = lex(frequent = 1, vocab = 4, lists = emptyMap())
@@ -68,19 +78,28 @@ class MarianFilesTest {
 
     @Test
     fun supportsOnlyTheFirefoxArchitecturesTheGraphsWereBuiltFor() {
-        val base = mapOf(
-            "type" to "transformer", "transformer-decoder-autoreg" to "rnn", "dec-cell" to "ssru",
-            "transformer-postprocess" to "dan", "transformer-postprocess-emb" to "d", "transformer-preprocess" to "",
-            "tied-embeddings-all" to "true", "transformer-ffn-activation" to "relu", "transformer-ffn-depth" to "2",
-            "transformer-decoder-ffn-depth" to "0", "transformer-train-position-embeddings" to "false",
-            "transformer-no-projection" to "false", "transformer-tied-layers" to "[]",
-            "dim-emb" to "384", "transformer-heads" to "8", "enc-depth" to "6", "dec-depth" to "4", "transformer-dim-ffn" to "1536",
-        )
-        assertEquals("base-memory", MarianTranslator.architectureOf(base))
-        assertEquals("tiny", MarianTranslator.architectureOf(base + mapOf("dim-emb" to "256", "dec-depth" to "2")))
-        assertThrows(IllegalArgumentException::class.java) { MarianTranslator.architectureOf(base + ("dim-emb" to "512")) }
-        assertThrows(IllegalArgumentException::class.java) { MarianTranslator.architectureOf(base + ("transformer-decoder-autoreg" to "self-attention")) }
-        assertThrows(IllegalArgumentException::class.java) { MarianTranslator.architectureOf(base - "dec-cell") }
+        assertEquals("base-memory", MarianTranslator.architectureOf(BASE))
+        assertEquals("tiny", MarianTranslator.architectureOf(BASE + mapOf("dim-emb" to "256", "dec-depth" to "2")))
+        assertThrows(IllegalArgumentException::class.java) { MarianTranslator.architectureOf(BASE + ("dim-emb" to "512")) }
+        assertThrows(IllegalArgumentException::class.java) { MarianTranslator.architectureOf(BASE + ("transformer-decoder-autoreg" to "self-attention")) }
+        assertThrows(IllegalArgumentException::class.java) { MarianTranslator.architectureOf(BASE - "dec-cell") }
+    }
+
+    @Test
+    fun acceptsAVocabularyPerLanguageWhenTheOutputLayerIsTheTargetEmbedding() {
+        val split = BASE + mapOf("tied-embeddings-all" to "false", "tied-embeddings" to "true")
+        assertEquals("base-memory", MarianTranslator.architectureOf(split))
+        val untied = BASE + mapOf("tied-embeddings-all" to "false", "tied-embeddings" to "false")
+        assertThrows(IllegalArgumentException::class.java) { MarianTranslator.architectureOf(untied) }
+    }
+
+    @Test
+    fun aSettingAnOlderMarianLeftOutCountsAsItsDefault() {
+        // tr-en was trained with Marian 1.9, whose model.yml has no transformer-decoder-ffn-depth.
+        assertEquals("base-memory", MarianTranslator.architectureOf(BASE - "transformer-decoder-ffn-depth"))
+        assertThrows(IllegalArgumentException::class.java) {
+            MarianTranslator.architectureOf(BASE + ("transformer-decoder-ffn-depth" to "2"))
+        }
     }
 
     @Test
@@ -137,4 +156,15 @@ class MarianFilesTest {
     private fun floats(vararg values: Float): ByteArray =
         ByteBuffer.allocate(values.size * 4).order(ByteOrder.LITTLE_ENDIAN).also { b -> values.forEach { b.putFloat(it) } }.array()
 
+
+    private companion object {
+        val BASE = mapOf(
+            "type" to "transformer", "transformer-decoder-autoreg" to "rnn", "dec-cell" to "ssru",
+            "transformer-postprocess" to "dan", "transformer-postprocess-emb" to "d", "transformer-preprocess" to "",
+            "tied-embeddings-all" to "true", "transformer-ffn-activation" to "relu", "transformer-ffn-depth" to "2",
+            "transformer-decoder-ffn-depth" to "0", "transformer-train-position-embeddings" to "false",
+            "transformer-no-projection" to "false", "transformer-tied-layers" to "[]",
+            "dim-emb" to "384", "transformer-heads" to "8", "enc-depth" to "6", "dec-depth" to "4", "transformer-dim-ffn" to "1536",
+        )
+    }
 }

@@ -6,17 +6,20 @@ package com.snipsearch.translation.packs
  * index, so the APK's signature covers every file the app will ever load.
  */
 internal class CatalogFile(
-    /** The name the engine reads: `model.bin`, `vocab.spm` or `lex.bin`. */
+    /**
+     * The name the engine reads: `model.bin`, `lex.bin`, and `vocab.spm`, or `srcvocab.spm` and
+     * `trgvocab.spm` for a direction with a vocabulary per language.
+     */
     val name: String,
     val size: Long,
     val sha256: String,
     /** Path on Firefox's Remote Settings CDN. */
     private val location: String,
-    /** Mozilla's file name, also the asset name on the mirror. */
-    private val upstreamName: String,
+    /** The asset name on the mirror: Mozilla's file name, prefixed with the direction where another file has it. */
+    private val mirrorName: String,
 ) {
     /** Where to fetch the file, in order: Mozilla's CDN, then the GitHub release that mirrors it. */
-    val urls: List<String> get() = listOf(MOZILLA_CDN + location, MIRROR + upstreamName)
+    val urls: List<String> get() = listOf(MOZILLA_CDN + location, MIRROR + mirrorName)
 
     private companion object {
         const val MOZILLA_CDN = "https://firefox-settings-attachments.cdn.mozilla.net/"
