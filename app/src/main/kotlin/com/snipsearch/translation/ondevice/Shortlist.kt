@@ -35,11 +35,11 @@ internal class Shortlist(buffer: ByteBuffer) {
     }
 
     /**
-     * Candidate target ids, ascending: the most frequent pieces, every source piece (the vocabulary is
-     * shared, so names and numbers can be copied) and each source piece's list, padded to a multiple of
-     * eight with the next most frequent pieces, as Marian does.
+     * Candidate target ids, ascending: the most frequent pieces, each source piece's list and, with
+     * [copySource] when both languages share one vocabulary, every source piece itself, so names and
+     * numbers can be copied. Padded to a multiple of eight with the next most frequent pieces, as Marian does.
      */
-    fun candidates(segments: List<IntArray>, vocabSize: Int): LongArray {
+    fun candidates(segments: List<IntArray>, vocabSize: Int, copySource: Boolean = true): LongArray {
         val chosen = BooleanArray(vocabSize)
         var count = 0
         fun mark(id: Int) {
@@ -49,11 +49,11 @@ internal class Shortlist(buffer: ByteBuffer) {
             }
         }
         for (id in 0 until minOf(frequent, vocabSize)) mark(id)
-        val seen = BooleanArray(vocabSize)
+        val seen = BooleanArray(offsets.limit())  // by source id, which may index another vocabulary
         for (segment in segments) {
             for (id in segment) {
-                mark(id)
-                if (id < 0 || id >= vocabSize || seen[id] || id + 1 >= offsets.limit()) continue
+                if (copySource) mark(id)
+                if (id < 0 || id + 1 >= offsets.limit() || seen[id]) continue
                 seen[id] = true
                 val end = offsets.get(id + 1).toInt()
                 for (j in offsets.get(id).toInt() until end) mark(lists.get(j))

@@ -58,10 +58,14 @@ internal class PackStore(
                 verified += pair
             }
         }
+        // Most directions share one vocabulary; en-ja, en-ko, en-zh and zh_hant-en have one per language.
+        val split = direction.files.any { it.name == TARGET_VOCABULARY }
+        val vocabulary = map(File(dir, if (split) SOURCE_VOCABULARY else VOCABULARY))
         return PackFiles(
             model = map(File(dir, "model.bin")),
-            vocabulary = map(File(dir, "vocab.spm")),
+            vocabulary = vocabulary,
             shortlist = map(File(dir, "lex.bin")),
+            targetVocabulary = if (split) map(File(dir, TARGET_VOCABULARY)) else vocabulary,
             graph = graphs,
         )
     }
@@ -111,6 +115,9 @@ internal class PackStore(
     companion object {
         private const val STAGING = ".staging-"
         private const val MANIFEST = "files.sha256"
+        private const val VOCABULARY = "vocab.spm"
+        private const val SOURCE_VOCABULARY = "srcvocab.spm"
+        private const val TARGET_VOCABULARY = "trgvocab.spm"
 
         /** The app's packs, in no-backup storage, with the graphs bundled in assets. */
         fun forApp(context: Context): PackStore {

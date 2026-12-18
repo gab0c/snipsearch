@@ -268,15 +268,15 @@ internal class OnDeviceScreenTranslator(
 
     companion object {
         private const val TAG = "SnipTranslate"
-        private val NO_SPACES = setOf("ja", "zh", "th", "lo", "km", "my")
+        private val NO_SPACES = setOf("ja", "zh", "zh_hant", "th", "lo", "km", "my")
 
         /**
          * A pack's language code for a request's language, such as `zh` for `zh-CN`. Packs use Mozilla's codes
-         * without a script, so a direction always reads `from-to`; `zh` is Simplified Chinese, and Traditional
-         * gets a code no pack has until Mozilla's Traditional models can be read.
+         * without a hyphen, so a direction always reads `from-to`: `zh` is Simplified Chinese and `zh_hant`
+         * Traditional.
          */
         fun language(code: String) = when (code) {
-            "zh-TW" -> "zh-hant"
+            "zh-TW" -> "zh_hant"
             else -> code.substringBefore('-').lowercase(Locale.ROOT)
         }
     }

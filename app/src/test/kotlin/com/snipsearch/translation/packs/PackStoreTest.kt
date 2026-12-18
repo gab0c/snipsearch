@@ -1,11 +1,13 @@
 package com.snipsearch.translation.packs
 
 import com.snipsearch.translation.packs.PackTestFiles.bytes
+import com.snipsearch.translation.packs.PackTestFiles.englishToJapanese
 import com.snipsearch.translation.packs.PackTestFiles.germanToEnglish
 import java.io.File
 import java.io.IOException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -38,8 +40,19 @@ class PackStoreTest {
         assertEquals(setOf("de-en"), store.pairs)
         val files = store.open("de-en")
         assertEquals("de-en/model.bin contents", bytesOf(files.model).decodeToString())
+        assertEquals("de-en/vocab.spm contents", bytesOf(files.vocabulary).decodeToString())
+        assertSame(files.vocabulary, files.targetVocabulary)
         assertEquals("de-en/lex.bin contents", bytesOf(files.shortlist).decodeToString())
         assertEquals(setOf("de-en"), store().pairs)
+    }
+
+    @Test
+    fun opensADirectionWithAVocabularyPerLanguage() {
+        val store = store()
+        store.install(englishToJapanese)
+        val files = store.open("en-ja")
+        assertEquals("en-ja/srcvocab.spm contents", bytesOf(files.vocabulary).decodeToString())
+        assertEquals("en-ja/trgvocab.spm contents", bytesOf(files.targetVocabulary).decodeToString())
     }
 
     @Test

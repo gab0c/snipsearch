@@ -125,7 +125,7 @@ python3 scripts/build-translation-catalog.py           # rewrites translation/pa
 python3 scripts/build-translation-catalog.py --check   # fails if the committed catalog is out of date
 ```
 
-A changed catalog needs its files on the mirror too. `--mirror DIR` downloads every catalogued file into `DIR`, verified; upload them to a new `translation-models-N` release and bump the tag in `PackCatalog.kt`.
+A changed catalog needs its files on the mirror too. `--mirror DIR` downloads every catalogued file into `DIR`, verified, under its mirror name. When the catalog only adds files, upload the new ones to the current release. When a file changes, upload everything to a new `translation-models-N` release and bump the tag in `PackCatalog.kt`, so older APKs keep finding the files they pin.
 
 Regenerate the weightless graphs in `app/src/main/assets/translation/graphs/` with `scripts/build-marian-graphs.py` (needs `onnx`) when the graph code changes, and the tokenizer test fixture with `scripts/make-sentencepiece-fixture.py`.
 
