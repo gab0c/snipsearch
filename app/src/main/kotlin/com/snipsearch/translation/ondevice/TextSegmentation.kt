@@ -1,5 +1,6 @@
 package com.snipsearch.translation.ondevice
 
+import java.text.Normalizer
 import java.util.Locale
 
 /**
@@ -14,11 +15,26 @@ internal object SentenceSplitter {
     private const val CLOSERS = "\"'”’“‘»«)]}」』）】"  // after a terminator, German „…“ and French «…» quotes close too
     private val ABBREVIATIONS = setOf(
         "mr", "mrs", "ms", "dr", "prof", "st", "vs", "etc", "e.g", "i.e", "no", "jr", "sr", "inc", "ltd", "co",
-        "z.b", "bzw", "usw", "u.s.w", "ca", "nr", "hr", "fr", "ggf", "u.a", "d.h", "s", "vgl", "p", "pp", "fig", "approx",
-        "art", "abs", "mio", "mrd", "geb", "abb", "tab", "jh", "bd", "str", "tel", "inkl", "zzgl", "evtl",
-        "mind", "max", "min", "std", "sek", "mme", "mlle", "sra", "srta", "dott", "sig", "vol", "ed", "dept", "est",
-        "jan", "feb", "mär", "apr", "jun", "jul", "aug", "sep", "sept", "okt", "nov", "dez", "oct", "dec",
+        "z.b", "bzw", "usw", "ca", "nr", "hr", "fr", "ggf", "u.a", "d.h", "s", "vgl", "p", "pp", "fig", "approx",
     )
+
+    /**
+     * Abbreviations that are ordinary words in other languages ("mind", "tab", "art", "est"), so they hold a
+     * sentence together only when the block's language is known to be theirs.
+     */
+    private val LANGUAGE_ABBREVIATIONS = mapOf(
+        "de" to setOf(
+            "u.s.w", "art", "abs", "mio", "mrd", "geb", "abb", "tab", "jh", "bd", "str", "tel", "inkl", "zzgl", "evtl",
+            "mind", "max", "min", "std", "sek", "jan", "feb", "mär", "apr", "jun", "jul", "aug", "sep", "sept", "okt",
+            "nov", "dez",
+        ),
+        "en" to setOf("vol", "dept", "jan", "feb", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec"),
+        "fr" to setOf("mme", "mlle"),
+        "es" to setOf("sra", "srta"),
+        "it" to setOf("dott", "sig"),
+    )
+
+    /** German ordinals: "Am 12. Mai", "Im 19. Jahrhundert", "Der 1. Platz". */
     private val ORDINAL_MONTHS_OR_UNITS = setOf(
         "januar", "februar", "märz", "april", "mai", "juni", "juli", "august", "september", "oktober", "november", "dezember",
         "jan", "feb", "mär", "apr", "jun", "jul", "aug", "sep", "sept", "okt", "nov", "dez",
@@ -26,10 +42,12 @@ internal object SentenceSplitter {
     )
     private val ORDINAL_PRECEDERS = setOf(
         "am", "im", "vom", "zum", "zur", "den", "dem", "der", "die", "das", "des",
-        "ein", "eine", "einem", "einen", "einer", "seit", "bis", "ab", "um",
+        "ein", "eine", "einem", "einen", "einer",
     )
 
-    fun split(text: String): List<String> {
+    /** Splits [text]; [language], the block's source language code when known, enables its abbreviations and ordinals. */
+    fun split(text: String, language: String? = null): List<String> {
+        val lang = language?.substringBefore('-')?.lowercase(Locale.ROOT)
         val sentences = ArrayList<String>()
         var start = 0
         var i = 0
@@ -46,7 +64,7 @@ internal object SentenceSplitter {
                     var k = j
                     while (k < text.length && text[k].isWhitespace()) k++
                     if (k < text.length && canStartSentence(text[k]) &&
-                        !(c == '.' && (isAbbreviation(text, start, i) || isOrdinalOrListNumber(text, start, i, k)))
+                        !(c == '.' && (isAbbreviation(text, start, i, lang) || isOrdinalOrListNumber(text, start, i, k, lang)))
                     ) {
                         end = j
                     }
@@ -67,26 +85,28 @@ internal object SentenceSplitter {
     private fun canStartSentence(c: Char) =
         c.isUpperCase() || c.isDigit() || c in "\"'“‘«(¿¡" || (c.isLetter() && !c.isLowerCase())
 
-    private fun isAbbreviation(text: String, sentenceStart: Int, period: Int): Boolean {
+    private fun isAbbreviation(text: String, sentenceStart: Int, period: Int, lang: String?): Boolean {
         var w = period
         while (w > sentenceStart && !text[w - 1].isWhitespace()) w--
         val word = text.substring(w, period).trimStart('(', '"', '\'', '“', '«').lowercase(Locale.ROOT)
-        return word.length == 1 && word[0].isLetter() || word in ABBREVIATIONS
+        return word.length == 1 && word[0].isLetter() || word in ABBREVIATIONS ||
+            LANGUAGE_ABBREVIATIONS[lang]?.contains(word) == true
     }
 
     /**
-     * Keeps European ordinals and dates ("Am 12. Mai 1897", "Im 19. Jahrhundert") and numbered list prefixes
-     * ("1. Öffnen Sie...") inside their sentence, while still splitting after years ("1897. Danach") or
-     * when another number starts the next sentence ("Version 2. 3 changes").
+     * Keeps numbered list prefixes ("1. Öffnen Sie...") and, in German, ordinals and dates ("Am 12. Mai 1897",
+     * "Im 19. Jahrhundert", "Am 100. Jahrestag") inside their sentence, while still splitting after years
+     * ("1897. Danach"), times ("um 8. Danach") or when another number starts the next sentence ("Version 2. 3 changes").
      */
-    private fun isOrdinalOrListNumber(text: String, sentenceStart: Int, period: Int, nextStart: Int): Boolean {
+    private fun isOrdinalOrListNumber(text: String, sentenceStart: Int, period: Int, nextStart: Int, lang: String?): Boolean {
         if (!text[nextStart].isLetter()) return false
         var w = period
         while (w > sentenceStart && !text[w - 1].isWhitespace()) w--
         val raw = text.substring(w, period)
-        if (raw.length !in 1..2 || !raw.all { it in '0'..'9' }) return false
+        if (raw.length !in 1..3 || !raw.all { it in '0'..'9' }) return false
         val prefix = text.substring(sentenceStart, w).trim()
-        if (prefix.isEmpty() || prefix.all { it in "•·◦▪‣●○■-–—*" }) return true
+        if (raw.length <= 2 && (prefix.isEmpty() || prefix.all { it in "•·◦▪‣●○■-–—*" })) return true
+        if (lang != "de") return false
         var nextEnd = nextStart
         while (nextEnd < text.length && text[nextEnd].isLetter()) nextEnd++
         val nextWord = text.substring(nextStart, nextEnd).lowercase(Locale.ROOT)
@@ -114,10 +134,13 @@ internal object UppercaseNormalizer {
         "JPEG", "WEBP", "AVIF", "HEIC", "AAC", "FLAC", "OGG", "OPUS", "GZIP", "MIME", "CORS", "AJAX", "REST",
         "SOAP", "OIDC", "SAML", "OAUTH", "IMAP", "LDAP", "RAID", "SATA", "PCI", "PCIE", "MAC", "LAN", "WAN",
         "WLAN", "NAT", "OTA", "EULA", "GDPR", "CCPA", "USA", "UK", "EU",
+        // Consonant-only, listed so they stay protected where vowelless words exist too (Czech, Croatian).
+        "DNS", "VPN", "HTTP", "HTTPS", "HTML", "CSS", "XML", "PDF", "SMS", "MMS", "NFC", "GPS", "TV", "PC", "QR",
     )
     private val TITLE_ABBREVIATIONS = setOf(
         "MR", "MRS", "MS", "DR", "PROF", "ST", "SR", "SRA", "SRTA", "JR", "MME", "MLLE", "DOTT", "SIG",
     )
+    private val SYLLABIC_CONSONANT_LANGUAGES = setOf("cs", "sk", "hr", "sr", "sl", "bs", "mk")
     private const val VOWELS =
         "AEIOUYÀÁÂÃÄÅÆÈÉÊËÌÍÎÏÒÓÔÕÖØÙÚÛÜÝĀĂĄĒĔĖĘĚĪĬĮİŌŎŐŒŪŬŮŰŲŸАЕЁИОУЫЭЮЯЄІЇΑΕΗΙΟΥΩΆΈΉΊΌΎΏ"
 
@@ -147,9 +170,11 @@ internal object UppercaseNormalizer {
         return out.toString()
     }
 
-    private fun normalizeClause(clause: String, lang: String): String {
-        if (clause.none(Char::isUpperCase) || clause.any(Char::isLowerCase)) return clause
-        if (containsUncasedWordScript(clause)) return clause
+    private fun normalizeClause(original: String, lang: String): String {
+        if (original.none(Char::isUpperCase) || original.any(Char::isLowerCase)) return original
+        // Compose first, so a decomposed Turkish "I\u0307" lowercases to "i" rather than "ı\u0307".
+        val clause = Normalizer.normalize(original, Normalizer.Form.NFC)
+        if (containsUncasedWordScript(clause)) return original
         var proseWords = 0
         var casedLetters = 0
         var maxProseLen = 0
@@ -162,7 +187,7 @@ internal object UppercaseNormalizer {
             val raw = clause.substring(idx, end)
             idx = end
             val core = stripOuterPunctuation(raw)
-            if (core.isEmpty() || isCodeOrIdentifier(core) || isProtectedWholeToken(core, raw, lang)) continue
+            if (core.isEmpty() || isCodeOrIdentifier(core) || isCommandOption(raw) || isProtectedWholeToken(core, raw, lang)) continue
             var anyProsePart = false
             for (part in core.split('-', '\'', '’')) {
                 if (part.isEmpty() || !part.all(Char::isLetter)) continue
@@ -174,7 +199,7 @@ internal object UppercaseNormalizer {
             if (anyProsePart) proseWords++
         }
         // Require at least two ordinary prose words so single words, acronyms, codes and initials stay untouched.
-        if (proseWords < 2 || casedLetters < 4 || maxProseLen < 3) return clause
+        if (proseWords < 2 || casedLetters < 4 || maxProseLen < 3) return original
 
         val locale = Locale.forLanguageTag(lang)
         val out = StringBuilder(clause.length)
@@ -190,7 +215,7 @@ internal object UppercaseNormalizer {
             val raw = clause.substring(idx, end)
             idx = end
             val core = stripOuterPunctuation(raw)
-            if (core.isEmpty() || isCodeOrIdentifier(core) || isProtectedCompoundToken(core, lang)) {
+            if (core.isEmpty() || isCodeOrIdentifier(core) || isCommandOption(raw) || isProtectedCompoundToken(core, lang)) {
                 out.append(raw)
                 capitalizeNext = raw.lastOrNull()?.let { it in ".!?" } == true
                 continue
@@ -271,6 +296,10 @@ internal object UppercaseNormalizer {
         return dot in 1 until token.lastIndex && token[dot - 1].isLetterOrDigit() && token[dot + 1].isLetterOrDigit()
     }
 
+    /** A command-line option such as "-X" or "--VERBOSE" keeps its case. */
+    private fun isCommandOption(raw: String): Boolean =
+        raw.length >= 2 && raw[0] == '-' && (raw[1].isLetter() || raw[1] == '-' && raw.length >= 3 && raw[2].isLetter())
+
     private fun isProtectedWholeToken(core: String, raw: String, lang: String): Boolean {
         if (isProtectedCompoundToken(core, lang)) return true
         // Exclude abbreviated titles ("DR.") and single-letter initials ("J.") from the prose word count.
@@ -292,7 +321,9 @@ internal object UppercaseNormalizer {
         if (token == "KI" && lang == "de") return true
         if (token == "ИИ" && lang in setOf("ru", "uk", "bg")) return true
         if (token == "AI" && lang != "it") return true
-        // Consonant-only 2..5 letter tokens (such as DNS, VPN, HTTP, PDF, USB, CPU, РФ, СМС).
+        // Consonant-only 2..5 letter tokens (such as DNS, VPN, HTTP, PDF, USB, CPU, РФ, СМС), except in languages
+        // with vowelless words such as Czech "VLK" or Croatian "TRG".
+        if (lang in SYLLABIC_CONSONANT_LANGUAGES) return false
         return token.length in 2..5 && token.all(Char::isLetter) && token.none { it in VOWELS }
     }
 }

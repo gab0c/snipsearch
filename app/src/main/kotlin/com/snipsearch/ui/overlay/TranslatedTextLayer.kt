@@ -72,6 +72,11 @@ internal fun translationBlocks(
             }
         }
     }
+    // A number row joins only as part of a sentence: it must end that sentence ("1897.", "45 %.") or be followed by
+    // more of it. A trailing counter or value ("Recent comments" / "42") stays apart, untranslated in place.
+    for (rows in paragraphs) {
+        while (rows.size > 1 && !rows.last().hasLetters && !endsSentence(rows.last().text)) rows.removeAt(rows.lastIndex)
+    }
     return paragraphs.map { rows ->
         val boxes = rows.map { it.bounds }
         TranslationBlock(rows.joinToString(" ") { it.text }, boxes.reduce(::union), boxes)
@@ -103,15 +108,13 @@ private fun canWrap(paragraph: List<Row>, row: Row): Boolean {
     val leftAligned = abs(previous.left - next.left) <= height / 2
     // A list item's later lines may hang under its text instead of its bullet or number.
     val hanging = listParagraph && next.left - paragraph.first().bounds.left in 0..height * 5 / 2
-    // Keep a strict 25% height cap so kickers/labels stay off headlines and headlines stay off body text,
-    // while tolerating up to 33% when a CJK/diacritic or hanging list row wraps into plain characters.
-    val heightDiff = abs(previous.height - next.height)
-    val mixedTallness = previous.height > next.height && (hanging || (hasTallMarksOrCjk(last.text) && !hasTallMarksOrCjk(row.text)))
-    if (if (mixedTallness) heightDiff > height / 3 else heightDiff * 4 > height) return false
+    // OCR boxes of one font vary with ascenders, descenders, accents and CJK, so allow a third.
+    if (abs(previous.height - next.height) * 3 > height) return false
     if (gap !in -height / 6..height * 3 / 4) return false
     if (paragraph.size >= 2) {
+        // A wider gap than the paragraph's own line spacing starts a new paragraph; OCR moves gaps a little.
         val maxPriorGap = (1 until paragraph.size).maxOf { paragraph[it].bounds.top - paragraph[it - 1].bounds.bottom }.coerceAtLeast(0)
-        if (gap > maxPriorGap + height / 3) return false
+        if (gap > maxPriorGap + height / 2) return false
     }
     if (!sameColor(last.ink, row.ink, INK_TOLERANCE) || !sameColor(last.background, row.background, BACKGROUND_TOLERANCE)) {
         return false
@@ -129,9 +132,14 @@ private fun canWrap(paragraph: List<Row>, row: Row): Boolean {
         previous.right + row.firstWord + height / 2 >= margin
     }
     if (!reachedMargin) return false
-    if (paragraph.size == 1 && previous.width < maxOf(4 * height, next.width * 2 / 3)) return false
-    // Keep all-caps kickers and single-word labels separate from a mixed-case or capitalized headline below.
-    if (isAllCapsRow(last.text) && row.text.any(Char::isLowerCase)) return false
+    // A short line ends its paragraph, such as a comment's last word above a "Translate to English" button.
+    // Only a number row may be narrow mid-sentence ("zwischen 1894 und" / "1897" / "erbaut").
+    if (last.hasLetters && previous.width < maxOf(4 * height, next.width * 2 / 3)) return false
+    // Keep an all-caps kicker and a single-word label apart from the capitalized headline below. A lowercase start
+    // continues the sentence, so "DO NOT" / "take with food" stays one block.
+    if (paragraph.size == 1 && isAllCapsRow(last.text) && row.text.any(Char::isLowerCase) && startsWithUpperCaseLetter(row.text)) {
+        return false
+    }
     if (paragraph.size == 1 && last.wordCount == 1 && !isUnspacedScript(last.text) &&
         !last.text.endsWith("-") && startsWithUpperCaseLetter(row.text)
     ) {
@@ -191,8 +199,6 @@ private fun isUnspacedScript(text: String): Boolean = text.any { c ->
         script == Character.UnicodeScript.KATAKANA || script == Character.UnicodeScript.THAI
 }
 
-private fun hasTallMarksOrCjk(text: String): Boolean = isUnspacedScript(text) || text.any { it.code > 127 && it.isLetter() }
-
 private fun isRtl(text: String): Boolean = text.any { c ->
     val dir = Character.getDirectionality(c)
     dir == Character.DIRECTIONALITY_RIGHT_TO_LEFT || dir == Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC
@@ -216,8 +222,11 @@ private fun sameColor(a: Int?, b: Int?, tolerance: Int): Boolean {
 /** Antialiasing moves sampled ink a little; YouTube's grey (170) and white (241) text differ by 71. */
 private const val INK_TOLERANCE = 48
 
-/** Edge background has less antialiasing; a badge/pill differs from the page behind a headline. */
-private const val BACKGROUND_TOLERANCE = 24
+/**
+ * Edge background has less antialiasing. A tinted pill such as (220, 232, 255) differs from white by 35, while
+ * two rows of a dark photo scrim may differ by about 32 and must stay together.
+ */
+private const val BACKGROUND_TOLERANCE = 33
 
 /**
  * A row's text color for grouping, or null when unclear: an uneven background such as a photo, or too few

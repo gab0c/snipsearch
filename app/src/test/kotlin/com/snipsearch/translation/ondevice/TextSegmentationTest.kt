@@ -26,22 +26,42 @@ class TextSegmentationTest {
 
     @Test
     fun preservesOrdinalsDatesNumberedItemsAndEuropeanAbbreviations() {
-        assertEquals(listOf("Am 12. Mai 1897 wurde die Brücke eröffnet."), SentenceSplitter.split("Am 12. Mai 1897 wurde die Brücke eröffnet."))
-        assertEquals(listOf("Im 19. Jahrhundert wuchs die Stadt schnell."), SentenceSplitter.split("Im 19. Jahrhundert wuchs die Stadt schnell."))
-        assertEquals(listOf("Der 1. Platz geht an Berlin."), SentenceSplitter.split("Der 1. Platz geht an Berlin."))
-        assertEquals(listOf("1. Öffnen Sie die Einstellungen."), SentenceSplitter.split("1. Öffnen Sie die Einstellungen."))
-        assertEquals(listOf("12. Mai 1897: Eröffnung der Brücke."), SentenceSplitter.split("12. Mai 1897: Eröffnung der Brücke."))
-        assertEquals(listOf("Rund 2,5 Mio. Euro wurden investiert."), SentenceSplitter.split("Rund 2,5 Mio. Euro wurden investiert."))
-        assertEquals(listOf("Art. 5 Abs. 2 regelt die Ausnahme."), SentenceSplitter.split("Art. 5 Abs. 2 regelt die Ausnahme."))
+        assertEquals(listOf("Am 12. Mai 1897 wurde die Brücke eröffnet."), SentenceSplitter.split("Am 12. Mai 1897 wurde die Brücke eröffnet.", "de"))
+        assertEquals(listOf("Im 19. Jahrhundert wuchs die Stadt schnell."), SentenceSplitter.split("Im 19. Jahrhundert wuchs die Stadt schnell.", "de"))
+        assertEquals(listOf("Der 1. Platz geht an Berlin."), SentenceSplitter.split("Der 1. Platz geht an Berlin.", "de"))
+        assertEquals(listOf("1. Öffnen Sie die Einstellungen."), SentenceSplitter.split("1. Öffnen Sie die Einstellungen.", "de"))
+        assertEquals(listOf("12. Mai 1897: Eröffnung der Brücke."), SentenceSplitter.split("12. Mai 1897: Eröffnung der Brücke.", "de"))
+        assertEquals(listOf("Rund 2,5 Mio. Euro wurden investiert."), SentenceSplitter.split("Rund 2,5 Mio. Euro wurden investiert.", "de"))
+        assertEquals(listOf("Art. 5 Abs. 2 regelt die Ausnahme."), SentenceSplitter.split("Art. 5 Abs. 2 regelt die Ausnahme.", "de"))
         // Real sentence ends after a 4-digit year or non-ordinal number still split.
         assertEquals(
             listOf("Das Gebäude entstand 1897.", "Danach wurde es erweitert."),
-            SentenceSplitter.split("Das Gebäude entstand 1897. Danach wurde es erweitert."),
+            SentenceSplitter.split("Das Gebäude entstand 1897. Danach wurde es erweitert.", "de"),
         )
         assertEquals(
             listOf("Sie erreichte Platz 2.", "Danach feierte sie."),
-            SentenceSplitter.split("Sie erreichte Platz 2. Danach feierte sie."),
+            SentenceSplitter.split("Sie erreichte Platz 2. Danach feierte sie.", "de"),
         )
+    }
+
+    @Test
+    fun appliesAbbreviationsAndOrdinalsOnlyInTheirLanguage() {
+        // English words that are German abbreviations still end English sentences.
+        assertEquals(listOf("Never mind.", "Let's go."), SentenceSplitter.split("Never mind. Let's go.", "en"))
+        assertEquals(listOf("Open a new tab.", "Then tap OK."), SentenceSplitter.split("Open a new tab. Then tap OK.", "en"))
+        assertEquals(listOf("That is art.", "It sells."), SentenceSplitter.split("That is art. It sells."))
+        assertEquals(listOf("Il est à l'est.", "Puis à droite."), SentenceSplitter.split("Il est à l'est. Puis à droite.", "fr"))
+        assertEquals(listOf("The release is due Jan. 5 next year."), SentenceSplitter.split("The release is due Jan. 5 next year.", "en"))
+        assertEquals(listOf("Das kostet mind. 5 Euro."), SentenceSplitter.split("Das kostet mind. 5 Euro.", "de"))
+        // A time is not an ordinal, and a three-digit ordinal still is.
+        assertEquals(
+            listOf("Die Sitzung beginnt um 8.", "Danach gehen wir."),
+            SentenceSplitter.split("Die Sitzung beginnt um 8. Danach gehen wir.", "de"),
+        )
+        assertEquals(listOf("Am 100. Jahrestag wurde gefeiert."), SentenceSplitter.split("Am 100. Jahrestag wurde gefeiert.", "de"))
+        // German ordinal rules don't apply to other languages; list numbers apply to all.
+        assertEquals(listOf("We met in the den 5.", "Then we left."), SentenceSplitter.split("We met in the den 5. Then we left.", "en"))
+        assertEquals(listOf("2. Download the pack."), SentenceSplitter.split("2. Download the pack.", "en"))
     }
 
     @Test
@@ -96,6 +116,19 @@ class TextSegmentationTest {
             "• 谢谢 (XIÈ XIE) – GRACIAS",
             UppercaseNormalizer.normalize("• 谢谢 (XIÈ XIE) – GRACIAS", "es"),
         )
+    }
+
+    @Test
+    fun keepsOptionsAndVowellessWordsAndComposesBeforeCasing() {
+        assertEquals("Run curl -X post now", UppercaseNormalizer.normalize("RUN CURL -X POST NOW", "en"))
+        assertEquals("Use --VERBOSE for details", UppercaseNormalizer.normalize("USE --VERBOSE FOR DETAILS", "en"))
+        // Czech and Croatian words without vowels are words, not acronyms.
+        assertEquals("Velký vlk", UppercaseNormalizer.normalize("VELKÝ VLK", "cs"))
+        assertEquals("Na trgu je PDF", UppercaseNormalizer.normalize("NA TRGU JE PDF", "hr"))
+        // A decomposed dotted capital I lowercases to Turkish "i".
+        assertEquals("Bu iş çok önemli", UppercaseNormalizer.normalize("BU I\u0307Ş ÇOK ÖNEMLİ", "tr"))
+        // Nothing to normalize: the input comes back unchanged, even decomposed.
+        assertEquals("I\u0307Ş", UppercaseNormalizer.normalize("I\u0307Ş", "tr"))
     }
 
     @Test

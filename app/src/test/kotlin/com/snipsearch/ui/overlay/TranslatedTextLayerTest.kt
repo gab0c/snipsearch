@@ -69,8 +69,76 @@ class TranslatedTextLayerTest {
         val grey = Color.rgb(170, 170, 170)
         assertEquals(
             listOf("@viewer • 5mo ago", "Uff tema"),
-            translationBlocks(lines) { if (it.top == 700) grey else Color.WHITE }.map { it.text },
+            translationBlocks(lines, ink = { if (it.top == 700) grey else Color.WHITE }).map { it.text },
         )
+    }
+
+    @Test
+    fun aShortLastLineEndsItsParagraphEvenWhenTheButtonBelowHasALongFirstWord() {
+        // Ink unknown (as over a photo): only geometry keeps the button out of the comment.
+        val button = OcrLine(
+            "Translate to English",
+            listOf(
+                OcrWord(0..8, PixelRegion(100, 160, 188, 180)),
+                OcrWord(10..11, PixelRegion(196, 160, 214, 180)),
+                OcrWord(13..19, PixelRegion(222, 160, 270, 180)),
+            ),
+        )
+        val blocks = translationBlocks(listOf(row("Este es un comentario", 100, 100, 264, 120), row("genial", 100, 128, 175, 148), button))
+        assertEquals(listOf("Este es un comentario genial", "Translate to English"), blocks.map { it.text })
+    }
+
+    @Test
+    fun keepsANegationTogetherAndToleratesOcrHeightAndGapVariation() {
+        val blocks = translationBlocks(
+            listOf(
+                // An all-caps start that wraps into a lowercase continuation is one sentence.
+                row("DO NOT", 100, 100, 340, 140),
+                row("take with food", 100, 148, 420, 188),
+                // One font, but OCR boxes 32 and 23 px tall, and gaps of 3 then 12 px.
+                row("This paragraph keeps going across several lines", 100, 300, 900, 332),
+                row("because the column is narrow and the text long", 100, 335, 900, 358),
+                row("so it wraps again here.", 100, 370, 520, 394),
+            ),
+        )
+        assertEquals(
+            listOf(
+                "DO NOT take with food",
+                "This paragraph keeps going across several lines because the column is narrow and the text long " +
+                    "so it wraps again here.",
+            ),
+            blocks.map { it.text },
+        )
+    }
+
+    @Test
+    fun aTrailingCounterOrTimeStaysOutButAFinishedWrappedTimeJoins() {
+        val blocks = translationBlocks(
+            listOf(
+                row("Commentaires récents", 100, 100, 520, 140),
+                row("42", 100, 148, 140, 188),
+                row("La réunion commence à", 100, 300, 560, 340),
+                row("10:45", 100, 348, 210, 388),
+                row("La séance se termine à", 100, 500, 560, 540),
+                row("18:30.", 100, 548, 230, 588),
+            ),
+        )
+        assertEquals(
+            listOf("Commentaires récents", "La réunion commence à", "La séance se termine à 18:30."),
+            blocks.map { it.text },
+        )
+    }
+
+    @Test
+    fun rowsOverAGentleDarkScrimStayTogether() {
+        val blocks = translationBlocks(
+            listOf(
+                row("Sonnenuntergang über dem Meer bei", 100, 100, 900, 140),
+                row("ruhigem Wetter am Abend", 100, 148, 600, 188),
+            ),
+            background = { if (it.top == 100) Color.rgb(16, 16, 16) else Color.rgb(48, 48, 48) },
+        )
+        assertEquals(listOf("Sonnenuntergang über dem Meer bei ruhigem Wetter am Abend"), blocks.map { it.text })
     }
 
     @Test
