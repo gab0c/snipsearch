@@ -9,6 +9,7 @@ import com.snipsearch.extraction.OcrWord
 import com.snipsearch.extraction.PixelRegion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -37,6 +38,91 @@ class TranslatedTextLayerTest {
         assertEquals(listOf("A journey begins", "West", "Read more"), blocks.map { it.text })
         assertEquals(PixelRegion(10, 20, 190, 70), blocks.first().bounds)
         assertEquals(listOf(first, second), blocks.first().lines)
+    }
+
+    @Test
+    fun aLineWithRoomLeftEndsItsParagraph() {
+        val blocks = translationBlocks(
+            listOf(
+                row("Este tema está infravalorado. Comento para que", 118, 850, 960, 890),
+                row("tenga más alcance", 118, 896, 445, 936),
+                row("Translate to English", 118, 964, 458, 1000),
+                // An indented first line still wraps into the lines below it.
+                row("Lisboa é a capital e a maior cidade de", 160, 1100, 900, 1140),
+                row("Portugal, situada na foz do rio Tejo, com", 100, 1146, 900, 1186),
+                row("cerca de meio milhão de habitantes.", 100, 1192, 640, 1232),
+            ),
+        )
+        assertEquals(
+            listOf(
+                "Este tema está infravalorado. Comento para que tenga más alcance", "Translate to English",
+                "Lisboa é a capital e a maior cidade de Portugal, situada na foz do rio Tejo, com cerca de meio milhão de habitantes.",
+            ),
+            blocks.map { it.text },
+        )
+    }
+
+    @Test
+    fun keepsABylineOfAnotherColorOutOfTheCommentBelowIt() {
+        val lines = listOf(row("@viewer • 5mo ago", 118, 700, 520, 732), row("Uff tema", 118, 750, 266, 782))
+        assertEquals(listOf("@viewer • 5mo ago Uff tema"), translationBlocks(lines).map { it.text })
+        val grey = Color.rgb(170, 170, 170)
+        assertEquals(
+            listOf("@viewer • 5mo ago", "Uff tema"),
+            translationBlocks(lines) { if (it.top == 700) grey else Color.WHITE }.map { it.text },
+        )
+    }
+
+    @Test
+    fun listItemsStartBlocksAndTheirHangingLinesContinueThem() {
+        val blocks = translationBlocks(
+            listOf(
+                row("• Erstens kommt das Frühstück am Morgen", 130, 100, 930, 150),
+                row("• Zweitens kommt das Mittagessen danach", 130, 160, 930, 210),
+                row("• 没关系 (MEI GUAN XI) – NO HAY", 130, 300, 780, 350),
+                row("PROBLEMA, DE VERDAD, NO PASA NADA", 182, 380, 900, 430),
+                row("NUNCA", 182, 440, 330, 490),
+                // Two people's chat bubbles: offset like a hanging indent, but not a list.
+                row("Hola, ¿vienes a la fiesta esta noche?", 80, 600, 940, 640),
+                row("Sí, llego a las nueve con mi hermana", 150, 668, 980, 708),
+            ),
+        )
+        assertEquals(
+            listOf(
+                "• Erstens kommt das Frühstück am Morgen", "• Zweitens kommt das Mittagessen danach",
+                "• 没关系 (MEI GUAN XI) – NO HAY PROBLEMA, DE VERDAD, NO PASA NADA NUNCA",
+                "Hola, ¿vienes a la fiesta esta noche?", "Sí, llego a las nueve con mi hermana",
+            ),
+            blocks.map { it.text },
+        )
+    }
+
+    @Test
+    fun samplesRowInkOnlyWhenItIsClear() {
+        val white = Color.rgb(241, 241, 241)
+        val grey = Color.rgb(170, 170, 170)
+        val bitmap = Bitmap.createBitmap(320, 120, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(33, 33, 33)) }
+        for (x in 0 until 320 step 4) for (y in 8..32) {
+            bitmap.setPixel(x, y, white)
+            bitmap.setPixel(x, y + 40, grey)
+        }
+        // A caption over a photo: the background behind the row isn't even.
+        for (x in 0 until 320) for (y in 80 until 120) {
+            val v = x * 255 / 320
+            bitmap.setPixel(x, y, if (y in 88..112 && x % 4 == 0) white else Color.rgb(v, v, v))
+        }
+        assertEquals(white, rowInk(bitmap, PixelRegion(0, 0, 320, 40)))
+        assertEquals(grey, rowInk(bitmap, PixelRegion(0, 40, 320, 80)))
+        assertNull(rowInk(bitmap, PixelRegion(0, 80, 320, 120)))
+    }
+
+    /** One OCR line whose words share its width by length, a character's width apart. */
+    private fun row(text: String, left: Int, top: Int, right: Int, bottom: Int): OcrLine {
+        val unit = (right - left) / text.length
+        val words = Regex("\\S+").findAll(text).map { match ->
+            OcrWord(match.range, PixelRegion(left + match.range.first * unit, top, left + (match.range.last + 1) * unit, bottom))
+        }.toList()
+        return OcrLine(text, words)
     }
 
     @Test

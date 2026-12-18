@@ -620,7 +620,11 @@ internal fun BoxScope.TextSelection(
             translation.name,
             onClick = {
                 val visible = ocrLines.filter { it.words.isNotEmpty() && viewport.toCanvas(it.bounds).top >= uncoveredTop }
-                translation.open(translationBlocks(visible))
+                // Each row's ink keeps a paragraph apart from a differently colored byline or button below it.
+                val blocks = if (bitmap.isRecycled) null else bitmap.withSoftwarePixels { pixels ->
+                    translationBlocks(visible) { rowInk(pixels, it) }
+                }
+                translation.open(blocks ?: translationBlocks(visible))
             },
             modifier = Modifier.align(Alignment.TopEnd).safeDrawingPadding()
                 .padding(horizontal = TOP_CONTROL_SIDE_MARGIN, vertical = TOP_CONTROL_TOP_MARGIN),
