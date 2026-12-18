@@ -59,6 +59,7 @@ class TextSegmentationTest {
             SentenceSplitter.split("Die Sitzung beginnt um 8. Danach gehen wir.", "de"),
         )
         assertEquals(listOf("Am 100. Jahrestag wurde gefeiert."), SentenceSplitter.split("Am 100. Jahrestag wurde gefeiert.", "de"))
+        assertEquals(listOf("Ab 2. Quartal gelten neue Preise."), SentenceSplitter.split("Ab 2. Quartal gelten neue Preise.", "de"))
         // German ordinal rules don't apply to other languages; list numbers apply to all.
         assertEquals(listOf("We met in the den 5.", "Then we left."), SentenceSplitter.split("We met in the den 5. Then we left.", "en"))
         assertEquals(listOf("2. Download the pack."), SentenceSplitter.split("2. Download the pack.", "en"))
@@ -122,6 +123,7 @@ class TextSegmentationTest {
     fun keepsOptionsAndVowellessWordsAndComposesBeforeCasing() {
         assertEquals("Run curl -X post now", UppercaseNormalizer.normalize("RUN CURL -X POST NOW", "en"))
         assertEquals("Use --VERBOSE for details", UppercaseNormalizer.normalize("USE --VERBOSE FOR DETAILS", "en"))
+        assertEquals("Run curl \"-X\" post now", UppercaseNormalizer.normalize("RUN CURL \"-X\" POST NOW", "en"))
         // Czech and Croatian words without vowels are words, not acronyms.
         assertEquals("Velký vlk", UppercaseNormalizer.normalize("VELKÝ VLK", "cs"))
         assertEquals("Na trgu je PDF", UppercaseNormalizer.normalize("NA TRGU JE PDF", "hr"))

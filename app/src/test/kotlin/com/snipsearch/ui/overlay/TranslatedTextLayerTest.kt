@@ -92,9 +92,13 @@ class TranslatedTextLayerTest {
     fun keepsANegationTogetherAndToleratesOcrHeightAndGapVariation() {
         val blocks = translationBlocks(
             listOf(
-                // An all-caps start that wraps into a lowercase continuation is one sentence.
+                // Casing or a lone word alone doesn't end a wrapped sentence, so negations stay with their verb.
                 row("DO NOT", 100, 100, 340, 140),
                 row("take with food", 100, 148, 420, 188),
+                row("NICHT MIT", 100, 1000, 360, 1040),
+                row("Alkohol einnehmen.", 100, 1048, 460, 1088),
+                row("Willkommen", 100, 1200, 330, 1240),
+                row("Frau Müller", 100, 1248, 340, 1288),
                 // One font, but OCR boxes 32 and 23 px tall, and gaps of 3 then 12 px.
                 row("This paragraph keeps going across several lines", 100, 300, 900, 332),
                 row("because the column is narrow and the text long", 100, 335, 900, 358),
@@ -106,6 +110,8 @@ class TranslatedTextLayerTest {
                 "DO NOT take with food",
                 "This paragraph keeps going across several lines because the column is narrow and the text long " +
                     "so it wraps again here.",
+                "NICHT MIT Alkohol einnehmen.",
+                "Willkommen Frau Müller",
             ),
             blocks.map { it.text },
         )
@@ -117,6 +123,9 @@ class TranslatedTextLayerTest {
             listOf(
                 row("Commentaires récents", 100, 100, 520, 140),
                 row("42", 100, 148, 140, 188),
+                row("Confidentialité et sécurité", 100, 196, 600, 236),
+                row("Il n’en reste que", 100, 700, 500, 740),
+                row("2.", 100, 748, 130, 788),
                 row("La réunion commence à", 100, 300, 560, 340),
                 row("10:45", 100, 348, 210, 388),
                 row("La séance se termine à", 100, 500, 560, 540),
@@ -124,7 +133,13 @@ class TranslatedTextLayerTest {
             ),
         )
         assertEquals(
-            listOf("Commentaires récents", "La réunion commence à", "La séance se termine à 18:30."),
+            listOf(
+                "Commentaires récents",
+                "Confidentialité et sécurité",
+                "La réunion commence à",
+                "La séance se termine à 18:30.",
+                "Il n’en reste que 2.",
+            ),
             blocks.map { it.text },
         )
     }
@@ -198,7 +213,9 @@ class TranslatedTextLayerTest {
         assertEquals(
             listOf(
                 "Das historische Gebäude wurde im Jahr 1897.",
-                "Die Brücke wurde zwischen 1894 und 1897 Eisenbahnverkehrsverbindungen erbaut.",
+                // A bare number mid-sentence stays in place: only a number that ends the sentence joins it.
+                "Die Brücke wurde zwischen 1894 und",
+                "Eisenbahnverkehrsverbindungen erbaut.",
                 "Der Anteil stieg im Vorjahr auf genau 45 %.",
                 "Der neue Eintrittspreis beträgt rund 19,99 €.",
                 "Neue Bahnstrecke öffnet im Herbst",
@@ -218,11 +235,11 @@ class TranslatedTextLayerTest {
         val pill = Color.rgb(220, 232, 255)
         val blocks = translationBlocks(
             listOf(
-                // All-caps kicker directly above a same-height mixed-case headline.
-                row("LOCAL NEWS", 100, 100, 380, 140),
+                // A smaller all-caps kicker directly above a mixed-case headline.
+                row("LOCAL NEWS", 100, 100, 380, 126),
                 row("Bridge reopens today", 100, 152, 460, 192),
-                // One-word mixed-case label directly above a capitalized headline.
-                row("Wirtschaft", 100, 260, 300, 300),
+                // A smaller one-word label directly above a capitalized headline.
+                row("Wirtschaft", 100, 260, 300, 286),
                 row("Brücke öffnet bald", 100, 312, 380, 352),
                 // Smaller label above larger headline, and larger headline above smaller body.
                 row("Kultur & Gesellschaft", 100, 420, 460, 450),

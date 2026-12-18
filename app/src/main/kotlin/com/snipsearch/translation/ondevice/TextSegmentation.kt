@@ -39,6 +39,7 @@ internal object SentenceSplitter {
         "januar", "februar", "märz", "april", "mai", "juni", "juli", "august", "september", "oktober", "november", "dezember",
         "jan", "feb", "mär", "apr", "jun", "jul", "aug", "sep", "sept", "okt", "nov", "dez",
         "jahrhundert", "jahrhunderts", "jh", "platz", "weltkrieg", "weltkriegs", "stock", "etage", "klasse",
+        "quartal", "quartals", "halbjahr", "semester", "spieltag", "runde", "jahrestag", "geburtstag",
     )
     private val ORDINAL_PRECEDERS = setOf(
         "am", "im", "vom", "zum", "zur", "den", "dem", "der", "die", "das", "des",
@@ -170,11 +171,9 @@ internal object UppercaseNormalizer {
         return out.toString()
     }
 
-    private fun normalizeClause(original: String, lang: String): String {
-        if (original.none(Char::isUpperCase) || original.any(Char::isLowerCase)) return original
-        // Compose first, so a decomposed Turkish "I\u0307" lowercases to "i" rather than "ı\u0307".
-        val clause = Normalizer.normalize(original, Normalizer.Form.NFC)
-        if (containsUncasedWordScript(clause)) return original
+    private fun normalizeClause(clause: String, lang: String): String {
+        if (clause.none(Char::isUpperCase) || clause.any(Char::isLowerCase)) return clause
+        if (containsUncasedWordScript(clause)) return clause
         var proseWords = 0
         var casedLetters = 0
         var maxProseLen = 0
@@ -199,7 +198,7 @@ internal object UppercaseNormalizer {
             if (anyProsePart) proseWords++
         }
         // Require at least two ordinary prose words so single words, acronyms, codes and initials stay untouched.
-        if (proseWords < 2 || casedLetters < 4 || maxProseLen < 3) return original
+        if (proseWords < 2 || casedLetters < 4 || maxProseLen < 3) return clause
 
         val locale = Locale.forLanguageTag(lang)
         val out = StringBuilder(clause.length)
@@ -212,14 +211,16 @@ internal object UppercaseNormalizer {
             }
             var end = idx
             while (end < clause.length && !clause[end].isWhitespace()) end++
-            val raw = clause.substring(idx, end)
+            val original = clause.substring(idx, end)
             idx = end
-            val core = stripOuterPunctuation(raw)
-            if (core.isEmpty() || isCodeOrIdentifier(core) || isCommandOption(raw) || isProtectedCompoundToken(core, lang)) {
-                out.append(raw)
-                capitalizeNext = raw.lastOrNull()?.let { it in ".!?" } == true
+            val core = stripOuterPunctuation(original)
+            if (core.isEmpty() || isCodeOrIdentifier(core) || isCommandOption(original) || isProtectedCompoundToken(core, lang)) {
+                out.append(original)
+                capitalizeNext = original.lastOrNull()?.let { it in ".!?" } == true
                 continue
             }
+            // Compose a word before casing it, so a decomposed Turkish "I\u0307" lowercases to "i", not "ı\u0307".
+            val raw = Normalizer.normalize(original, Normalizer.Form.NFC)
             var j = 0
             while (j < raw.length) {
                 if (!raw[j].isLetter()) {
@@ -297,8 +298,11 @@ internal object UppercaseNormalizer {
     }
 
     /** A command-line option such as "-X" or "--VERBOSE" keeps its case. */
-    private fun isCommandOption(raw: String): Boolean =
-        raw.length >= 2 && raw[0] == '-' && (raw[1].isLetter() || raw[1] == '-' && raw.length >= 3 && raw[2].isLetter())
+    private fun isCommandOption(raw: String): Boolean {
+        val token = raw.trimStart('"', '\'', '“', '‘', '«', '(', '[', '`')
+        return token.length >= 2 && token[0] == '-' &&
+            (token[1].isLetter() || token[1] == '-' && token.length >= 3 && token[2].isLetter())
+    }
 
     private fun isProtectedWholeToken(core: String, raw: String, lang: String): Boolean {
         if (isProtectedCompoundToken(core, lang)) return true

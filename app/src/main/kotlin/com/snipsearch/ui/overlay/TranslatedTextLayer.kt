@@ -72,11 +72,6 @@ internal fun translationBlocks(
             }
         }
     }
-    // A number row joins only as part of a sentence: it must end that sentence ("1897.", "45 %.") or be followed by
-    // more of it. A trailing counter or value ("Recent comments" / "42") stays apart, untranslated in place.
-    for (rows in paragraphs) {
-        while (rows.size > 1 && !rows.last().hasLetters && !endsSentence(rows.last().text)) rows.removeAt(rows.lastIndex)
-    }
     return paragraphs.map { rows ->
         val boxes = rows.map { it.bounds }
         TranslationBlock(rows.joinToString(" ") { it.text }, boxes.reduce(::union), boxes)
@@ -133,23 +128,16 @@ private fun canWrap(paragraph: List<Row>, row: Row): Boolean {
     }
     if (!reachedMargin) return false
     // A short line ends its paragraph, such as a comment's last word above a "Translate to English" button.
-    // Only a number row may be narrow mid-sentence ("zwischen 1894 und" / "1897" / "erbaut").
-    if (last.hasLetters && previous.width < maxOf(4 * height, next.width * 2 / 3)) return false
-    // Keep an all-caps kicker and a single-word label apart from the capitalized headline below. A lowercase start
-    // continues the sentence, so "DO NOT" / "take with food" stays one block.
-    if (paragraph.size == 1 && isAllCapsRow(last.text) && row.text.any(Char::isLowerCase) && startsWithUpperCaseLetter(row.text)) {
-        return false
-    }
-    if (paragraph.size == 1 && last.wordCount == 1 && !isUnspacedScript(last.text) &&
-        !last.text.endsWith("-") && startsWithUpperCaseLetter(row.text)
-    ) {
-        return false
-    }
+    if (previous.width < maxOf(4 * height, next.width * 2 / 3)) return false
+    // Casing or a lone word alone never splits a wrap, so "DO NOT" / "take with food" and "NICHT MIT" /
+    // "Alkohol einnehmen." stay one sentence. A kicker or label stays apart by its size, colour or background.
     if (!row.hasLetters) {
+        // A number row only ends a wrapped sentence ("1897.", "45 %.", "18:30."). A counter ("Recent comments" /
+        // "42") or a bare time stays apart, untranslated in place.
+        if (!endsWithTerminator(row.text)) return false
         if (paragraph.none { it.hasLetters }) return false
         if (endsSentence(last.text)) return false
         if (last.wordCount < 2 && paragraph.size == 1 && !isUnspacedScript(last.text)) return false
-        if (isBareClockTime(row.text)) return false
     }
     return true
 }
@@ -158,7 +146,6 @@ private const val BULLETS = "•·◦▪‣●○■"
 
 private val DASH_BULLET = Regex("^[-–—*]\\s+\\S.*")
 private val NUMBERED_LIST = Regex("^(\\d{1,3})[.)]\\s+\\S.*")
-private val CLOCK_TIME = Regex("^\\d{1,2}:\\d{2}(:\\d{2})?$")
 private val ORDINAL_OR_ABBREV_END = Regex(".*(?:^|\\s)(?:\\d{1,2}|[\\p{L}]|ca|nr|dr|mr|mrs|ms|prof|st|vs|etc|usw|bzw|vgl|abb|art|abs|mio|mrd|z\\.b|d\\.h|u\\.a|e\\.g|i\\.e)\\.$", RegexOption.IGNORE_CASE)
 private val ORDINAL_LEAD = Regex(".*(?:^|\\s)(?:am|im|vom|zum|zur|den|dem|der|die|das|des|seit|bis|ab)$", RegexOption.IGNORE_CASE)
 
@@ -179,19 +166,7 @@ private fun startsNewListItem(paragraph: List<Row>, row: Row, leftAligned: Boole
     return leftAligned && number == 1 && !ORDINAL_LEAD.matches(lastText)
 }
 
-private fun isAllCapsRow(text: String): Boolean {
-    var upper = 0
-    for (c in text) {
-        if (c.isLowerCase()) return false
-        if (c.isUpperCase()) upper++
-    }
-    return upper >= 2
-}
 
-private fun startsWithUpperCaseLetter(text: String): Boolean {
-    val first = text.firstOrNull(Char::isLetter) ?: return false
-    return first.isUpperCase()
-}
 
 private fun isUnspacedScript(text: String): Boolean = text.any { c ->
     val script = Character.UnicodeScript.of(c.code)
@@ -211,7 +186,8 @@ private fun endsSentence(text: String): Boolean {
     return last == '.' && !ORDINAL_OR_ABBREV_END.matches(trimmed)
 }
 
-private fun isBareClockTime(text: String): Boolean = CLOCK_TIME.matches(text.trim())
+private fun endsWithTerminator(text: String): Boolean =
+    text.trimEnd('"', '\'', '”', '’', '“', '‘', '»', '«', ')', ']', '}', '」', '』', '）', '】').lastOrNull()?.let { it in ".!?…。！？" } == true
 
 private fun sameColor(a: Int?, b: Int?, tolerance: Int): Boolean {
     if (a == null || b == null) return true
