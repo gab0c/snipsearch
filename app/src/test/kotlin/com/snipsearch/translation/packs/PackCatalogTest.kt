@@ -1,0 +1,53 @@
+package com.snipsearch.translation.packs
+
+import com.snipsearch.search.TRANSLATION_LANGUAGES
+import com.snipsearch.translation.ondevice.OnDeviceScreenTranslator
+import com.snipsearch.ui.settings.packLanguages
+import java.io.File
+import java.util.Locale
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PackCatalogTest {
+    private val directions = PackCatalog.directions
+
+    @Test
+    fun everyDirectionPairsALanguageTheAppOffersWithEnglish() {
+        assertTrue(directions.size >= 60)
+        val offered = TRANSLATION_LANGUAGES.map(OnDeviceScreenTranslator::language).toSet()
+        for (direction in directions) {
+            assertTrue(direction.pair, (direction.from == "en") != (direction.to == "en"))
+            assertTrue(direction.pair, direction.from in offered && direction.to in offered)
+            assertTrue(direction.pair, '-' !in direction.from && '-' !in direction.to)
+        }
+        assertEquals(directions.size, directions.map { it.pair }.toSet().size)
+        assertEquals(PackCatalog.languages.keys, packLanguages(Locale.ENGLISH).map { it.code }.toSet())
+    }
+
+    @Test
+    fun everyFileIsPinnedAndEveryArchitectureHasBundledGraphs() {
+        val graphs = listOf(File("src/main/assets"), File("app/src/main/assets")).first { it.isDirectory }.resolve("translation/graphs")
+        for (direction in directions) {
+            assertEquals(direction.pair, listOf("model.bin", "vocab.spm", "lex.bin"), direction.files.map { it.name })
+            assertTrue(direction.pair, graphs.resolve("${direction.architecture}/encoder.onnx").isFile)
+            for (file in direction.files) {
+                assertTrue(file.sha256, Regex("[0-9a-f]{64}").matches(file.sha256))
+                assertTrue(file.size in 100_000L..100_000_000L)
+                assertEquals(2, file.urls.size)
+                file.urls.forEach { assertTrue(it, it.startsWith("https://")) }
+            }
+        }
+        val mirrorNames = directions.flatMap { it.files }.map { it.urls.last() }
+        assertEquals(mirrorNames.size, mirrorNames.toSet().size)
+    }
+
+    @Test
+    fun theLanguagesTheResearchMeasuredAreOffered() {
+        for (pair in listOf("de-en", "en-de", "ru-en", "en-ru", "ja-en", "zh-en", "fr-en", "es-en")) {
+            assertTrue(pair, PackCatalog.direction(pair) != null)
+        }
+        // German downloads both directions as one language.
+        assertEquals(listOf("de-en", "en-de"), PackCatalog.languages.getValue("de").map { it.pair }.sorted())
+    }
+}

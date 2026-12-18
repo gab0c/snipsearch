@@ -129,6 +129,9 @@
         <activity android:name=".ui.settings.PrivacySettingsActivity"
             android:label="@string/privacy_title" android:exported="false" />
 
+        <activity android:name=".ui.settings.TranslationLanguagesActivity"
+            android:label="@string/packs_title" android:exported="false" />
+
         <activity
             android:name=".ui.settings.SettingsActivity"
             android:exported="true"

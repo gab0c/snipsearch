@@ -43,5 +43,3 @@ google-services.json
 __pycache__/
 *.pyc
 
-# On-device translation packs fetched for debug and dogfood builds (scripts/fetch-translation-packs.py)
-/app/translation-packs/
