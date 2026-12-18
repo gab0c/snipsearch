@@ -42,6 +42,7 @@ class TextSegmentationTest {
         assertEquals("de", guess("Die Einstellungen sind nicht verfügbar und das ist gut"))
         assertEquals("en", guess("The settings are not available for this account"))
         assertEquals("de", guess("Einstellungen", setOf("de")))
+        assertEquals("el", guess("Ρυθμίσεις απορρήτου", setOf("el", "en")))
         assertEquals(SourceLanguageGuess.UNKNOWN, guess("Настройки", setOf("de", "en")))
         assertNull(guess("text", emptySet()))
     }

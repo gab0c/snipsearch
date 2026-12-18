@@ -112,7 +112,7 @@ internal object SourceLanguageGuess {
         'ú' to listOf("es", "pt", "cs", "sk", "hu", "ca", "vi", "ga"),
     )
 
-    private class Scripts(var latin: Int = 0, var cyrillic: Int = 0, var kana: Int = 0, var han: Int = 0, var hangul: Int = 0)
+    private class Scripts(var latin: Int = 0, var cyrillic: Int = 0, var greek: Int = 0, var kana: Int = 0, var han: Int = 0, var hangul: Int = 0)
 
     private fun scripts(text: String) = Scripts().also { s ->
         var i = 0
@@ -121,6 +121,7 @@ internal object SourceLanguageGuess {
             when (Character.UnicodeScript.of(cp)) {
                 Character.UnicodeScript.LATIN -> s.latin++
                 Character.UnicodeScript.CYRILLIC -> s.cyrillic++
+                Character.UnicodeScript.GREEK -> s.greek++
                 Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA -> s.kana++
                 Character.UnicodeScript.HAN -> s.han++
                 Character.UnicodeScript.HANGUL -> s.hangul++
@@ -175,6 +176,7 @@ internal object SourceLanguageGuess {
             val s = scripts[i]
             val (languages, count) = listOf(
                 listOf("ru", "uk", "bg") to s.cyrillic,
+                listOf("el") to s.greek,
                 listOf("ja") to s.kana + if (s.kana > 0 || japanese) s.han else 0,
                 listOf("zh") to if (s.kana == 0 && !japanese) s.han else 0,
                 listOf("ko") to s.hangul,

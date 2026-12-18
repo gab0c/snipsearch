@@ -120,6 +120,13 @@ class OnDeviceScreenTranslatorTest {
     }
 
     @Test
+    fun detectLeavesTargetLanguageBlocksAloneWithOnlyAPackIntoIt() {
+        val (translator, _) = translator("en-tr")
+        translator.translate("auto", "tr", "Bu ayar için bir hesap gerekli", "Settings and privacy")
+        assertEquals(TranslationResult.Success(listOf("Bu ayar için bir hesap gerekli", "en-tr[Settings and privacy]"), "en"), results.single())
+    }
+
+    @Test
     fun detectKeepsBlocksNoPackCoversAndFailsOnlyWhenNothingCanBeTranslated() {
         translator("zh-en").first.translate("auto", "en", "Настройки", "认真你就输了")
         assertEquals(listOf("Настройки", "zh-en[认真你就输了]"), (results.removeLast() as TranslationResult.Success).texts)

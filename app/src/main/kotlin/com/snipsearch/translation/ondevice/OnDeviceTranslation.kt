@@ -237,7 +237,8 @@ internal class OnDeviceScreenTranslator(
         val texts = request.texts
         val detect = request.source == "auto"
         val sources: List<String?> = if (detect) {
-            SourceLanguageGuess.guessEach(texts, packs.pairs.map { it.substringBefore('-') }.toSet() + "en")
+            // The target is a candidate too, so its blocks are recognized and left alone even with only packs into it.
+            SourceLanguageGuess.guessEach(texts, packs.pairs.map { it.substringBefore('-') }.toSet() + "en" + target)
         } else {
             List(texts.size) { language(request.source) }
         }
