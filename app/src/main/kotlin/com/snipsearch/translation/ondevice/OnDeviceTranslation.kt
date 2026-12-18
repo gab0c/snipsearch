@@ -224,8 +224,8 @@ internal class OnDeviceScreenTranslator(
         var sentenceCount = 0
         for ((source, indices) in foreign) {
             val route = routes.getValue(source) ?: continue
-            val blocks = indices.map { SentenceSplitter.split(texts[it]) }
-            var sentences = blocks.flatten()
+            val blocks = indices.map { SentenceSplitter.split(texts[it], source) }
+            var sentences = blocks.flatten().map { UppercaseNormalizer.normalize(it, source!!) }
             sentenceCount += sentences.size
             for (pair in route) {
                 val loadStart = SystemClock.elapsedRealtime()

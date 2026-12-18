@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.core.graphics.withSave
 import com.snipsearch.extraction.AssistTextBlock
 import com.snipsearch.extraction.OcrLine
+import com.snipsearch.extraction.OcrWord
 import com.snipsearch.extraction.PixelRegion
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -40,18 +41,33 @@ internal fun translationBlocks(lines: List<OcrLine>, ink: (PixelRegion) -> Int? 
         val words = line.words
         var start = 0
         for (i in words.indices) {
-            // The detector can return two widely separated labels as a single row, in either direction.
+            // The detector can return two widely separated labels as a single row, in either direction. A thin dash,
+            // or a bullet that starts the row, measures the gap after it by the next word's height, up to word
+            // spacing, so "XI) – NO" stays one phrase while a trailing bullet still ends a row before a button.
             val here = words[i].bounds
             val next = words.getOrNull(i + 1)?.bounds
-            if (next != null && maxOf(next.left - here.right, here.left - next.right) < 2 * here.height) continue
+            val thin = isPunctuation(line, words[i]) && (i == start || isDash(line, words[i]))
+            val limit = if (next != null && thin) {
+                maxOf(2 * here.height, next.height * 3 / 5)
+            } else {
+                2 * here.height
+            }
+            if (next != null && maxOf(next.left - here.right, here.left - next.right) < limit) continue
             val text = line.text.substring(words[start].characters.first, words[i].characters.last + 1).trim()
             val bounds = words.subList(start, i + 1).map { it.bounds }.reduce(::union)
-            val first = words[start].bounds
+            val firstWidth = words[start].bounds.width
+            val wordCount = i - start + 1
             start = i + 1
-            if (bounds.width <= 0 || bounds.height <= 0 || text.none(Char::isLetter)) continue
-            val row = Row(text, bounds, first.width, ink(bounds))
+            if (bounds.width <= 0 || bounds.height <= 0) continue
+            val hasLetters = text.any(Char::isLetter)
+            if (!hasLetters && text.none(::isWrappedNumberOrUnitChar)) continue
+            val row = Row(text, bounds, firstWidth, wordCount, ink(bounds), hasLetters)
             val paragraph = paragraphs.lastOrNull { canWrap(it, row) }
-            if (paragraph == null) paragraphs.add(mutableListOf(row)) else paragraph.add(row)
+            if (paragraph != null) {
+                paragraph.add(row)
+            } else if (hasLetters) {
+                paragraphs.add(mutableListOf(row))
+            }
         }
     }
     return paragraphs.map { rows ->
@@ -60,36 +76,82 @@ internal fun translationBlocks(lines: List<OcrLine>, ink: (PixelRegion) -> Int? 
     }
 }
 
-private class Row(val text: String, val bounds: PixelRegion, val firstWord: Int, val ink: Int?)
+private class Row(
+    val text: String,
+    val bounds: PixelRegion,
+    val firstWord: Int,
+    val wordCount: Int,
+    val ink: Int?,
+    val hasLetters: Boolean,
+)
 
 private fun union(a: PixelRegion, b: PixelRegion) = PixelRegion(
     minOf(a.left, b.left), minOf(a.top, b.top), maxOf(a.right, b.right), maxOf(a.bottom, b.bottom),
 )
 
 private fun canWrap(paragraph: List<Row>, row: Row): Boolean {
-    val previous = paragraph.last().bounds
+    val last = paragraph.last()
+    val previous = last.bounds
     val next = row.bounds
     val height = maxOf(previous.height, next.height)
     val gap = next.top - previous.bottom
     val margin = maxOf(next.right, paragraph.maxOf { it.bounds.right })
     // A list item's second line may hang under its text instead of its bullet.
     val hanging = paragraph.size == 1 && paragraph.first().text.first() in BULLETS && next.left - previous.left in 0..2 * height
-    return abs(previous.height - next.height) <= height / 3 &&
+    val wraps = abs(previous.height - next.height) <= height / 3 &&
         gap in -height / 6..height * 3 / 4 &&
+        // A short line ends its paragraph, such as a comment's last word above a "Translate to English" button.
         previous.width >= maxOf(4 * height, next.width * 2 / 3) &&
         // A line wraps only when the next word didn't fit, so one ending well short of the margin ends its paragraph.
         previous.right + row.firstWord + height >= margin &&
         (minOf(abs(previous.left - next.left), abs(previous.right - next.right)) <= height / 2 || hanging) &&
         row.text.first() !in BULLETS &&
-        sameInk(paragraph.last().ink, row.ink)
+        // A byline or button in another colour stays apart.
+        sameColor(last.ink, row.ink, INK_TOLERANCE)
+    if (!wraps) return false
+    if (!row.hasLetters) {
+        // A number row only ends a wrapped sentence ("1897.", "45 %.", "18:30."), starting at the line's left edge.
+        // A counter ("Recent comments" / "42"), a badge or a bare time stays apart, untranslated in place.
+        if (!endsWithTerminator(row.text) || abs(previous.left - next.left) > height / 2) return false
+        if (paragraph.none { it.hasLetters }) return false
+        if (endsSentence(last.text)) return false
+        if (last.wordCount < 2 && paragraph.size == 1 && !isUnspacedScript(last.text)) return false
+    }
+    return true
 }
 
 private const val BULLETS = "•·◦▪‣●○■"
 
-private fun sameInk(a: Int?, b: Int?): Boolean {
+private val ORDINAL_OR_ABBREV_END = Regex(".*(?:^|\\s)(?:\\d{1,2}|[\\p{L}]|ca|nr|dr|mr|mrs|ms|prof|st|vs|etc|usw|bzw|vgl|abb|art|abs|mio|mrd|z\\.b|d\\.h|u\\.a|e\\.g|i\\.e)\\.$", RegexOption.IGNORE_CASE)
+
+private fun isWrappedNumberOrUnitChar(c: Char) = c.isDigit() || c in "%‰€$£¥°′″"
+
+private fun isPunctuation(line: OcrLine, word: OcrWord): Boolean =
+    line.text.substring(word.characters.first, word.characters.last + 1).none(Char::isLetterOrDigit)
+
+private fun isDash(line: OcrLine, word: OcrWord): Boolean =
+    line.text.substring(word.characters.first, word.characters.last + 1).all { it in "-–—" }
+
+private fun isUnspacedScript(text: String): Boolean = text.any { c ->
+    val script = Character.UnicodeScript.of(c.code)
+    script == Character.UnicodeScript.HAN || script == Character.UnicodeScript.HIRAGANA ||
+        script == Character.UnicodeScript.KATAKANA || script == Character.UnicodeScript.THAI
+}
+
+private fun endsSentence(text: String): Boolean {
+    val trimmed = text.trimEnd('"', '\'', '”', '’', '“', '‘', '»', '«', ')', ']', '}', '」', '』', '）', '】')
+    val last = trimmed.lastOrNull() ?: return false
+    if (last in "!?…。！？") return true
+    return last == '.' && !ORDINAL_OR_ABBREV_END.matches(trimmed)
+}
+
+private fun endsWithTerminator(text: String): Boolean =
+    text.trimEnd('"', '\'', '”', '’', '“', '‘', '»', '«', ')', ']', '}', '」', '』', '）', '】').lastOrNull()?.let { it in ".!?…。！？" } == true
+
+private fun sameColor(a: Int?, b: Int?, tolerance: Int): Boolean {
     if (a == null || b == null) return true
-    return abs(Color.red(a) - Color.red(b)) <= INK_TOLERANCE && abs(Color.green(a) - Color.green(b)) <= INK_TOLERANCE &&
-        abs(Color.blue(a) - Color.blue(b)) <= INK_TOLERANCE
+    return abs(Color.red(a) - Color.red(b)) <= tolerance && abs(Color.green(a) - Color.green(b)) <= tolerance &&
+        abs(Color.blue(a) - Color.blue(b)) <= tolerance
 }
 
 /** Antialiasing moves sampled ink a little; YouTube's grey (170) and white (241) text differ by 71. */

@@ -93,6 +93,49 @@ class OnDeviceScreenTranslatorTest {
     }
 
     @Test
+    fun normalizesEligibleAllCapsPhrasesOnlyOnModelInputAndPreservesBlockMapping() {
+        val (translator, _) = translator("es-en")
+        translator.translate(
+            "auto",
+            "en",
+            "• 没关系 (MÉI GUĀN XI) – NO HAY PROBLEMA",
+            "HASTA LUEGO",
+            "CONTROLES DE IA",
+            "NASA",
+            "ERROR_CODE_404",
+        )
+        assertEquals(
+            listOf(
+                "es-en" to listOf(
+                    "• 没关系 (MÉI GUĀN XI) – No hay problema",
+                    "Hasta luego",
+                    "Controles de IA",
+                    "NASA",
+                    "ERROR_CODE_404",
+                ),
+            ),
+            calls,
+        )
+        val success = results.single() as TranslationResult.Success
+        assertEquals("es", success.detectedSource)
+        assertEquals(5, success.texts.size)
+        assertEquals("es-en[Hasta luego]", success.texts[1])
+        assertEquals("es-en[NASA]", success.texts[3])
+    }
+
+    @Test
+    fun keepsOriginalTextWhenAnAllCapsBlockTranslatesToNothing() {
+        val models = models("es-en") {
+            object : Engine {
+                override fun translate(sentences: List<String>, checkCancelled: () -> Unit) = sentences.map { "" }
+                override fun close() = Unit
+            }
+        }
+        OnDeviceScreenTranslator(models, Runnable::run).translate("es", "en", "HASTA LUEGO")
+        assertEquals(listOf("HASTA LUEGO"), (results.single() as TranslationResult.Success).texts)
+    }
+
+    @Test
     fun pivotsThroughEnglishAndJoinsWithoutSpacesForJapanese() {
         val (translator, packs) = translator("ru-en", "en-ja")
         translator.translate("ru", "ja", "Привет. Пока.")

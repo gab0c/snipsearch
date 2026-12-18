@@ -25,8 +25,157 @@ class TextSegmentationTest {
     }
 
     @Test
+    fun preservesOrdinalsDatesNumberedItemsAndEuropeanAbbreviations() {
+        assertEquals(listOf("Am 12. Mai 1897 wurde die Brücke eröffnet."), SentenceSplitter.split("Am 12. Mai 1897 wurde die Brücke eröffnet.", "de"))
+        assertEquals(listOf("Im 19. Jahrhundert wuchs die Stadt schnell."), SentenceSplitter.split("Im 19. Jahrhundert wuchs die Stadt schnell.", "de"))
+        assertEquals(listOf("Der 1. Platz geht an Berlin."), SentenceSplitter.split("Der 1. Platz geht an Berlin.", "de"))
+        assertEquals(listOf("1. Öffnen Sie die Einstellungen."), SentenceSplitter.split("1. Öffnen Sie die Einstellungen.", "de"))
+        assertEquals(listOf("12. Mai 1897: Eröffnung der Brücke."), SentenceSplitter.split("12. Mai 1897: Eröffnung der Brücke.", "de"))
+        assertEquals(listOf("Rund 2,5 Mio. Euro wurden investiert."), SentenceSplitter.split("Rund 2,5 Mio. Euro wurden investiert.", "de"))
+        assertEquals(listOf("Art. 5 Abs. 2 regelt die Ausnahme."), SentenceSplitter.split("Art. 5 Abs. 2 regelt die Ausnahme.", "de"))
+        // Real sentence ends after a 4-digit year or non-ordinal number still split.
+        assertEquals(
+            listOf("Das Gebäude entstand 1897.", "Danach wurde es erweitert."),
+            SentenceSplitter.split("Das Gebäude entstand 1897. Danach wurde es erweitert.", "de"),
+        )
+        assertEquals(
+            listOf("Sie erreichte Platz 2.", "Danach feierte sie."),
+            SentenceSplitter.split("Sie erreichte Platz 2. Danach feierte sie.", "de"),
+        )
+    }
+
+    @Test
+    fun appliesAbbreviationsAndOrdinalsOnlyInTheirLanguage() {
+        // English words that are German abbreviations still end English sentences.
+        assertEquals(listOf("Never mind.", "Let's go."), SentenceSplitter.split("Never mind. Let's go.", "en"))
+        assertEquals(listOf("Open a new tab.", "Then tap OK."), SentenceSplitter.split("Open a new tab. Then tap OK.", "en"))
+        assertEquals(listOf("That is art.", "It sells."), SentenceSplitter.split("That is art. It sells."))
+        assertEquals(listOf("Il est à l'est.", "Puis à droite."), SentenceSplitter.split("Il est à l'est. Puis à droite.", "fr"))
+        assertEquals(listOf("The release is due Jan. 5 next year."), SentenceSplitter.split("The release is due Jan. 5 next year.", "en"))
+        assertEquals(listOf("Das kostet mind. 5 Euro."), SentenceSplitter.split("Das kostet mind. 5 Euro.", "de"))
+        // A time is not an ordinal, and a three-digit ordinal still is.
+        assertEquals(
+            listOf("Die Sitzung beginnt um 8.", "Danach gehen wir."),
+            SentenceSplitter.split("Die Sitzung beginnt um 8. Danach gehen wir.", "de"),
+        )
+        assertEquals(listOf("Am 100. Jahrestag wurde gefeiert."), SentenceSplitter.split("Am 100. Jahrestag wurde gefeiert.", "de"))
+        assertEquals(listOf("Ab 2. Quartal gelten neue Preise."), SentenceSplitter.split("Ab 2. Quartal gelten neue Preise.", "de"))
+        // German ordinal rules don't apply to other languages; list numbers apply to all.
+        assertEquals(listOf("We met in the den 5.", "Then we left."), SentenceSplitter.split("We met in the den 5. Then we left.", "en"))
+        assertEquals(listOf("2. Download the pack."), SentenceSplitter.split("2. Download the pack.", "en"))
+    }
+
+    @Test
     fun splitsCjkWithoutSpaces() {
         assertEquals(listOf("今日は晴れ。", "「行こう！」", "はい"), SentenceSplitter.split("今日は晴れ。「行こう！」はい"))
+        assertEquals(listOf("Hello.", "你好。", "Done."), SentenceSplitter.split("Hello. 你好。Done."))
+        assertEquals(
+            listOf("• 没关系 (MÉI GUĀN XI) – NO HAY PROBLEMA"),
+            SentenceSplitter.split("• 没关系 (MÉI GUĀN XI) – NO HAY PROBLEMA"),
+        )
+    }
+
+    @Test
+    fun normalizesMultiWordAllCapsPhrasesWithLocaleAwareness() {
+        assertEquals("Hasta luego", UppercaseNormalizer.normalize("HASTA LUEGO", "es"))
+        assertEquals("No hay problema", UppercaseNormalizer.normalize("NO HAY PROBLEMA", "es"))
+        assertEquals("¡Buena suerte!", UppercaseNormalizer.normalize("¡BUENA SUERTE!", "es"))
+        assertEquals("¿Cuánto cuesta?", UppercaseNormalizer.normalize("¿CUÁNTO CUESTA?", "es"))
+        assertEquals("Du fehlst mir.", UppercaseNormalizer.normalize("DU FEHLST MIR.", "de"))
+        assertEquals("Bis später", UppercaseNormalizer.normalize("BIS SPÄTER", "de"))
+        assertEquals("Ajouter un marque-page", UppercaseNormalizer.normalize("AJOUTER UN MARQUE-PAGE", "fr"))
+        assertEquals("À plus tard", UppercaseNormalizer.normalize("À PLUS TARD", "fr"))
+        assertEquals("Aggiungi segnalibro", UppercaseNormalizer.normalize("AGGIUNGI SEGNALIBRO", "it"))
+        assertEquals("A dopo", UppercaseNormalizer.normalize("A DOPO", "it"))
+        assertEquals("Ai bambini", UppercaseNormalizer.normalize("AI BAMBINI", "it"))
+        assertEquals("До встречи", UppercaseNormalizer.normalize("ДО ВСТРЕЧИ", "ru"))
+        assertEquals("Без проблем", UppercaseNormalizer.normalize("БЕЗ ПРОБЛЕМ", "ru"))
+        // Locale-specific casing: Turkish dotted/dotless I, Greek final sigma, English pronoun I.
+        assertEquals("İstanbul çok güzel", UppercaseNormalizer.normalize("İSTANBUL ÇOK GÜZEL", "tr"))
+        assertEquals("Işık ve su", UppercaseNormalizer.normalize("IŞIK VE SU", "tr"))
+        assertEquals("Καλημερα σας", UppercaseNormalizer.normalize("ΚΑΛΗΜΕΡΑ ΣΑΣ", "el"))
+        assertEquals("Do I need this?", UppercaseNormalizer.normalize("DO I NEED THIS?", "en"))
+        assertEquals("I'm sorry", UppercaseNormalizer.normalize("I'M SORRY", "en"))
+        // Mixed-script phrasebook lines keep CJK and parenthesized pinyin intact while normalizing the Spanish phrase.
+        assertEquals(
+            "• 没关系 (MÉI GUĀN XI) – No hay problema",
+            UppercaseNormalizer.normalize("• 没关系 (MÉI GUĀN XI) – NO HAY PROBLEMA", "es"),
+        )
+        assertEquals(
+            "• 没关系 (MÉI GUĀN XI) - No hay problema",
+            UppercaseNormalizer.normalize("• 没关系 (MÉI GUĀN XI) - NO HAY PROBLEMA", "es"),
+        )
+        assertEquals(
+            "• 再见 (ZÀI JIÀN) – Hasta luego",
+            UppercaseNormalizer.normalize("• 再见 (ZÀI JIÀN) – HASTA LUEGO", "es"),
+        )
+        assertEquals(
+            "•再见(ZÀI JIÀN)- Hasta luego",
+            UppercaseNormalizer.normalize("•再见(ZÀI JIÀN)- HASTA LUEGO", "es"),
+        )
+        assertEquals(
+            "• 谢谢 (XIÈ XIE) – GRACIAS",
+            UppercaseNormalizer.normalize("• 谢谢 (XIÈ XIE) – GRACIAS", "es"),
+        )
+    }
+
+    @Test
+    fun keepsOptionsAndVowellessWordsAndComposesBeforeCasing() {
+        assertEquals("Run curl -X post now", UppercaseNormalizer.normalize("RUN CURL -X POST NOW", "en"))
+        assertEquals("Use --VERBOSE for details", UppercaseNormalizer.normalize("USE --VERBOSE FOR DETAILS", "en"))
+        assertEquals("Run curl \"-X\" post now", UppercaseNormalizer.normalize("RUN CURL \"-X\" POST NOW", "en"))
+        assertEquals("Jetzt curl „-X“ ausführen", UppercaseNormalizer.normalize("JETZT CURL „-X“ AUSFÜHREN", "de"))
+        assertEquals("Check \$PATH before installing", UppercaseNormalizer.normalize("CHECK \$PATH BEFORE INSTALLING", "en"))
+        // A decomposed accent still counts as a word; a protected token keeps its exact original form.
+        assertEquals("Say h\u00e9llo now", UppercaseNormalizer.normalize("SAY HE\u0301LLO NOW", "en"))
+        assertEquals("Open /TMP/CAFE\u0301.TXT now please", UppercaseNormalizer.normalize("OPEN /TMP/CAFE\u0301.TXT NOW PLEASE", "en"))
+        assertEquals("Vérifiez CAFE\u0301.TXT demain", UppercaseNormalizer.normalize("VE\u0301RIFIEZ CAFE\u0301.TXT DEMAIN", "fr"))
+        // Czech and Croatian words without vowels are words, not acronyms.
+        assertEquals("Velký vlk", UppercaseNormalizer.normalize("VELKÝ VLK", "cs"))
+        assertEquals("Na trgu je PDF", UppercaseNormalizer.normalize("NA TRGU JE PDF", "hr"))
+        // A decomposed dotted capital I lowercases to Turkish "i".
+        assertEquals("Bu iş çok önemli", UppercaseNormalizer.normalize("BU I\u0307Ş ÇOK ÖNEMLİ", "tr"))
+        // Nothing to normalize: the input comes back unchanged, even decomposed.
+        assertEquals("I\u0307Ş", UppercaseNormalizer.normalize("I\u0307Ş", "tr"))
+    }
+
+    @Test
+    fun protectsAcronymsIdentifiersUrlsInitialsMixedCaseAndUncasedScripts() {
+        // Standalone acronyms, names, single words, codes, initials and URLs stay unchanged.
+        for ((text, lang) in listOf(
+            "NASA" to "en", "NATO" to "de", "DNS" to "es", "HTTP" to "fr", "API" to "it",
+            "USB-C" to "es", "KI-EINSTELLUNGEN" to "de", "COVID-19" to "en",
+            "BERLIN" to "de", "MARIA" to "es", "WIRTSCHAFT" to "de",
+            "J. R. DOE" to "en", "DR. SMITH" to "en", "PROF. WEBER" to "de",
+            "ERROR_CODE_404" to "en", "SNIP_SEARCH_V2" to "en", "ABC-1234" to "es",
+            "HTTPS://EXAMPLE.COM/PATH" to "en", "USER@EXAMPLE.COM" to "en",
+            "HTTP 404" to "en", "ID 42" to "es", "УПРАВЛЕНИЕ ИИ" to "ru",
+            "De nada" to "es", "Sincronización: ACTIVADA" to "es", "Controles de IA" to "es",
+            "GitHub" to "en", "iOS" to "en",
+            "你好" to "zh", "設定を開いてください" to "ja", "مرحبا" to "ar",
+        )) {
+            assertEquals("$lang: $text", text, UppercaseNormalizer.normalize(text, lang))
+        }
+        // Acronyms, URLs, identifiers and codes inside multi-word all-caps phrases stay uppercase.
+        assertEquals("Controles de IA", UppercaseNormalizer.normalize("CONTROLES DE IA", "es"))
+        assertEquals("Contrôles de l’IA", UppercaseNormalizer.normalize("CONTRÔLES DE L’IA", "fr"))
+        assertEquals("Configuración de DNS y VPN", UppercaseNormalizer.normalize("CONFIGURACIÓN DE DNS Y VPN", "es"))
+        assertEquals(
+            "Utiliser le serveur de résolution DNS par défaut",
+            UppercaseNormalizer.normalize("UTILISER LE SERVEUR DE RÉSOLUTION DNS PAR DÉFAUT", "fr"),
+        )
+        assertEquals("DNS-einstellungen öffnen", UppercaseNormalizer.normalize("DNS-EINSTELLUNGEN ÖFFNEN", "de"))
+        assertEquals("Conectar cable USB-C", UppercaseNormalizer.normalize("CONECTAR CABLE USB-C", "es"))
+        assertEquals("Conectar a WI-FI", UppercaseNormalizer.normalize("CONECTAR A WI-FI", "es"))
+        assertEquals(
+            "Ver HTTPS://EXAMPLE.COM/FOO ahora",
+            UppercaseNormalizer.normalize("VER HTTPS://EXAMPLE.COM/FOO AHORA", "es"),
+        )
+        assertEquals(
+            "Código ERROR_CODE_404 detectado",
+            UppercaseNormalizer.normalize("CÓDIGO ERROR_CODE_404 DETECTADO", "es"),
+        )
+        assertEquals("Actualizar a UTF-8 hoy", UppercaseNormalizer.normalize("ACTUALIZAR A UTF-8 HOY", "es"))
     }
 
     @Test
