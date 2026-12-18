@@ -166,30 +166,28 @@ class TranslatedTextLayerTest {
     }
 
     @Test
-    fun dashesNumbersAndIndentsStartItemsOnlyInListContext() {
+    fun dashesAndNumbersAtALineStartContinueTheSentence() {
         val blocks = translationBlocks(
             listOf(
-                // A wrapped parenthetical dash and a wrapped date stay in their sentences.
+                // A wrapped parenthetical dash and a wrapped date stay in their sentences, as does a dash item's.
                 row("Nehmen Sie das Medikament", 100, 100, 600, 140),
                 row("– falls es abgelaufen ist – nicht ein.", 100, 148, 620, 188),
-                row("Die Frist läuft bis einschließlich", 100, 300, 620, 340),
-                row("1. Mai.", 100, 348, 220, 388),
-                // A finished numbered item doesn't take an indented button as its hanging line.
-                row("1. Lesen Sie die Anleitung.", 100, 500, 460, 520),
-                row("Details anzeigen", 132, 524, 330, 544),
-                // After a colon, dashes start items.
-                row("Bitte mitbringen:", 100, 700, 600, 740),
-                row("- Ausweis und Versicherungskarte", 100, 748, 700, 788),
+                row("– Nehmen Sie das Medikament", 100, 250, 600, 290),
+                row("– falls es abgelaufen ist – nicht ein.", 100, 298, 620, 338),
+                row("Die Frist läuft bis einschließlich", 100, 400, 620, 440),
+                row("1. Mai.", 100, 448, 220, 488),
+                // An indented button below a numbered line stays apart.
+                row("1. Keep away from children", 100, 600, 500, 640),
+                row("Dismiss", 160, 648, 275, 688),
             ),
         )
         assertEquals(
             listOf(
                 "Nehmen Sie das Medikament – falls es abgelaufen ist – nicht ein.",
+                "– Nehmen Sie das Medikament – falls es abgelaufen ist – nicht ein.",
                 "Die Frist läuft bis einschließlich 1. Mai.",
-                "1. Lesen Sie die Anleitung.",
-                "Details anzeigen",
-                "Bitte mitbringen:",
-                "- Ausweis und Versicherungskarte",
+                "1. Keep away from children",
+                "Dismiss",
             ),
             blocks.map { it.text },
         )
@@ -202,6 +200,18 @@ class TranslatedTextLayerTest {
             listOf(OcrWord(0..3, PixelRegion(100, 118, 140, 128)), OcrWord(5..13, PixelRegion(175, 100, 330, 128))),
         )
         assertEquals(listOf("Info", "Subscribe"), translationBlocks(listOf(info)).map { it.text })
+        // A thin bullet joins the words beside it at word spacing, but not a button a column away.
+        val bullet = OcrLine(
+            "Do not proceed • Restart",
+            listOf(
+                OcrWord(0..1, PixelRegion(100, 100, 150, 140)),
+                OcrWord(3..5, PixelRegion(160, 100, 220, 140)),
+                OcrWord(7..13, PixelRegion(230, 100, 380, 140)),
+                OcrWord(15..15, PixelRegion(392, 117, 398, 123)),
+                OcrWord(17..23, PixelRegion(448, 100, 568, 140)),
+            ),
+        )
+        assertEquals(listOf("Do not proceed •", "Restart"), translationBlocks(listOf(bullet)).map { it.text })
     }
 
     @Test
@@ -376,16 +386,11 @@ class TranslatedTextLayerTest {
         // Real OCR boxes on a CJK + tone-mark line are ~30% taller than plain Latin caps on its hanging wrap.
         val tallMixedLine = row("·没关系(MÉI GUĀN XI) - NO HAY", 130, 1020, 930, 1090)
         val plainHangingWrap = row("PROBLEMA", 190, 1104, 460, 1152)
-        // Numbered and dashed list items stay distinct, while a wrapped German date stays inside its sentence.
+        // A wrapped German date stays inside its sentence.
         val blocks = translationBlocks(
             listOf(
                 phraseLine,
                 continuation,
-                row("1. Öffnen Sie die Einstellungen auf Ihrem Gerät", 100, 500, 880, 540),
-                row("und wählen Sie eine Sprache", 160, 552, 680, 592),
-                row("2. Laden Sie das Paket herunter", 100, 604, 720, 644),
-                row("- Erster Punkt in dieser Liste", 100, 720, 700, 760),
-                row("- Zweiter Punkt in dieser Liste", 100, 772, 720, 812),
                 row("Die Eröffnung fand feierlich am", 100, 880, 820, 920),
                 row("12. Mai 1897 statt.", 100, 932, 460, 972),
                 tallMixedLine,
@@ -395,10 +400,6 @@ class TranslatedTextLayerTest {
         assertEquals(
             listOf(
                 "• 没关系 (MÉI GUĀN XI) – NO HAY PROBLEMA, DE VERDAD",
-                "1. Öffnen Sie die Einstellungen auf Ihrem Gerät und wählen Sie eine Sprache",
-                "2. Laden Sie das Paket herunter",
-                "- Erster Punkt in dieser Liste",
-                "- Zweiter Punkt in dieser Liste",
                 "Die Eröffnung fand feierlich am 12. Mai 1897 statt.",
                 "·没关系(MÉI GUĀN XI) - NO HAY PROBLEMA",
             ),

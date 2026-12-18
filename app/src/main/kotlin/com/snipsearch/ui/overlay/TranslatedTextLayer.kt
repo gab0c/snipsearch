@@ -41,16 +41,17 @@ internal fun translationBlocks(lines: List<OcrLine>, ink: (PixelRegion) -> Int? 
         val words = line.words
         var start = 0
         for (i in words.indices) {
-            // The detector can return two widely separated labels as a single row, in either direction. Next to a
-            // thin dash or bullet, use the taller box's height, so "–" or "•" never splits one line in two.
+            // The detector can return two widely separated labels as a single row, in either direction. A thin dash
+            // or bullet measures the gap after it by the next word's height, up to word spacing, so "–" never splits
+            // "XI) – NO" in two but a bullet still ends a row before a separate button.
             val here = words[i].bounds
             val next = words.getOrNull(i + 1)?.bounds
-            val scale = if (next != null && (isPunctuation(line, words[i]) || isPunctuation(line, words[i + 1]))) {
-                maxOf(here.height, next.height)
+            val limit = if (next != null && isPunctuation(line, words[i])) {
+                maxOf(2 * here.height, next.height * 3 / 5)
             } else {
-                here.height
+                2 * here.height
             }
-            if (next != null && maxOf(next.left - here.right, here.left - next.right) < 2 * scale) continue
+            if (next != null && maxOf(next.left - here.right, here.left - next.right) < limit) continue
             val text = line.text.substring(words[start].characters.first, words[i].characters.last + 1).trim()
             val bounds = words.subList(start, i + 1).map { it.bounds }.reduce(::union)
             val firstWidth = words[start].bounds.width
@@ -94,11 +95,8 @@ private fun canWrap(paragraph: List<Row>, row: Row): Boolean {
     val height = maxOf(previous.height, next.height)
     val gap = next.top - previous.bottom
     val margin = maxOf(next.right, paragraph.maxOf { it.bounds.right })
-    val leftAligned = abs(previous.left - next.left) <= height / 2
-    // A list item's second line may hang under its text instead of its bullet, dash or number, unless the first
-    // line already ended its sentence.
-    val hanging = paragraph.size == 1 && startsListItem(paragraph.first().text) && !endsSentence(last.text) &&
-        next.left - previous.left in 0..2 * height
+    // A list item's second line may hang under its text instead of its bullet.
+    val hanging = paragraph.size == 1 && paragraph.first().text.first() in BULLETS && next.left - previous.left in 0..2 * height
     val wraps = abs(previous.height - next.height) <= height / 3 &&
         gap in -height / 6..height * 3 / 4 &&
         // A short line ends its paragraph, such as a comment's last word above a "Translate to English" button.
@@ -106,7 +104,7 @@ private fun canWrap(paragraph: List<Row>, row: Row): Boolean {
         // A line wraps only when the next word didn't fit, so one ending well short of the margin ends its paragraph.
         previous.right + row.firstWord + height >= margin &&
         (minOf(abs(previous.left - next.left), abs(previous.right - next.right)) <= height / 2 || hanging) &&
-        !startsNewListItem(paragraph, row, leftAligned) &&
+        row.text.first() !in BULLETS &&
         // A byline or button in another colour stays apart.
         sameColor(last.ink, row.ink, INK_TOLERANCE)
     if (!wraps) return false
@@ -123,32 +121,9 @@ private fun canWrap(paragraph: List<Row>, row: Row): Boolean {
 
 private const val BULLETS = "•·◦▪‣●○■"
 
-private val DASH_BULLET = Regex("^[-–—*]\\s+\\S.*")
-private val NUMBERED_LIST = Regex("^(\\d{1,3})[.)]\\s+\\S.*")
 private val ORDINAL_OR_ABBREV_END = Regex(".*(?:^|\\s)(?:\\d{1,2}|[\\p{L}]|ca|nr|dr|mr|mrs|ms|prof|st|vs|etc|usw|bzw|vgl|abb|art|abs|mio|mrd|z\\.b|d\\.h|u\\.a|e\\.g|i\\.e)\\.$", RegexOption.IGNORE_CASE)
 
 private fun isWrappedNumberOrUnitChar(c: Char) = c.isDigit() || c in "%‰€$£¥°′″"
-
-private fun startsListItem(text: String): Boolean =
-    text.first() in BULLETS || DASH_BULLET.matches(text) || NUMBERED_LIST.matches(text)
-
-/**
- * A bullet always starts an item. A dash or number starts one only in list context: in a list of the same kind,
- * or after a finished sentence or a colon, so a wrapped "– falls es abgelaufen ist – nicht ein." or "1. Mai."
- * stays in its sentence.
- */
-private fun startsNewListItem(paragraph: List<Row>, row: Row, leftAligned: Boolean): Boolean {
-    val text = row.text
-    if (text.first() in BULLETS) return true
-    val dash = DASH_BULLET.matches(text)
-    val numbered = NUMBERED_LIST.matches(text)
-    if (!dash && !numbered) return false
-    val first = paragraph.first().text
-    if (dash && DASH_BULLET.matches(first) && leftAligned) return true
-    if (numbered && NUMBERED_LIST.matches(first)) return true
-    val lastText = paragraph.last().text
-    return endsSentence(lastText) || lastText.endsWith(":")
-}
 
 private fun isPunctuation(line: OcrLine, word: OcrWord): Boolean =
     line.text.substring(word.characters.first, word.characters.last + 1).none(Char::isLetterOrDigit)
