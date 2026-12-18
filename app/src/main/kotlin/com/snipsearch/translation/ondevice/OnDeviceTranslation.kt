@@ -273,7 +273,8 @@ internal class OnDeviceScreenTranslator(
             "${SystemClock.elapsedRealtime() - started} ms (loading $loadMs ms)")
         val detected = translated.maxByOrNull { it.value.size }?.key
             ?: sources.filter { it != null && it != SourceLanguageGuess.UNKNOWN }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
-        return TranslationResult.Success(out, detected)
+        // Reported as the app's language tag, such as zh-CN for the zh pack, for the language bar to name.
+        return TranslationResult.Success(out, detected?.let { code -> TRANSLATION_LANGUAGES.firstOrNull { language(it) == code } })
     }
 
     /** The packs that translate [source] to [target]: directly, or through English. */

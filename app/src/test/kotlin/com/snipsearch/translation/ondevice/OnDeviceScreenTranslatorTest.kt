@@ -112,7 +112,7 @@ class OnDeviceScreenTranslatorTest {
         val (translator, packs) = translator("zh-en", "de-en")
         translator.translate("auto", "en", "Top songs", "认真你就输了", "Play all", "你怎么知道", "Größe")
         assertEquals(
-            TranslationResult.Success(listOf("Top songs", "zh-en[认真你就输了]", "Play all", "zh-en[你怎么知道]", "de-en[Größe]"), "zh"),
+            TranslationResult.Success(listOf("Top songs", "zh-en[认真你就输了]", "Play all", "zh-en[你怎么知道]", "de-en[Größe]"), "zh-CN"),
             results.single(),
         )
         assertEquals(listOf("zh-en" to listOf("认真你就输了", "你怎么知道"), "de-en" to listOf("Größe")), calls)

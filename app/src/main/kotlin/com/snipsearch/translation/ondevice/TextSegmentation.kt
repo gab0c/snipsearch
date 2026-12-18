@@ -67,18 +67,31 @@ internal object SentenceSplitter {
  * carry no evidence of their own.
  */
 internal object SourceLanguageGuess {
+    // Each language's most common short words. A word several languages share, such as "de", counts for each
+    // of them: it still tells them from the languages that lack it.
     private val FUNCTION_WORDS = mapOf(
-        "en" to setOf("the", "and", "of", "to", "is", "in", "you", "your", "for", "with", "this", "that", "are", "on", "not"),
-        "de" to setOf("der", "die", "das", "und", "ist", "nicht", "mit", "sie", "ein", "eine", "zu", "auf", "für", "den", "ich", "sich", "von"),
-        "fr" to setOf("le", "la", "les", "et", "est", "des", "une", "pour", "dans", "vous", "pas", "que", "du", "sur", "avec"),
-        "es" to setOf("el", "la", "los", "las", "y", "es", "una", "para", "que", "por", "con", "del", "su", "como", "está"),
-        "it" to setOf("il", "la", "che", "di", "e", "è", "per", "una", "non", "con", "del", "della", "sono", "gli", "le"),
-        "pt" to setOf("o", "a", "os", "as", "e", "é", "um", "uma", "para", "que", "com", "não", "do", "da", "em"),
-        "nl" to setOf("de", "het", "een", "en", "is", "van", "niet", "met", "voor", "op", "dat", "je", "zijn", "te"),
-        "pl" to setOf("i", "w", "nie", "się", "na", "jest", "to", "z", "do", "że", "co", "jak", "ale", "dla"),
-        "cs" to setOf("a", "je", "se", "na", "v", "to", "že", "s", "z", "do", "pro", "jak", "ale", "není"),
-        "sv" to setOf("och", "är", "att", "det", "som", "en", "på", "för", "med", "inte", "av", "till", "jag"),
-        "tr" to setOf("ve", "bir", "bu", "için", "de", "da", "ile", "çok", "ne", "mi", "değil", "olarak"),
+        "en" to setOf("the", "and", "of", "to", "is", "in", "you", "your", "for", "with", "this", "that", "are", "on",
+            "not", "it", "be", "as", "at", "by", "from", "or", "have", "was", "will", "can", "a"),
+        "de" to setOf("der", "die", "das", "und", "ist", "nicht", "mit", "sie", "ein", "eine", "zu", "auf", "für", "den",
+            "ich", "sich", "von", "des", "dem", "im", "es", "auch", "wird", "oder", "sind"),
+        "fr" to setOf("le", "la", "les", "et", "est", "des", "une", "pour", "dans", "vous", "pas", "que", "du", "sur",
+            "avec", "de", "en", "un", "au", "il", "ce", "qui", "par", "plus", "sont"),
+        "es" to setOf("el", "la", "los", "las", "y", "es", "una", "para", "que", "por", "con", "del", "su", "como",
+            "está", "de", "en", "un", "lo", "no", "se", "al", "más", "pero", "hay", "muy"),
+        "it" to setOf("il", "la", "che", "di", "e", "è", "per", "una", "non", "con", "del", "della", "sono", "gli", "le",
+            "un", "in", "si", "da", "al", "lo", "ha", "anche", "più"),
+        "pt" to setOf("o", "a", "os", "as", "e", "é", "um", "uma", "para", "que", "com", "não", "do", "da", "em", "de",
+            "no", "na", "se", "por", "mais", "dos", "das", "ao"),
+        "nl" to setOf("de", "het", "een", "en", "is", "van", "niet", "met", "voor", "op", "dat", "je", "zijn", "te",
+            "in", "die", "er", "ook", "aan", "maar", "om", "als", "bij", "wordt"),
+        "pl" to setOf("i", "w", "nie", "się", "na", "jest", "to", "z", "do", "że", "co", "jak", "ale", "dla", "od",
+            "po", "tak", "przez", "oraz"),
+        "cs" to setOf("a", "je", "se", "na", "v", "to", "že", "s", "z", "do", "pro", "jak", "ale", "není", "k", "by",
+            "jsou", "jako", "tak"),
+        "sv" to setOf("och", "är", "att", "det", "som", "en", "på", "för", "med", "inte", "av", "till", "jag", "den",
+            "i", "har", "om", "ett", "kan"),
+        "tr" to setOf("ve", "bir", "bu", "için", "de", "da", "ile", "çok", "ne", "mi", "değil", "olarak", "daha", "gibi",
+            "en", "var", "ama"),
     )
 
     /** Letters that point to a few languages, which is what a short label often has instead of common words. */
@@ -93,6 +106,10 @@ internal object SourceLanguageGuess {
         'ț' to listOf("ro"), 'ă' to listOf("ro", "vi"), 'ő' to listOf("hu"), 'ű' to listOf("hu"), 'ā' to listOf("lv"),
         'ē' to listOf("lv"), 'ī' to listOf("lv"), 'ū' to listOf("lv", "lt"), 'ė' to listOf("lt"), 'ų' to listOf("lt"),
         'đ' to listOf("vi"), 'ơ' to listOf("vi"), 'ư' to listOf("vi"),
+        // Acute vowels set Spanish, Portuguese and others apart from English, German and Dutch.
+        'á' to listOf("es", "pt", "cs", "sk", "hu", "vi", "ga"), 'é' to listOf("fr", "es", "pt", "it", "cs", "sk", "hu", "ca", "vi", "ga"),
+        'í' to listOf("es", "pt", "cs", "sk", "hu", "ca", "vi", "ga"), 'ó' to listOf("es", "pt", "pl", "sk", "hu", "ca", "vi", "ga"),
+        'ú' to listOf("es", "pt", "cs", "sk", "hu", "ca", "vi", "ga"),
     )
 
     private class Scripts(var latin: Int = 0, var cyrillic: Int = 0, var kana: Int = 0, var han: Int = 0, var hangul: Int = 0)
@@ -122,11 +139,15 @@ internal object SourceLanguageGuess {
         return counts
     }
 
-    /** A block's own evidence: common words count twice, telling letters once. */
+    /** A block's own evidence: each common word counts twice, each telling letter once or, if only one language has it, twice. */
     private fun blockEvidence(text: String, words: Map<String, Int>, languages: Collection<String>): Map<String, Int> {
         val counts = HashMap<String, Int>()
         words.forEach { (language, n) -> counts[language] = 2 * n }
-        for (c in text.lowercase(Locale.ROOT)) LETTERS[c]?.forEach { if (it in languages) counts.merge(it, 1, Int::plus) }
+        for (c in text.lowercase(Locale.ROOT).toSet()) {
+            // Each letter once, as repeating an accent says little. A letter only one language has, such as ß, counts twice.
+            val owners = LETTERS[c] ?: continue
+            for (language in owners) if (language in languages) counts.merge(language, if (owners.size == 1) 2 else 1, Int::plus)
+        }
         return counts
     }
 
@@ -146,7 +167,9 @@ internal object SourceLanguageGuess {
         val evidence = texts.indices.map { blockEvidence(texts[it], words[it], latinCandidates) }
         // The screen's default comes from common words only: one "Größe" shouldn't make every English label German.
         val screen = HashMap<String, Int>().apply { words.forEach { block -> block.forEach { (k, v) -> merge(k, v, Int::plus) } } }
-        val screenLatin = screen.maxByOrNull { it.value }?.key
+        val screenBest = screen.values.maxOrNull()
+        val screenLeaders = screen.filterValues { it == screenBest }.keys
+        val screenLatin = screenLeaders.firstOrNull { it == "en" } ?: screenLeaders.minOrNull()
             ?: latinCandidates.firstOrNull { it == "en" } ?: latinCandidates.firstOrNull()
         return texts.indices.map { i ->
             val s = scripts[i]
@@ -159,7 +182,14 @@ internal object SourceLanguageGuess {
             when {
                 count > s.latin -> languages.firstOrNull { it in candidates } ?: UNKNOWN
                 s.latin == 0 -> null
-                else -> evidence[i].maxByOrNull { it.value }?.key ?: screenLatin
+                else -> {
+                    // The screen's language gets a point, so one shared letter doesn't move a block away from it,
+                    // and wins ties: "de" alone could be Spanish, French or Dutch.
+                    val scores = HashMap(evidence[i]).apply { screenLatin?.let { merge(it, 1, Int::plus) } }
+                    val best = scores.values.maxOrNull()
+                    val leaders = scores.filterValues { it == best }.keys
+                    if (leaders.isEmpty() || screenLatin in leaders) screenLatin else leaders.min()
+                }
             }
         }
     }

@@ -60,6 +60,15 @@ class TextSegmentationTest {
             SourceLanguageGuess.guessEach(listOf("Die Einstellungen sind nicht verfügbar", "Konto", "Größe"), packs),
         )
         assertEquals("de", SourceLanguageGuess.guessEach(listOf("Play all", "Straße"), packs)[1])
+        // A Spanish phrasebook for Chinese, in capitals: pinyin and Chinese mixed into Spanish lines.
+        val phrasebook = listOf(
+            "FRASES EN “CHINO BASICO”", "CHINO — (PRONUNCIACIÓN) — ESPAÑOL", "你好 (NǏ HǍO) –HOLA",
+            "谢谢 (XIÈ XIE) – GRACIAS", "不客气 (BÚ KÈ QI) – DE NADA", "对不起 (DUÌ BU QǏ) – LO SIENTO",
+            "没关系 (MÉI GUĀN XI) – NO HAY PROBLEMA", "晚上好 (WǍN SHÀNG HǍO) BUENAS NOCHES",
+        )
+        for (installed in listOf(setOf("es", "en"), setOf("es", "zh", "de", "fr", "it", "pt", "nl", "tr", "en"))) {
+            assertEquals("$installed", List(phrasebook.size) { "es" }, SourceLanguageGuess.guessEach(phrasebook, installed))
+        }
         // Kanji without kana are Japanese when the screen has kana elsewhere.
         assertEquals(listOf("ja", "ja"), SourceLanguageGuess.guessEach(listOf("設定", "開いてください"), setOf("ja", "zh", "en")))
     }

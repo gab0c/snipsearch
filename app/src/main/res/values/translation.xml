@@ -8,6 +8,8 @@
     <string name="translate_submit">Translate</string>
     <string name="translate_exit">Show original</string>
     <string name="translate_detect">Detect</string>
+    <string name="translate_detected">Detected</string>
+    <string name="translate_source_detected">From %1$s, detected</string>
     <string name="translate_source">From %1$s</string>
     <string name="translate_target">To %1$s</string>
     <string name="translate_busy">Translating screen…</string>
