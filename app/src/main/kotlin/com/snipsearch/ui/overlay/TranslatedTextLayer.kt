@@ -122,9 +122,9 @@ private fun canWrap(paragraph: List<Row>, row: Row): Boolean {
     // A line wraps only when the next word didn't fit, so one ending well short of the margin ends its paragraph.
     val reachedMargin = if (rtl) {
         val leftMargin = minOf(next.left, paragraph.minOf { it.bounds.left })
-        previous.left - row.firstWord - height / 2 <= leftMargin
+        previous.left - row.firstWord - height <= leftMargin
     } else {
-        previous.right + row.firstWord + height / 2 >= margin
+        previous.right + row.firstWord + height >= margin
     }
     if (!reachedMargin) return false
     // A short line ends its paragraph, such as a comment's last word above a "Translate to English" button.

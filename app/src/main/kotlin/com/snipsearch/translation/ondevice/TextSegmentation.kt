@@ -174,16 +174,18 @@ internal object UppercaseNormalizer {
     private fun normalizeClause(clause: String, lang: String): String {
         if (clause.none(Char::isUpperCase) || clause.any(Char::isLowerCase)) return clause
         if (containsUncasedWordScript(clause)) return clause
+        // Count words on a composed copy, so a decomposed accent ("HE\u0301LLO") doesn't hide a word.
+        val composed = Normalizer.normalize(clause, Normalizer.Form.NFC)
         var proseWords = 0
         var casedLetters = 0
         var maxProseLen = 0
         var idx = 0
-        while (idx < clause.length) {
-            while (idx < clause.length && clause[idx].isWhitespace()) idx++
-            if (idx >= clause.length) break
+        while (idx < composed.length) {
+            while (idx < composed.length && composed[idx].isWhitespace()) idx++
+            if (idx >= composed.length) break
             var end = idx
-            while (end < clause.length && !clause[end].isWhitespace()) end++
-            val raw = clause.substring(idx, end)
+            while (end < composed.length && !composed[end].isWhitespace()) end++
+            val raw = composed.substring(idx, end)
             idx = end
             val core = stripOuterPunctuation(raw)
             if (core.isEmpty() || isCodeOrIdentifier(core) || isCommandOption(raw) || isProtectedWholeToken(core, raw, lang)) continue
@@ -299,7 +301,7 @@ internal object UppercaseNormalizer {
 
     /** A command-line option such as "-X" or "--VERBOSE" keeps its case. */
     private fun isCommandOption(raw: String): Boolean {
-        val token = raw.trimStart('"', '\'', '“', '‘', '«', '(', '[', '`')
+        val token = raw.trimStart('"', '\'', '“', '‘', '„', '‚', '«', '»', '‹', '›', '(', '[', '`')
         return token.length >= 2 && token[0] == '-' &&
             (token[1].isLetter() || token[1] == '-' && token.length >= 3 && token[2].isLetter())
     }

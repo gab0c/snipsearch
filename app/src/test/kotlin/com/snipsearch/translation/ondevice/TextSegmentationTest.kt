@@ -124,6 +124,10 @@ class TextSegmentationTest {
         assertEquals("Run curl -X post now", UppercaseNormalizer.normalize("RUN CURL -X POST NOW", "en"))
         assertEquals("Use --VERBOSE for details", UppercaseNormalizer.normalize("USE --VERBOSE FOR DETAILS", "en"))
         assertEquals("Run curl \"-X\" post now", UppercaseNormalizer.normalize("RUN CURL \"-X\" POST NOW", "en"))
+        assertEquals("Jetzt curl „-X“ ausführen", UppercaseNormalizer.normalize("JETZT CURL „-X“ AUSFÜHREN", "de"))
+        // A decomposed accent still counts as a word; a protected token keeps its exact original form.
+        assertEquals("Say h\u00e9llo now", UppercaseNormalizer.normalize("SAY HE\u0301LLO NOW", "en"))
+        assertEquals("Open /TMP/CAFE\u0301.TXT now please", UppercaseNormalizer.normalize("OPEN /TMP/CAFE\u0301.TXT NOW PLEASE", "en"))
         // Czech and Croatian words without vowels are words, not acronyms.
         assertEquals("Velký vlk", UppercaseNormalizer.normalize("VELKÝ VLK", "cs"))
         assertEquals("Na trgu je PDF", UppercaseNormalizer.normalize("NA TRGU JE PDF", "hr"))

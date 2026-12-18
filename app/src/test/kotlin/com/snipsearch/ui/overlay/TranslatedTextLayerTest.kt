@@ -118,12 +118,28 @@ class TranslatedTextLayerTest {
     }
 
     @Test
+    fun aWrappedWarningKeepsItsNegationWithinTheMarginSlack() {
+        // The second line's first word plus a line height of slack reaches the margin.
+        val second = OcrLine(
+            "take with alcohol.",
+            listOf(
+                OcrWord(0..3, PixelRegion(100, 148, 165, 188)),
+                OcrWord(5..8, PixelRegion(178, 148, 250, 188)),
+                OcrWord(10..17, PixelRegion(263, 148, 385, 188)),
+            ),
+        )
+        val blocks = translationBlocks(listOf(row("Do not ever", 100, 100, 290, 140), second))
+        assertEquals(listOf("Do not ever take with alcohol."), blocks.map { it.text })
+    }
+
+    @Test
     fun aTrailingCounterOrTimeStaysOutButAFinishedWrappedTimeJoins() {
         val blocks = translationBlocks(
             listOf(
-                row("Commentaires récents", 100, 100, 520, 140),
+                row("Neueste Kommentare", 100, 100, 520, 140),
                 row("42", 100, 148, 140, 188),
-                row("Confidentialité et sécurité", 100, 196, 600, 236),
+                // Its first word would fit after "42", so only the number rule keeps the counter out.
+                row("Datenschutzeinstellungen", 100, 196, 500, 236),
                 row("Il n’en reste que", 100, 700, 500, 740),
                 row("2.", 100, 748, 130, 788),
                 row("La réunion commence à", 100, 300, 560, 340),
@@ -134,8 +150,8 @@ class TranslatedTextLayerTest {
         )
         assertEquals(
             listOf(
-                "Commentaires récents",
-                "Confidentialité et sécurité",
+                "Neueste Kommentare",
+                "Datenschutzeinstellungen",
                 "La réunion commence à",
                 "La séance se termine à 18:30.",
                 "Il n’en reste que 2.",
