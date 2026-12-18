@@ -128,6 +128,7 @@ class TextSegmentationTest {
         // A decomposed accent still counts as a word; a protected token keeps its exact original form.
         assertEquals("Say h\u00e9llo now", UppercaseNormalizer.normalize("SAY HE\u0301LLO NOW", "en"))
         assertEquals("Open /TMP/CAFE\u0301.TXT now please", UppercaseNormalizer.normalize("OPEN /TMP/CAFE\u0301.TXT NOW PLEASE", "en"))
+        assertEquals("Vérifiez CAFE\u0301.TXT demain", UppercaseNormalizer.normalize("VE\u0301RIFIEZ CAFE\u0301.TXT DEMAIN", "fr"))
         // Czech and Croatian words without vowels are words, not acronyms.
         assertEquals("Velký vlk", UppercaseNormalizer.normalize("VELKÝ VLK", "cs"))
         assertEquals("Na trgu je PDF", UppercaseNormalizer.normalize("NA TRGU JE PDF", "hr"))

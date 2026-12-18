@@ -52,12 +52,7 @@ internal fun translationBlocks(
             if (next != null && maxOf(next.left - here.right, here.left - next.right) < 2 * maxOf(here.height, next.height)) continue
             val text = line.text.substring(words[start].characters.first, words[i].characters.last + 1).trim()
             val bounds = words.subList(start, i + 1).map { it.bounds }.reduce(::union)
-            val firstText = line.text.substring(words[start].characters)
-            val firstWidth = if (start < i && firstText.none(Char::isLetterOrDigit)) {
-                words[start + 1].bounds.right - words[start].bounds.left
-            } else {
-                words[start].bounds.width
-            }
+            val firstWidth = words[start].bounds.width
             val wordCount = i - start + 1
             start = i + 1
             if (bounds.width <= 0 || bounds.height <= 0) continue
@@ -99,38 +94,21 @@ private fun canWrap(paragraph: List<Row>, row: Row): Boolean {
     val height = maxOf(previous.height, next.height)
     val gap = next.top - previous.bottom
     val margin = maxOf(next.right, paragraph.maxOf { it.bounds.right })
-    val listParagraph = startsListItem(paragraph.first().text)
     val leftAligned = abs(previous.left - next.left) <= height / 2
-    // A list item's later lines may hang under its text instead of its bullet or number.
-    val hanging = listParagraph && next.left - paragraph.first().bounds.left in 0..height * 5 / 2
-    // OCR boxes of one font vary with ascenders, descenders, accents and CJK, so allow a third.
-    if (abs(previous.height - next.height) * 3 > height) return false
-    if (gap !in -height / 6..height * 3 / 4) return false
-    if (paragraph.size >= 2) {
-        // A wider gap than the paragraph's own line spacing starts a new paragraph; OCR moves gaps a little.
-        val maxPriorGap = (1 until paragraph.size).maxOf { paragraph[it].bounds.top - paragraph[it - 1].bounds.bottom }.coerceAtLeast(0)
-        if (gap > maxPriorGap + height / 2) return false
-    }
-    if (!sameColor(last.ink, row.ink, INK_TOLERANCE) || !sameColor(last.background, row.background, BACKGROUND_TOLERANCE)) {
-        return false
-    }
-    val rtl = isRtl(last.text) || isRtl(row.text)
-    val rightAligned = abs(previous.right - next.right) <= height / 2 &&
-        (rtl || (row.hasLetters && next.left <= previous.left + height / 2))
-    if (!leftAligned && !rightAligned && !hanging) return false
-    if (startsNewListItem(paragraph, row, leftAligned)) return false
-    // A line wraps only when the next word didn't fit, so one ending well short of the margin ends its paragraph.
-    val reachedMargin = if (rtl) {
-        val leftMargin = minOf(next.left, paragraph.minOf { it.bounds.left })
-        previous.left - row.firstWord - height <= leftMargin
-    } else {
-        previous.right + row.firstWord + height >= margin
-    }
-    if (!reachedMargin) return false
-    // A short line ends its paragraph, such as a comment's last word above a "Translate to English" button.
-    if (previous.width < maxOf(4 * height, next.width * 2 / 3)) return false
-    // Casing or a lone word alone never splits a wrap, so "DO NOT" / "take with food" and "NICHT MIT" /
-    // "Alkohol einnehmen." stay one sentence. A kicker or label stays apart by its size, colour or background.
+    // A list item's second line may hang under its text instead of its bullet, dash or number.
+    val hanging = paragraph.size == 1 && startsListItem(paragraph.first().text) && next.left - previous.left in 0..2 * height
+    val wraps = abs(previous.height - next.height) <= height / 3 &&
+        gap in -height / 6..height * 3 / 4 &&
+        // A short line ends its paragraph, such as a comment's last word above a "Translate to English" button.
+        previous.width >= maxOf(4 * height, next.width * 2 / 3) &&
+        // A line wraps only when the next word didn't fit, so one ending well short of the margin ends its paragraph.
+        previous.right + row.firstWord + height >= margin &&
+        (minOf(abs(previous.left - next.left), abs(previous.right - next.right)) <= height / 2 || hanging) &&
+        !startsNewListItem(paragraph, row, leftAligned) &&
+        // A byline, button or pill in another colour, or on another background, stays apart.
+        sameColor(last.ink, row.ink, INK_TOLERANCE) &&
+        sameColor(last.background, row.background, BACKGROUND_TOLERANCE)
+    if (!wraps) return false
     if (!row.hasLetters) {
         // A number row only ends a wrapped sentence ("1897.", "45 %.", "18:30."). A counter ("Recent comments" /
         // "42") or a bare time stays apart, untranslated in place.
@@ -166,17 +144,10 @@ private fun startsNewListItem(paragraph: List<Row>, row: Row, leftAligned: Boole
     return leftAligned && number == 1 && !ORDINAL_LEAD.matches(lastText)
 }
 
-
-
 private fun isUnspacedScript(text: String): Boolean = text.any { c ->
     val script = Character.UnicodeScript.of(c.code)
     script == Character.UnicodeScript.HAN || script == Character.UnicodeScript.HIRAGANA ||
         script == Character.UnicodeScript.KATAKANA || script == Character.UnicodeScript.THAI
-}
-
-private fun isRtl(text: String): Boolean = text.any { c ->
-    val dir = Character.getDirectionality(c)
-    dir == Character.DIRECTIONALITY_RIGHT_TO_LEFT || dir == Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC
 }
 
 private fun endsSentence(text: String): Boolean {

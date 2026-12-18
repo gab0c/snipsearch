@@ -133,6 +133,39 @@ class TranslatedTextLayerTest {
     }
 
     @Test
+    fun keepsWarningsTogetherAcrossUnevenGapsAndRightAlignedWrapsButNotButtonsOrBylines() {
+        val blocks = translationBlocks(
+            listOf(
+                // Gaps of 4 and 26 px: OCR spacing varies, and the negation must stay with its verb.
+                row("If you take this medication,", 100, 100, 560, 140),
+                row("do not ever", 100, 144, 470, 184),
+                row("take it with alcohol.", 100, 210, 520, 250),
+                // A right-aligned wrap.
+                row("Do not mix this medicine", 100, 400, 420, 440),
+                row("with alcohol or sedatives.", 130, 448, 420, 488),
+                // A list item's hanging second line joins it, but a further-indented button doesn't.
+                row("• Read the instructions", 100, 600, 500, 640),
+                row("before installing the package", 135, 648, 500, 688),
+                row("Translate to English", 190, 696, 400, 736),
+                // A line with room left ends its paragraph even when a symbol starts the next row.
+                row("Read our story.", 100, 900, 285, 940),
+                row("© 2026 Example Press", 100, 948, 370, 988),
+            ),
+        )
+        assertEquals(
+            listOf(
+                "If you take this medication, do not ever take it with alcohol.",
+                "Do not mix this medicine with alcohol or sedatives.",
+                "• Read the instructions before installing the package",
+                "Translate to English",
+                "Read our story.",
+                "© 2026 Example Press",
+            ),
+            blocks.map { it.text },
+        )
+    }
+
+    @Test
     fun aTrailingCounterOrTimeStaysOutButAFinishedWrappedTimeJoins() {
         val blocks = translationBlocks(
             listOf(
@@ -262,17 +295,24 @@ class TranslatedTextLayerTest {
                 row("Neue Ausstellung im Museum", 100, 462, 620, 506),
                 row("Das alte Gebäude am Fluss wurde umfassend saniert", 100, 520, 920, 554),
                 row("und öffnet im kommenden Monat seine Türen.", 100, 562, 820, 596),
-                // Same-ink button below a full-width two-line paragraph, separated by a larger gap.
+                // A grey button below a full-width two-line paragraph.
                 row("Este tema está infravalorado y merece mucha más", 100, 660, 920, 700),
                 row("atención por parte de toda la comunidad entera", 100, 706, 920, 746),
                 row("Translate to English", 100, 774, 460, 814),
-                // Right-aligned control under an LTR paragraph stays separate.
+                // A right-aligned link-coloured control under an LTR paragraph stays separate.
                 row("Der Zug fährt pünktlich um acht Uhr am Morgen", 100, 880, 920, 920),
                 row("Details", 780, 928, 920, 968),
                 // Pill label on a different background stays out of the headline below it.
                 row("Breaking update", 100, 1040, 420, 1080),
                 row("Storm reaches coast", 100, 1092, 460, 1132),
             ),
+            ink = { region ->
+                when (region.top) {
+                    774 -> Color.rgb(170, 170, 170)
+                    928 -> Color.rgb(26, 115, 232)
+                    else -> Color.BLACK
+                }
+            },
             background = { if (it.top == 1040) pill else Color.WHITE },
         )
         assertEquals(

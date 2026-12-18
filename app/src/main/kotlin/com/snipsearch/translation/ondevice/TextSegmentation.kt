@@ -215,14 +215,15 @@ internal object UppercaseNormalizer {
             while (end < clause.length && !clause[end].isWhitespace()) end++
             val original = clause.substring(idx, end)
             idx = end
-            val core = stripOuterPunctuation(original)
-            if (core.isEmpty() || isCodeOrIdentifier(core) || isCommandOption(original) || isProtectedCompoundToken(core, lang)) {
+            // Classify and case the composed word, as counted above, so a decomposed Turkish "I\u0307" lowercases
+            // to "i", not "ı\u0307". A protected token keeps its exact original form.
+            val raw = Normalizer.normalize(original, Normalizer.Form.NFC)
+            val core = stripOuterPunctuation(raw)
+            if (core.isEmpty() || isCodeOrIdentifier(core) || isCommandOption(raw) || isProtectedCompoundToken(core, lang)) {
                 out.append(original)
                 capitalizeNext = original.lastOrNull()?.let { it in ".!?" } == true
                 continue
             }
-            // Compose a word before casing it, so a decomposed Turkish "I\u0307" lowercases to "i", not "ı\u0307".
-            val raw = Normalizer.normalize(original, Normalizer.Form.NFC)
             var j = 0
             while (j < raw.length) {
                 if (!raw[j].isLetter()) {
