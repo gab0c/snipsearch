@@ -31,9 +31,8 @@ android {
     }
 
     // ONNX models stay uncompressed so the app can load them through local asset descriptors.
-    // Translation packs (.bin, .spm) are memory-mapped in place, so they stay uncompressed too.
     androidResources {
-        noCompress += listOf("onnx", "txt", "bin", "spm")
+        noCompress += listOf("onnx", "txt")
     }
 
     // The Play-encrypted dependency block breaks F-Droid / Obtainium / apksigcopier reproducibility.

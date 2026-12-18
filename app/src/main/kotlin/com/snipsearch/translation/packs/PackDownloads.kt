@@ -94,27 +94,34 @@ internal class PackDownloads(
         if (isCancelled()) return
         val missing = directions.filter { it.pair !in store.pairs }
         val total = missing.sumOf { it.size }
+        val staged = ArrayList<Pair<CatalogDirection, File>>()
         val outcome: PackState = try {
             if (freeSpace() < total + SPARE_BYTES) throw NoSpace()
             var done = 0L
             var lastReport = 0L
             for (direction in missing) {
-                val staging = store.stage(direction)
-                try {
-                    for (file in direction.files) {
-                        downloader.fetch(file, File(staging, file.name), isCancelled) { received ->
-                            val now = SystemClock.elapsedRealtime()
-                            if (now - lastReport >= PROGRESS_MS) {
-                                lastReport = now
-                                report(language, generation, PackState.Downloading(done + received, total))
-                            }
+                val staging = store.stage(direction).also { staged += direction to it }
+                for (file in direction.files) {
+                    downloader.fetch(file, File(staging, file.name), isCancelled) { received ->
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - lastReport >= PROGRESS_MS) {
+                            lastReport = now
+                            report(language, generation, PackState.Downloading(done + received, total))
                         }
-                        done += file.size
                     }
-                    store.commit(direction, staging)
-                } finally {
-                    staging.deleteRecursively()
+                    done += file.size
                 }
+            }
+            // Only once every direction of the language is in: a download that stops partway installs nothing.
+            val committed = ArrayList<String>()
+            try {
+                for ((direction, staging) in staged) {
+                    store.commit(direction, staging)
+                    committed += direction.pair
+                }
+            } catch (e: IOException) {
+                committed.forEach(store::delete)
+                throw e
             }
             Log.i(TAG, "installed ${missing.joinToString { it.pair }}")
             PackState.Installed
@@ -125,6 +132,8 @@ internal class PackDownloads(
         } catch (e: IOException) {
             Log.w(TAG, "download failed: ${e.javaClass.simpleName}")
             PackState.Failed(reason(e))
+        } finally {
+            staged.forEach { (_, staging) -> staging.deleteRecursively() }
         }
         synchronized(this) {
             if (generations[language] != generation) return

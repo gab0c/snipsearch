@@ -98,9 +98,6 @@ internal class PackStore(
         installed = null
     }
 
-    /** Bytes the installed packs take. */
-    fun size(pair: String): Long = File(root, pair).listFiles().orEmpty().sumOf { it.length() }
-
     /** Free space where packs are stored. */
     val usableSpace: Long get() = (root.takeIf { it.exists() } ?: root.parentFile ?: root).usableSpace
 

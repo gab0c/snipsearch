@@ -90,6 +90,25 @@ class PackDownloadsTest {
     }
 
     @Test
+    fun aDownloadThatStopsInTheSecondDirectionInstallsNothing() {
+        val ok = { url: String -> PackDownloader.Response(ByteArrayInputStream(bytesFor(url)), -1) }
+        // German to English arrives whole, then English to German fails.
+        respond = { url -> if ("en-de" in url) throw java.io.IOException("HTTP 503") else ok(url) }
+        downloads.download("de")
+        runAll()
+        assertEquals(PackState.Failed(PackState.Reason.Network), downloads.state("de"))
+        assertEquals(emptySet<String>(), store.pairs)
+        // Cancelled while English to German downloads.
+        respond = { url -> if ("en-de" in url) downloads.cancel("de"); ok(url) }
+        downloads.download("de")
+        runAll()
+        assertEquals(PackState.Available, downloads.state("de"))
+        assertEquals(emptySet<String>(), store.pairs)
+        assertEquals(0, installedChanges)
+        assertEquals(0, File(folder.root, "packs").list()!!.size)
+    }
+
+    @Test
     fun checksForSpaceBeforeDownloading() {
         free = 10
         downloads.download("de")
