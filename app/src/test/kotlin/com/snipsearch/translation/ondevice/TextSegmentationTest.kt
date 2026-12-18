@@ -125,6 +125,7 @@ class TextSegmentationTest {
         assertEquals("Use --VERBOSE for details", UppercaseNormalizer.normalize("USE --VERBOSE FOR DETAILS", "en"))
         assertEquals("Run curl \"-X\" post now", UppercaseNormalizer.normalize("RUN CURL \"-X\" POST NOW", "en"))
         assertEquals("Jetzt curl „-X“ ausführen", UppercaseNormalizer.normalize("JETZT CURL „-X“ AUSFÜHREN", "de"))
+        assertEquals("Check \$PATH before installing", UppercaseNormalizer.normalize("CHECK \$PATH BEFORE INSTALLING", "en"))
         // A decomposed accent still counts as a word; a protected token keeps its exact original form.
         assertEquals("Say h\u00e9llo now", UppercaseNormalizer.normalize("SAY HE\u0301LLO NOW", "en"))
         assertEquals("Open /TMP/CAFE\u0301.TXT now please", UppercaseNormalizer.normalize("OPEN /TMP/CAFE\u0301.TXT NOW PLEASE", "en"))

@@ -166,6 +166,45 @@ class TranslatedTextLayerTest {
     }
 
     @Test
+    fun dashesNumbersAndIndentsStartItemsOnlyInListContext() {
+        val blocks = translationBlocks(
+            listOf(
+                // A wrapped parenthetical dash and a wrapped date stay in their sentences.
+                row("Nehmen Sie das Medikament", 100, 100, 600, 140),
+                row("– falls es abgelaufen ist – nicht ein.", 100, 148, 620, 188),
+                row("Die Frist läuft bis einschließlich", 100, 300, 620, 340),
+                row("1. Mai.", 100, 348, 220, 388),
+                // A finished numbered item doesn't take an indented button as its hanging line.
+                row("1. Lesen Sie die Anleitung.", 100, 500, 460, 520),
+                row("Details anzeigen", 132, 524, 330, 544),
+                // After a colon, dashes start items.
+                row("Bitte mitbringen:", 100, 700, 600, 740),
+                row("- Ausweis und Versicherungskarte", 100, 748, 700, 788),
+            ),
+        )
+        assertEquals(
+            listOf(
+                "Nehmen Sie das Medikament – falls es abgelaufen ist – nicht ein.",
+                "Die Frist läuft bis einschließlich 1. Mai.",
+                "1. Lesen Sie die Anleitung.",
+                "Details anzeigen",
+                "Bitte mitbringen:",
+                "- Ausweis und Versicherungskarte",
+            ),
+            blocks.map { it.text },
+        )
+    }
+
+    @Test
+    fun separateLabelsOnOneOcrLineStayApartUnlessJoinedByPunctuation() {
+        val info = OcrLine(
+            "Info Subscribe",
+            listOf(OcrWord(0..3, PixelRegion(100, 118, 140, 128)), OcrWord(5..13, PixelRegion(175, 100, 330, 128))),
+        )
+        assertEquals(listOf("Info", "Subscribe"), translationBlocks(listOf(info)).map { it.text })
+    }
+
+    @Test
     fun aTrailingCounterOrTimeStaysOutButAFinishedWrappedTimeJoins() {
         val blocks = translationBlocks(
             listOf(
@@ -193,17 +232,6 @@ class TranslatedTextLayerTest {
         )
     }
 
-    @Test
-    fun rowsOverAGentleDarkScrimStayTogether() {
-        val blocks = translationBlocks(
-            listOf(
-                row("Sonnenuntergang über dem Meer bei", 100, 100, 900, 140),
-                row("ruhigem Wetter am Abend", 100, 148, 600, 188),
-            ),
-            background = { if (it.top == 100) Color.rgb(16, 16, 16) else Color.rgb(48, 48, 48) },
-        )
-        assertEquals(listOf("Sonnenuntergang über dem Meer bei ruhigem Wetter am Abend"), blocks.map { it.text })
-    }
 
     @Test
     fun listItemsStartBlocksAndTheirHangingLinesContinueThem() {
@@ -280,8 +308,7 @@ class TranslatedTextLayerTest {
     }
 
     @Test
-    fun keepsHeadingsKickersPillsAndControlsApartFromParagraphs() {
-        val pill = Color.rgb(220, 232, 255)
+    fun keepsHeadingsKickersAndControlsApartFromParagraphs() {
         val blocks = translationBlocks(
             listOf(
                 // A smaller all-caps kicker directly above a mixed-case headline.
@@ -302,9 +329,6 @@ class TranslatedTextLayerTest {
                 // A right-aligned link-coloured control under an LTR paragraph stays separate.
                 row("Der Zug fährt pünktlich um acht Uhr am Morgen", 100, 880, 920, 920),
                 row("Details", 780, 928, 920, 968),
-                // Pill label on a different background stays out of the headline below it.
-                row("Breaking update", 100, 1040, 420, 1080),
-                row("Storm reaches coast", 100, 1092, 460, 1132),
             ),
             ink = { region ->
                 when (region.top) {
@@ -313,7 +337,6 @@ class TranslatedTextLayerTest {
                     else -> Color.BLACK
                 }
             },
-            background = { if (it.top == 1040) pill else Color.WHITE },
         )
         assertEquals(
             listOf(
@@ -328,8 +351,6 @@ class TranslatedTextLayerTest {
                 "Translate to English",
                 "Der Zug fährt pünktlich um acht Uhr am Morgen",
                 "Details",
-                "Breaking update",
-                "Storm reaches coast",
             ),
             blocks.map { it.text },
         )
@@ -397,7 +418,7 @@ class TranslatedTextLayerTest {
     }
 
     @Test
-    fun samplesRowInkAndBackgroundOnlyWhenUniform() {
+    fun samplesRowInkOnlyWhenItIsClear() {
         val white = Color.rgb(241, 241, 241)
         val grey = Color.rgb(170, 170, 170)
         val darkBg = Color.rgb(33, 33, 33)
@@ -414,8 +435,6 @@ class TranslatedTextLayerTest {
         assertEquals(white, rowInk(bitmap, PixelRegion(0, 0, 320, 40)))
         assertEquals(grey, rowInk(bitmap, PixelRegion(0, 40, 320, 80)))
         assertNull(rowInk(bitmap, PixelRegion(0, 80, 320, 120)))
-        assertEquals(darkBg, rowBackground(bitmap, PixelRegion(0, 0, 320, 40)))
-        assertNull(rowBackground(bitmap, PixelRegion(0, 80, 320, 120)))
     }
 
     /** One OCR line whose words share its width by length, a character's width apart. */

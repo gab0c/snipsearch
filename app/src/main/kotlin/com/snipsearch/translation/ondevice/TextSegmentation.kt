@@ -300,8 +300,9 @@ internal object UppercaseNormalizer {
         return dot in 1 until token.lastIndex && token[dot - 1].isLetterOrDigit() && token[dot + 1].isLetterOrDigit()
     }
 
-    /** A command-line option such as "-X" or "--VERBOSE" keeps its case. */
+    /** A command-line option such as "-X" or "--VERBOSE", or a variable such as "$PATH" or "${HOME}", keeps its case. */
     private fun isCommandOption(raw: String): Boolean {
+        if (raw.any { it in "$`{}" }) return true
         val token = raw.trimStart('"', '\'', '“', '‘', '„', '‚', '«', '»', '‹', '›', '(', '[', '`')
         return token.length >= 2 && token[0] == '-' &&
             (token[1].isLetter() || token[1] == '-' && token.length >= 3 && token[2].isLetter())

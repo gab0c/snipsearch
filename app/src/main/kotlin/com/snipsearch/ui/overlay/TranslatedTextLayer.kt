@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.core.graphics.withSave
 import com.snipsearch.extraction.AssistTextBlock
 import com.snipsearch.extraction.OcrLine
+import com.snipsearch.extraction.OcrWord
 import com.snipsearch.extraction.PixelRegion
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -31,25 +32,25 @@ internal data class TranslationBlock(
 )
 
 /**
- * Send wrapped sentences together. Keep independent columns, headings, labels and controls in their own boxes.
- * [ink] and [background] give a row's sampled colors when known, so a label, pill, grey button or byline
- * never joins differently styled text around it.
+ * Send wrapped sentences together. Keep independent columns and controls in their own boxes. [ink] gives a
+ * row's text color, when known, so a label never joins text of another color, such as a grey button or byline.
  */
-internal fun translationBlocks(
-    lines: List<OcrLine>,
-    ink: (PixelRegion) -> Int? = { null },
-    background: (PixelRegion) -> Int? = { null },
-): List<TranslationBlock> {
+internal fun translationBlocks(lines: List<OcrLine>, ink: (PixelRegion) -> Int? = { null }): List<TranslationBlock> {
     val paragraphs = mutableListOf<MutableList<Row>>()
     for (line in lines.sortedBy { it.words.firstOrNull()?.bounds?.top }) {
         val words = line.words
         var start = 0
         for (i in words.indices) {
-            // The detector can return two widely separated labels as a single row, in either direction.
-            // Use the taller neighbor so thin punctuation such as "–" or "•" never splits one line in two.
+            // The detector can return two widely separated labels as a single row, in either direction. Next to a
+            // thin dash or bullet, use the taller box's height, so "–" or "•" never splits one line in two.
             val here = words[i].bounds
             val next = words.getOrNull(i + 1)?.bounds
-            if (next != null && maxOf(next.left - here.right, here.left - next.right) < 2 * maxOf(here.height, next.height)) continue
+            val scale = if (next != null && (isPunctuation(line, words[i]) || isPunctuation(line, words[i + 1]))) {
+                maxOf(here.height, next.height)
+            } else {
+                here.height
+            }
+            if (next != null && maxOf(next.left - here.right, here.left - next.right) < 2 * scale) continue
             val text = line.text.substring(words[start].characters.first, words[i].characters.last + 1).trim()
             val bounds = words.subList(start, i + 1).map { it.bounds }.reduce(::union)
             val firstWidth = words[start].bounds.width
@@ -58,7 +59,7 @@ internal fun translationBlocks(
             if (bounds.width <= 0 || bounds.height <= 0) continue
             val hasLetters = text.any(Char::isLetter)
             if (!hasLetters && text.none(::isWrappedNumberOrUnitChar)) continue
-            val row = Row(text, bounds, firstWidth, wordCount, ink(bounds), background(bounds), hasLetters)
+            val row = Row(text, bounds, firstWidth, wordCount, ink(bounds), hasLetters)
             val paragraph = paragraphs.lastOrNull { canWrap(it, row) }
             if (paragraph != null) {
                 paragraph.add(row)
@@ -79,7 +80,6 @@ private class Row(
     val firstWord: Int,
     val wordCount: Int,
     val ink: Int?,
-    val background: Int?,
     val hasLetters: Boolean,
 )
 
@@ -95,8 +95,10 @@ private fun canWrap(paragraph: List<Row>, row: Row): Boolean {
     val gap = next.top - previous.bottom
     val margin = maxOf(next.right, paragraph.maxOf { it.bounds.right })
     val leftAligned = abs(previous.left - next.left) <= height / 2
-    // A list item's second line may hang under its text instead of its bullet, dash or number.
-    val hanging = paragraph.size == 1 && startsListItem(paragraph.first().text) && next.left - previous.left in 0..2 * height
+    // A list item's second line may hang under its text instead of its bullet, dash or number, unless the first
+    // line already ended its sentence.
+    val hanging = paragraph.size == 1 && startsListItem(paragraph.first().text) && !endsSentence(last.text) &&
+        next.left - previous.left in 0..2 * height
     val wraps = abs(previous.height - next.height) <= height / 3 &&
         gap in -height / 6..height * 3 / 4 &&
         // A short line ends its paragraph, such as a comment's last word above a "Translate to English" button.
@@ -105,9 +107,8 @@ private fun canWrap(paragraph: List<Row>, row: Row): Boolean {
         previous.right + row.firstWord + height >= margin &&
         (minOf(abs(previous.left - next.left), abs(previous.right - next.right)) <= height / 2 || hanging) &&
         !startsNewListItem(paragraph, row, leftAligned) &&
-        // A byline, button or pill in another colour, or on another background, stays apart.
-        sameColor(last.ink, row.ink, INK_TOLERANCE) &&
-        sameColor(last.background, row.background, BACKGROUND_TOLERANCE)
+        // A byline or button in another colour stays apart.
+        sameColor(last.ink, row.ink, INK_TOLERANCE)
     if (!wraps) return false
     if (!row.hasLetters) {
         // A number row only ends a wrapped sentence ("1897.", "45 %.", "18:30."). A counter ("Recent comments" /
@@ -125,24 +126,32 @@ private const val BULLETS = "•·◦▪‣●○■"
 private val DASH_BULLET = Regex("^[-–—*]\\s+\\S.*")
 private val NUMBERED_LIST = Regex("^(\\d{1,3})[.)]\\s+\\S.*")
 private val ORDINAL_OR_ABBREV_END = Regex(".*(?:^|\\s)(?:\\d{1,2}|[\\p{L}]|ca|nr|dr|mr|mrs|ms|prof|st|vs|etc|usw|bzw|vgl|abb|art|abs|mio|mrd|z\\.b|d\\.h|u\\.a|e\\.g|i\\.e)\\.$", RegexOption.IGNORE_CASE)
-private val ORDINAL_LEAD = Regex(".*(?:^|\\s)(?:am|im|vom|zum|zur|den|dem|der|die|das|des|seit|bis|ab)$", RegexOption.IGNORE_CASE)
 
 private fun isWrappedNumberOrUnitChar(c: Char) = c.isDigit() || c in "%‰€$£¥°′″"
 
 private fun startsListItem(text: String): Boolean =
     text.first() in BULLETS || DASH_BULLET.matches(text) || NUMBERED_LIST.matches(text)
 
+/**
+ * A bullet always starts an item. A dash or number starts one only in list context: in a list of the same kind,
+ * or after a finished sentence or a colon, so a wrapped "– falls es abgelaufen ist – nicht ein." or "1. Mai."
+ * stays in its sentence.
+ */
 private fun startsNewListItem(paragraph: List<Row>, row: Row, leftAligned: Boolean): Boolean {
     val text = row.text
     if (text.first() in BULLETS) return true
-    if (leftAligned && DASH_BULLET.matches(text)) return true
-    val numbered = NUMBERED_LIST.matchEntire(text) ?: return false
-    val number = numbered.groupValues[1].toIntOrNull() ?: return false
+    val dash = DASH_BULLET.matches(text)
+    val numbered = NUMBERED_LIST.matches(text)
+    if (!dash && !numbered) return false
+    val first = paragraph.first().text
+    if (dash && DASH_BULLET.matches(first) && leftAligned) return true
+    if (numbered && NUMBERED_LIST.matches(first)) return true
     val lastText = paragraph.last().text
-    if (NUMBERED_LIST.matches(paragraph.first().text)) return true
-    if (endsSentence(lastText) || lastText.endsWith(":")) return true
-    return leftAligned && number == 1 && !ORDINAL_LEAD.matches(lastText)
+    return endsSentence(lastText) || lastText.endsWith(":")
 }
+
+private fun isPunctuation(line: OcrLine, word: OcrWord): Boolean =
+    line.text.substring(word.characters.first, word.characters.last + 1).none(Char::isLetterOrDigit)
 
 private fun isUnspacedScript(text: String): Boolean = text.any { c ->
     val script = Character.UnicodeScript.of(c.code)
@@ -170,12 +179,6 @@ private fun sameColor(a: Int?, b: Int?, tolerance: Int): Boolean {
 private const val INK_TOLERANCE = 48
 
 /**
- * Edge background has less antialiasing. A tinted pill such as (220, 232, 255) differs from white by 35, while
- * two rows of a dark photo scrim may differ by about 32 and must stay together.
- */
-private const val BACKGROUND_TOLERANCE = 33
-
-/**
  * A row's text color for grouping, or null when unclear: an uneven background such as a photo, or too few
  * contrasting samples. The upper quartile of the contrasting samples resists antialiasing and a stray pixel.
  */
@@ -188,24 +191,6 @@ internal fun rowInk(source: Bitmap, row: PixelRegion): Int? {
     fun contrast(color: Int) = Color.luminance(color).let { (maxOf(it, light) + 0.05f) / (minOf(it, light) + 0.05f) }
     val ink = (1..3).flatMap { r -> List(32) { sample(it, box.top + r * box.height / 4) } }.filter { contrast(it) > 3f }
     return if (ink.size < 4) null else ink.sortedBy(::contrast)[ink.size * 3 / 4]
-}
-
-/** A row's uniform edge background color for grouping, or null when uneven (such as text over a photo). */
-internal fun rowBackground(source: Bitmap, row: PixelRegion): Int? {
-    val box = row.intersection(PixelRegion(0, 0, source.width, source.height)) ?: return null
-    fun sample(i: Int, y: Int) = source.getPixel(box.left + i * box.width / 32, y)
-    val edges = List(32) { sample(it, if (it % 2 == 0) box.top else box.bottom - 1) }.sortedBy(Color::luminance)
-    val median = edges[edges.size / 2]
-    val light = Color.luminance(median)
-    if (Color.luminance(edges[edges.size / 4]) < light - 0.1f || Color.luminance(edges[edges.size * 3 / 4]) > light + 0.1f) {
-        return null
-    }
-    if (!sameColor(edges[edges.size / 4], median, BACKGROUND_TOLERANCE) ||
-        !sameColor(edges[edges.size * 3 / 4], median, BACKGROUND_TOLERANCE)
-    ) {
-        return null
-    }
-    return median
 }
 
 /**
