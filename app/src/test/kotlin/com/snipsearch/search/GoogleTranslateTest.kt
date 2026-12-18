@@ -25,6 +25,11 @@ class GoogleTranslateTest {
         val calls = JSONArray(URLDecoder.decode(body.removePrefix("f.req="), "UTF-8")).getJSONArray(0)
         assertEquals("1", calls.getJSONArray(0).getString(3))
         assertEquals("Hello. How are you?", JSONArray(calls.getJSONArray(0).getString(1)).getJSONArray(0).getString(0))
+        // Model-specific all-caps normalization stays on-device; Google receives the original block text unchanged.
+        val capsBody = String(googleTranslationBody(TranslationRequest(listOf("HASTA LUEGO", "NO HAY PROBLEMA"), "es", "en")))
+        val capsCalls = JSONArray(URLDecoder.decode(capsBody.removePrefix("f.req="), "UTF-8")).getJSONArray(0)
+        assertEquals("HASTA LUEGO", JSONArray(capsCalls.getJSONArray(0).getString(1)).getJSONArray(0).getString(0))
+        assertEquals("NO HAY PROBLEMA", JSONArray(capsCalls.getJSONArray(1).getString(1)).getJSONArray(0).getString(0))
         fun reply(index: Int, variant: String) = JSONArray()
             .put("wrb.fr").put("MkEWBc").put("""[null,[[$variant],"es",1,"en"]]""")
             .put(org.json.JSONObject.NULL).put(org.json.JSONObject.NULL).put(org.json.JSONObject.NULL).put(index.toString())

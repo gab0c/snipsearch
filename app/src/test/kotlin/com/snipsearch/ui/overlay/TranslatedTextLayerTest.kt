@@ -98,10 +98,169 @@ class TranslatedTextLayerTest {
     }
 
     @Test
-    fun samplesRowInkOnlyWhenItIsClear() {
+    fun keepsWrappedNumbersDatesAndUnitsWhileIsolatingCountersTimestampsAndHeaders() {
+        val blocks = translationBlocks(
+            listOf(
+                // German article: wrapped year at end of sentence stays with its paragraph.
+                row("Das historische Gebäude wurde im Jahr", 100, 100, 860, 140),
+                row("1897.", 100, 152, 200, 192),
+                // Wrapped year in the middle of a narrow column stays inside the sentence.
+                row("Die Brücke wurde zwischen 1894 und", 100, 260, 640, 300),
+                row("1897", 100, 312, 220, 352),
+                row("Eisenbahnverkehrsverbindungen erbaut.", 100, 364, 640, 404),
+                // Wrapped percentage and currency unit without letters stay attached.
+                row("Der Anteil stieg im Vorjahr auf genau", 100, 470, 860, 510),
+                row("45 %.", 100, 522, 210, 562),
+                row("Der neue Eintrittspreis beträgt rund", 100, 620, 860, 660),
+                row("19,99 €.", 100, 672, 250, 712),
+                // Standalone date above a headline must not merge with the headline.
+                row("12.05.2026", 100, 780, 320, 820),
+                row("Neue Bahnstrecke öffnet im Herbst", 100, 832, 820, 872),
+                // Unrelated counter after a finished sentence, left/right timestamps, and column value stay out.
+                row("Hola, ¿vienes a la fiesta esta noche?", 100, 940, 920, 980),
+                row("10:45", 820, 990, 920, 1028),
+                row("Nos vemos mañana", 100, 1080, 460, 1120),
+                row("10:45", 100, 1130, 210, 1168),
+                row("Este tema está infravalorado.", 100, 1230, 720, 1270),
+                row("42", 100, 1282, 150, 1320),
+                row("Einwohnerzahl", 100, 1380, 340, 1420),
+                row("1897", 100, 1432, 200, 1472),
+            ),
+        )
+        assertEquals(
+            listOf(
+                "Das historische Gebäude wurde im Jahr 1897.",
+                "Die Brücke wurde zwischen 1894 und 1897 Eisenbahnverkehrsverbindungen erbaut.",
+                "Der Anteil stieg im Vorjahr auf genau 45 %.",
+                "Der neue Eintrittspreis beträgt rund 19,99 €.",
+                "Neue Bahnstrecke öffnet im Herbst",
+                "Hola, ¿vienes a la fiesta esta noche?",
+                "Nos vemos mañana",
+                "Este tema está infravalorado.",
+                "Einwohnerzahl",
+            ),
+            blocks.map { it.text },
+        )
+        assertEquals(PixelRegion(100, 100, 860, 192), blocks.first().bounds)
+        assertEquals(2, blocks.first().lines.size)
+    }
+
+    @Test
+    fun keepsHeadingsKickersPillsAndControlsApartFromParagraphs() {
+        val pill = Color.rgb(220, 232, 255)
+        val blocks = translationBlocks(
+            listOf(
+                // All-caps kicker directly above a same-height mixed-case headline.
+                row("LOCAL NEWS", 100, 100, 380, 140),
+                row("Bridge reopens today", 100, 152, 460, 192),
+                // One-word mixed-case label directly above a capitalized headline.
+                row("Wirtschaft", 100, 260, 300, 300),
+                row("Brücke öffnet bald", 100, 312, 380, 352),
+                // Smaller label above larger headline, and larger headline above smaller body.
+                row("Kultur & Gesellschaft", 100, 420, 460, 450),
+                row("Neue Ausstellung im Museum", 100, 462, 620, 506),
+                row("Das alte Gebäude am Fluss wurde umfassend saniert", 100, 520, 920, 554),
+                row("und öffnet im kommenden Monat seine Türen.", 100, 562, 820, 596),
+                // Same-ink button below a full-width two-line paragraph, separated by a larger gap.
+                row("Este tema está infravalorado y merece mucha más", 100, 660, 920, 700),
+                row("atención por parte de toda la comunidad entera", 100, 706, 920, 746),
+                row("Translate to English", 100, 774, 460, 814),
+                // Right-aligned control under an LTR paragraph stays separate.
+                row("Der Zug fährt pünktlich um acht Uhr am Morgen", 100, 880, 920, 920),
+                row("Details", 780, 928, 920, 968),
+                // Pill label on a different background stays out of the headline below it.
+                row("Breaking update", 100, 1040, 420, 1080),
+                row("Storm reaches coast", 100, 1092, 460, 1132),
+            ),
+            background = { if (it.top == 1040) pill else Color.WHITE },
+        )
+        assertEquals(
+            listOf(
+                "LOCAL NEWS",
+                "Bridge reopens today",
+                "Wirtschaft",
+                "Brücke öffnet bald",
+                "Kultur & Gesellschaft",
+                "Neue Ausstellung im Museum",
+                "Das alte Gebäude am Fluss wurde umfassend saniert und öffnet im kommenden Monat seine Türen.",
+                "Este tema está infravalorado y merece mucha más atención por parte de toda la comunidad entera",
+                "Translate to English",
+                "Der Zug fährt pünktlich um acht Uhr am Morgen",
+                "Details",
+                "Breaking update",
+                "Storm reaches coast",
+            ),
+            blocks.map { it.text },
+        )
+    }
+
+    @Test
+    fun preservesPhrasebookNegationAcrossThinDashAndRaggedHangingIndent() {
+        // A thin en-dash box (6 px tall on a 50 px line) must not split the line before "NO",
+        // and a hanging continuation wider than line 1 must still join so negation stays intact.
+        val phraseLine = OcrLine(
+            "• 没关系 (MÉI GUĀN XI) – NO",
+            listOf(
+                OcrWord(0..0, PixelRegion(130, 320, 146, 336)),
+                OcrWord(2..4, PixelRegion(160, 300, 310, 350)),
+                OcrWord(6..9, PixelRegion(325, 300, 430, 350)),
+                OcrWord(11..14, PixelRegion(445, 300, 560, 350)),
+                OcrWord(16..18, PixelRegion(575, 300, 645, 350)),
+                OcrWord(20..20, PixelRegion(660, 322, 686, 328)),
+                OcrWord(22..23, PixelRegion(704, 300, 810, 350)),
+            ),
+        )
+        val continuation = row("HAY PROBLEMA, DE VERDAD", 182, 366, 880, 416)
+        // Real OCR boxes on a CJK + tone-mark line are ~30% taller than plain Latin caps on its hanging wrap.
+        val tallMixedLine = row("·没关系(MÉI GUĀN XI) - NO HAY", 130, 1020, 930, 1090)
+        val plainHangingWrap = row("PROBLEMA", 190, 1104, 460, 1152)
+        // Numbered and dashed list items stay distinct, while a wrapped German date stays inside its sentence.
+        val blocks = translationBlocks(
+            listOf(
+                phraseLine,
+                continuation,
+                row("1. Öffnen Sie die Einstellungen auf Ihrem Gerät", 100, 500, 880, 540),
+                row("und wählen Sie eine Sprache", 160, 552, 680, 592),
+                row("2. Laden Sie das Paket herunter", 100, 604, 720, 644),
+                row("- Erster Punkt in dieser Liste", 100, 720, 700, 760),
+                row("- Zweiter Punkt in dieser Liste", 100, 772, 720, 812),
+                row("Die Eröffnung fand feierlich am", 100, 880, 820, 920),
+                row("12. Mai 1897 statt.", 100, 932, 460, 972),
+                tallMixedLine,
+                plainHangingWrap,
+            ),
+        )
+        assertEquals(
+            listOf(
+                "• 没关系 (MÉI GUĀN XI) – NO HAY PROBLEMA, DE VERDAD",
+                "1. Öffnen Sie die Einstellungen auf Ihrem Gerät und wählen Sie eine Sprache",
+                "2. Laden Sie das Paket herunter",
+                "- Erster Punkt in dieser Liste",
+                "- Zweiter Punkt in dieser Liste",
+                "Die Eröffnung fand feierlich am 12. Mai 1897 statt.",
+                "·没关系(MÉI GUĀN XI) - NO HAY PROBLEMA",
+            ),
+            blocks.map { it.text },
+        )
+    }
+
+    @Test
+    fun joinsRightAlignedRtlParagraphs() {
+        val blocks = translationBlocks(
+            listOf(
+                row("مرحبا بكم في هذا المكان الجميل جدا", 180, 100, 920, 140),
+                row("اليوم في المدينة", 520, 152, 920, 192),
+            ),
+        )
+        assertEquals(listOf("مرحبا بكم في هذا المكان الجميل جدا اليوم في المدينة"), blocks.map { it.text })
+    }
+
+    @Test
+    fun samplesRowInkAndBackgroundOnlyWhenUniform() {
         val white = Color.rgb(241, 241, 241)
         val grey = Color.rgb(170, 170, 170)
-        val bitmap = Bitmap.createBitmap(320, 120, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(33, 33, 33)) }
+        val darkBg = Color.rgb(33, 33, 33)
+        val bitmap = Bitmap.createBitmap(320, 120, Bitmap.Config.ARGB_8888).apply { eraseColor(darkBg) }
         for (x in 0 until 320 step 4) for (y in 8..32) {
             bitmap.setPixel(x, y, white)
             bitmap.setPixel(x, y + 40, grey)
@@ -114,13 +273,23 @@ class TranslatedTextLayerTest {
         assertEquals(white, rowInk(bitmap, PixelRegion(0, 0, 320, 40)))
         assertEquals(grey, rowInk(bitmap, PixelRegion(0, 40, 320, 80)))
         assertNull(rowInk(bitmap, PixelRegion(0, 80, 320, 120)))
+        assertEquals(darkBg, rowBackground(bitmap, PixelRegion(0, 0, 320, 40)))
+        assertNull(rowBackground(bitmap, PixelRegion(0, 80, 320, 120)))
     }
 
     /** One OCR line whose words share its width by length, a character's width apart. */
     private fun row(text: String, left: Int, top: Int, right: Int, bottom: Int): OcrLine {
-        val unit = (right - left) / text.length
+        val width = right - left
         val words = Regex("\\S+").findAll(text).map { match ->
-            OcrWord(match.range, PixelRegion(left + match.range.first * unit, top, left + (match.range.last + 1) * unit, bottom))
+            OcrWord(
+                match.range,
+                PixelRegion(
+                    left + match.range.first * width / text.length,
+                    top,
+                    left + (match.range.last + 1) * width / text.length,
+                    bottom,
+                ),
+            )
         }.toList()
         return OcrLine(text, words)
     }
@@ -222,5 +391,33 @@ class TranslatedTextLayerTest {
         val merged = withTranslatedText(base, labels) { it }
         assertEquals(listOf("09:00", "Reunión", "matutina", "15"), merged.words.map { merged.blocks[it.block].text.substring(it.characters) })
         assertEquals("09:00\nReunión matutina\n15", selectedText(merged.blocks, merged.words, merged.words.indices))
+    }
+
+    @Test
+    fun wrappedYearBlockTranslationReplacesBothLinesAndPreservesSurroundingText() {
+        val bitmap = Bitmap.createBitmap(960, 260, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+        val line1 = row("Das historische Gebäude wurde im Jahr", 100, 40, 860, 80)
+        val line2 = row("1897.", 100, 92, 200, 132)
+        val outside = row("10:45", 100, 190, 210, 228)
+        val blocks = translationBlocks(listOf(line1, line2, outside))
+        assertEquals(listOf("Das historische Gebäude wurde im Jahr 1897."), blocks.map { it.text })
+
+        val labels = translatedLabels(bitmap, blocks, listOf("The historic building was built in 1897."))
+        assertEquals(1, labels.size)
+        val base = ResolvedTextOptions(
+            listOf(
+                AssistTextBlock(line1.text, line1.bounds),
+                AssistTextBlock(line2.text, line2.bounds),
+                AssistTextBlock(outside.text, outside.bounds),
+            ),
+            line1.words.map { SelectableWord(0, it.characters, it.bounds, false) } +
+                line2.words.map { SelectableWord(1, it.characters, it.bounds, false) } +
+                outside.words.map { SelectableWord(2, it.characters, it.bounds, false) },
+        )
+        val merged = withTranslatedText(base, labels) { it }
+        assertEquals(
+            "The historic building was built in 1897.\n10:45",
+            selectedText(merged.blocks, merged.words, merged.words.indices),
+        )
     }
 }

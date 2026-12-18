@@ -14,7 +14,19 @@ internal object SentenceSplitter {
     private const val CLOSERS = "\"'”’“‘»«)]}」』）】"  // after a terminator, German „…“ and French «…» quotes close too
     private val ABBREVIATIONS = setOf(
         "mr", "mrs", "ms", "dr", "prof", "st", "vs", "etc", "e.g", "i.e", "no", "jr", "sr", "inc", "ltd", "co",
-        "z.b", "bzw", "usw", "ca", "nr", "hr", "fr", "ggf", "u.a", "d.h", "s", "vgl", "p", "pp", "fig", "approx",
+        "z.b", "bzw", "usw", "u.s.w", "ca", "nr", "hr", "fr", "ggf", "u.a", "d.h", "s", "vgl", "p", "pp", "fig", "approx",
+        "art", "abs", "mio", "mrd", "geb", "abb", "tab", "jh", "bd", "str", "tel", "inkl", "zzgl", "evtl",
+        "mind", "max", "min", "std", "sek", "mme", "mlle", "sra", "srta", "dott", "sig", "vol", "ed", "dept", "est",
+        "jan", "feb", "mär", "apr", "jun", "jul", "aug", "sep", "sept", "okt", "nov", "dez", "oct", "dec",
+    )
+    private val ORDINAL_MONTHS_OR_UNITS = setOf(
+        "januar", "februar", "märz", "april", "mai", "juni", "juli", "august", "september", "oktober", "november", "dezember",
+        "jan", "feb", "mär", "apr", "jun", "jul", "aug", "sep", "sept", "okt", "nov", "dez",
+        "jahrhundert", "jahrhunderts", "jh", "platz", "weltkrieg", "weltkriegs", "stock", "etage", "klasse",
+    )
+    private val ORDINAL_PRECEDERS = setOf(
+        "am", "im", "vom", "zum", "zur", "den", "dem", "der", "die", "das", "des",
+        "ein", "eine", "einem", "einen", "einer", "seit", "bis", "ab", "um",
     )
 
     fun split(text: String): List<String> {
@@ -33,7 +45,11 @@ internal object SentenceSplitter {
                 if (j < text.length && text[j].isWhitespace()) {
                     var k = j
                     while (k < text.length && text[k].isWhitespace()) k++
-                    if (k < text.length && canStartSentence(text[k]) && !(c == '.' && isAbbreviation(text, start, i))) end = j
+                    if (k < text.length && canStartSentence(text[k]) &&
+                        !(c == '.' && (isAbbreviation(text, start, i) || isOrdinalOrListNumber(text, start, i, k)))
+                    ) {
+                        end = j
+                    }
                 }
             }
             if (end > 0) {
@@ -56,6 +72,228 @@ internal object SentenceSplitter {
         while (w > sentenceStart && !text[w - 1].isWhitespace()) w--
         val word = text.substring(w, period).trimStart('(', '"', '\'', '“', '«').lowercase(Locale.ROOT)
         return word.length == 1 && word[0].isLetter() || word in ABBREVIATIONS
+    }
+
+    /**
+     * Keeps European ordinals and dates ("Am 12. Mai 1897", "Im 19. Jahrhundert") and numbered list prefixes
+     * ("1. Öffnen Sie...") inside their sentence, while still splitting after years ("1897. Danach") or
+     * when another number starts the next sentence ("Version 2. 3 changes").
+     */
+    private fun isOrdinalOrListNumber(text: String, sentenceStart: Int, period: Int, nextStart: Int): Boolean {
+        if (!text[nextStart].isLetter()) return false
+        var w = period
+        while (w > sentenceStart && !text[w - 1].isWhitespace()) w--
+        val raw = text.substring(w, period)
+        if (raw.length !in 1..2 || !raw.all { it in '0'..'9' }) return false
+        val prefix = text.substring(sentenceStart, w).trim()
+        if (prefix.isEmpty() || prefix.all { it in "•·◦▪‣●○■-–—*" }) return true
+        var nextEnd = nextStart
+        while (nextEnd < text.length && text[nextEnd].isLetter()) nextEnd++
+        val nextWord = text.substring(nextStart, nextEnd).lowercase(Locale.ROOT)
+        if (nextWord in ORDINAL_MONTHS_OR_UNITS) return true
+        val prevWord = prefix.substringAfterLast(' ').trimStart('(', '"', '\'', '“', '«').lowercase(Locale.ROOT)
+        return prevWord in ORDINAL_PRECEDERS
+    }
+}
+
+/**
+ * Conservative, locale-aware casing normalization applied only to on-device Mozilla translation input.
+ *
+ * Mozilla Marian models degrade sharply on all-caps phrases and UI strings across cased European scripts
+ * (for example Spanish "HASTA LUEGO" -> "SO FAR", German "DU FEHLST MIR." -> "YOU MISS ME.", Italian
+ * "AGGIUNGI SEGNALIBRO" -> "ADDBOOK REPORT", Russian "ДО ВСТРЕЧИ" -> "BEFORE THE MEETING"). Normalizing
+ * multi-word all-caps phrases to sentence case recovers near-normal-case accuracy while preserving
+ * single-word labels, acronyms, identifiers, URLs, abbreviations, mixed-case text, and scripts without case.
+ */
+internal object UppercaseNormalizer {
+    private val COMMON_ACRONYMS = setOf(
+        "API", "URL", "URI", "UI", "UX", "IP", "UUID", "SSID", "WIFI", "WI-FI", "JSON", "YAML", "ASCII", "UTF", "ISO",
+        "USB", "UDP", "CPU", "GPU", "APK", "OCR", "HDMI", "AES", "SHA", "RSA",
+        "NATO", "NASA", "UNESCO", "AOSP", "UEFI", "BIOS", "LTE", "VOIP", "CDN", "ISP", "OEM", "FAQ",
+        "EUR", "USD", "GBP", "JPY", "CHF", "CAD", "AUD", "IMEI", "SIM", "PIN", "RAM", "ROM", "LED", "OLED",
+        "JPEG", "WEBP", "AVIF", "HEIC", "AAC", "FLAC", "OGG", "OPUS", "GZIP", "MIME", "CORS", "AJAX", "REST",
+        "SOAP", "OIDC", "SAML", "OAUTH", "IMAP", "LDAP", "RAID", "SATA", "PCI", "PCIE", "MAC", "LAN", "WAN",
+        "WLAN", "NAT", "OTA", "EULA", "GDPR", "CCPA", "USA", "UK", "EU",
+    )
+    private val TITLE_ABBREVIATIONS = setOf(
+        "MR", "MRS", "MS", "DR", "PROF", "ST", "SR", "SRA", "SRTA", "JR", "MME", "MLLE", "DOTT", "SIG",
+    )
+    private const val VOWELS =
+        "AEIOUYÀÁÂÃÄÅÆÈÉÊËÌÍÎÏÒÓÔÕÖØÙÚÛÜÝĀĂĄĒĔĖĘĚĪĬĮİŌŎŐŒŪŬŮŰŲŸАЕЁИОУЫЭЮЯЄІЇΑΕΗΙΟΥΩΆΈΉΊΌΎΏ"
+
+    fun normalize(text: String, sourceLanguage: String): String {
+        if (text.none(Char::isUpperCase) || text.any(Char::isLowerCase)) return text
+        val lang = sourceLanguage.substringBefore('-').lowercase(Locale.ROOT)
+        val out = StringBuilder(text.length)
+        var start = 0
+        var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            val clauseBreak = when {
+                (c == '–' || c == '—') && i > 0 && (text[i - 1].isWhitespace() || text[i - 1] in ")]}」』）】") -> true
+                c == '-' && i > 0 && i + 1 < text.length &&
+                    (text[i - 1].isWhitespace() || text[i - 1] in ")]}」』）】") &&
+                    text[i + 1].isWhitespace() -> true
+                else -> false
+            }
+            if (clauseBreak) {
+                out.append(normalizeClause(text.substring(start, i), lang))
+                out.append(c)
+                start = i + 1
+            }
+            i++
+        }
+        out.append(normalizeClause(text.substring(start), lang))
+        return out.toString()
+    }
+
+    private fun normalizeClause(clause: String, lang: String): String {
+        if (clause.none(Char::isUpperCase) || clause.any(Char::isLowerCase)) return clause
+        if (containsUncasedWordScript(clause)) return clause
+        var proseWords = 0
+        var casedLetters = 0
+        var maxProseLen = 0
+        var idx = 0
+        while (idx < clause.length) {
+            while (idx < clause.length && clause[idx].isWhitespace()) idx++
+            if (idx >= clause.length) break
+            var end = idx
+            while (end < clause.length && !clause[end].isWhitespace()) end++
+            val raw = clause.substring(idx, end)
+            idx = end
+            val core = stripOuterPunctuation(raw)
+            if (core.isEmpty() || isCodeOrIdentifier(core) || isProtectedWholeToken(core, raw, lang)) continue
+            var anyProsePart = false
+            for (part in core.split('-', '\'', '’')) {
+                if (part.isEmpty() || !part.all(Char::isLetter)) continue
+                if (isProtectedAcronym(part, lang)) continue
+                anyProsePart = true
+                casedLetters += part.length
+                if (part.length > maxProseLen) maxProseLen = part.length
+            }
+            if (anyProsePart) proseWords++
+        }
+        // Require at least two ordinary prose words so single words, acronyms, codes and initials stay untouched.
+        if (proseWords < 2 || casedLetters < 4 || maxProseLen < 3) return clause
+
+        val locale = Locale.forLanguageTag(lang)
+        val out = StringBuilder(clause.length)
+        var capitalizeNext = true
+        idx = 0
+        while (idx < clause.length) {
+            if (clause[idx].isWhitespace()) {
+                out.append(clause[idx++])
+                continue
+            }
+            var end = idx
+            while (end < clause.length && !clause[end].isWhitespace()) end++
+            val raw = clause.substring(idx, end)
+            idx = end
+            val core = stripOuterPunctuation(raw)
+            if (core.isEmpty() || isCodeOrIdentifier(core) || isProtectedCompoundToken(core, lang)) {
+                out.append(raw)
+                capitalizeNext = raw.lastOrNull()?.let { it in ".!?" } == true
+                continue
+            }
+            var j = 0
+            while (j < raw.length) {
+                if (!raw[j].isLetter()) {
+                    val ch = raw[j++]
+                    out.append(ch)
+                    if (ch in ".!?") capitalizeNext = true
+                    continue
+                }
+                var k = j
+                while (k < raw.length && raw[k].isLetter()) k++
+                val sub = raw.substring(j, k)
+                val keepEnglishI = lang == "en" && sub == "I" &&
+                    (j == 0 || !raw[j - 1].isLetter()) &&
+                    (k == raw.length || raw[k] == '\'' || raw[k] == '’' || !raw[k].isLetter())
+                j = k
+                if (keepEnglishI || isProtectedAcronym(sub, lang)) {
+                    out.append(sub)
+                    capitalizeNext = false
+                } else {
+                    val lowered = sub.lowercase(locale)
+                    if (capitalizeNext) {
+                        val firstLen = Character.charCount(lowered.codePointAt(0))
+                        out.append(lowered.substring(0, firstLen).uppercase(locale)).append(lowered.substring(firstLen))
+                        capitalizeNext = false
+                    } else {
+                        out.append(lowered)
+                    }
+                }
+            }
+        }
+        return out.toString()
+    }
+
+    private fun containsUncasedWordScript(text: String): Boolean {
+        var i = 0
+        while (i < text.length) {
+            val cp = text.codePointAt(i)
+            when (Character.UnicodeScript.of(cp)) {
+                Character.UnicodeScript.HAN,
+                Character.UnicodeScript.HIRAGANA,
+                Character.UnicodeScript.KATAKANA,
+                Character.UnicodeScript.HANGUL,
+                Character.UnicodeScript.ARABIC,
+                Character.UnicodeScript.HEBREW,
+                Character.UnicodeScript.THAI,
+                Character.UnicodeScript.DEVANAGARI,
+                -> return true
+                else -> Unit
+            }
+            i += Character.charCount(cp)
+        }
+        return false
+    }
+
+    private fun stripOuterPunctuation(token: String): String {
+        var a = 0
+        var b = token.length
+        while (a < b && !token[a].isLetterOrDigit()) a++
+        while (b > a && !token[b - 1].isLetterOrDigit()) b--
+        return token.substring(a, b)
+    }
+
+    private fun isCodeOrIdentifier(token: String): Boolean {
+        if ("://" in token || '@' in token || '/' in token || '\\' in token || '_' in token || '=' in token || '#' in token) {
+            return true
+        }
+        var hasLetter = false
+        var hasDigit = false
+        for (c in token) {
+            if (c.isLetter()) hasLetter = true else if (c.isDigit()) hasDigit = true
+        }
+        if (hasLetter && hasDigit) return true
+        val dot = token.indexOf('.')
+        return dot in 1 until token.lastIndex && token[dot - 1].isLetterOrDigit() && token[dot + 1].isLetterOrDigit()
+    }
+
+    private fun isProtectedWholeToken(core: String, raw: String, lang: String): Boolean {
+        if (isProtectedCompoundToken(core, lang)) return true
+        // Exclude abbreviated titles ("DR.") and single-letter initials ("J.") from the prose word count.
+        if (raw.endsWith('.') && (core.length == 1 || core in TITLE_ABBREVIATIONS)) return true
+        return false
+    }
+
+    private fun isProtectedCompoundToken(core: String, lang: String): Boolean {
+        if (core in COMMON_ACRONYMS) return true
+        if ('-' !in core) return false
+        val parts = core.split('-')
+        return parts.size == 2 && isProtectedAcronym(parts[0], lang) && parts[1].length == 1 && parts[1][0].isLetter()
+    }
+
+    private fun isProtectedAcronym(token: String, lang: String): Boolean {
+        if (token.length < 2) return false
+        if (token in COMMON_ACRONYMS) return true
+        if (token == "IA" && lang in setOf("es", "fr", "it", "pt", "ca")) return true
+        if (token == "KI" && lang == "de") return true
+        if (token == "ИИ" && lang in setOf("ru", "uk", "bg")) return true
+        if (token == "AI" && lang != "it") return true
+        // Consonant-only 2..5 letter tokens (such as DNS, VPN, HTTP, PDF, USB, CPU, РФ, СМС).
+        return token.length in 2..5 && token.all(Char::isLetter) && token.none { it in VOWELS }
     }
 }
 
