@@ -212,6 +212,29 @@ class TranslatedTextLayerTest {
             ),
         )
         assertEquals(listOf("Do not proceed •", "Restart"), translationBlocks(listOf(bullet)).map { it.text })
+        val trailing = OcrLine(
+            "Ne pas redémarrer • Redémarrer",
+            listOf(
+                OcrWord(0..1, PixelRegion(100, 100, 140, 140)),
+                OcrWord(3..5, PixelRegion(150, 100, 210, 140)),
+                OcrWord(7..16, PixelRegion(220, 100, 400, 140)),
+                OcrWord(18..18, PixelRegion(412, 117, 418, 123)),
+                OcrWord(20..29, PixelRegion(436, 100, 616, 140)),
+            ),
+        )
+        assertEquals(listOf("Ne pas redémarrer •", "Redémarrer"), translationBlocks(listOf(trailing)).map { it.text })
+    }
+
+    @Test
+    fun aNumberBadgeBetweenTwoLinesStaysOutOfTheWarning() {
+        val blocks = translationBlocks(
+            listOf(
+                row("Ne réinitialisez surtout pas", 100, 100, 480, 140),
+                row("2.", 440, 140, 480, 168),
+                row("le téléphone avant la sauvegarde.", 100, 168, 500, 208),
+            ),
+        )
+        assertEquals(listOf("Ne réinitialisez surtout pas le téléphone avant la sauvegarde."), blocks.map { it.text })
     }
 
     @Test

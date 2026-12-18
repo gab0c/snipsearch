@@ -41,12 +41,13 @@ internal fun translationBlocks(lines: List<OcrLine>, ink: (PixelRegion) -> Int? 
         val words = line.words
         var start = 0
         for (i in words.indices) {
-            // The detector can return two widely separated labels as a single row, in either direction. A thin dash
-            // or bullet measures the gap after it by the next word's height, up to word spacing, so "–" never splits
-            // "XI) – NO" in two but a bullet still ends a row before a separate button.
+            // The detector can return two widely separated labels as a single row, in either direction. A thin dash,
+            // or a bullet that starts the row, measures the gap after it by the next word's height, up to word
+            // spacing, so "XI) – NO" stays one phrase while a trailing bullet still ends a row before a button.
             val here = words[i].bounds
             val next = words.getOrNull(i + 1)?.bounds
-            val limit = if (next != null && isPunctuation(line, words[i])) {
+            val thin = isPunctuation(line, words[i]) && (i == start || isDash(line, words[i]))
+            val limit = if (next != null && thin) {
                 maxOf(2 * here.height, next.height * 3 / 5)
             } else {
                 2 * here.height
@@ -109,9 +110,9 @@ private fun canWrap(paragraph: List<Row>, row: Row): Boolean {
         sameColor(last.ink, row.ink, INK_TOLERANCE)
     if (!wraps) return false
     if (!row.hasLetters) {
-        // A number row only ends a wrapped sentence ("1897.", "45 %.", "18:30."). A counter ("Recent comments" /
-        // "42") or a bare time stays apart, untranslated in place.
-        if (!endsWithTerminator(row.text)) return false
+        // A number row only ends a wrapped sentence ("1897.", "45 %.", "18:30."), starting at the line's left edge.
+        // A counter ("Recent comments" / "42"), a badge or a bare time stays apart, untranslated in place.
+        if (!endsWithTerminator(row.text) || abs(previous.left - next.left) > height / 2) return false
         if (paragraph.none { it.hasLetters }) return false
         if (endsSentence(last.text)) return false
         if (last.wordCount < 2 && paragraph.size == 1 && !isUnspacedScript(last.text)) return false
@@ -127,6 +128,9 @@ private fun isWrappedNumberOrUnitChar(c: Char) = c.isDigit() || c in "%‰€$£
 
 private fun isPunctuation(line: OcrLine, word: OcrWord): Boolean =
     line.text.substring(word.characters.first, word.characters.last + 1).none(Char::isLetterOrDigit)
+
+private fun isDash(line: OcrLine, word: OcrWord): Boolean =
+    line.text.substring(word.characters.first, word.characters.last + 1).all { it in "-–—" }
 
 private fun isUnspacedScript(text: String): Boolean = text.any { c ->
     val script = Character.UnicodeScript.of(c.code)
