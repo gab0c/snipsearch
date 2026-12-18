@@ -1,0 +1,117 @@
+package com.snipsearch.ui.overlay
+
+import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.snipsearch.R
+import com.snipsearch.search.ScreenTranslator
+import com.snipsearch.search.TranslationProvider
+import com.snipsearch.search.TranslationRequest
+import com.snipsearch.search.TranslationResult
+import com.snipsearch.search.UploadNetworkCheck
+import com.snipsearch.storage.TranslationStore
+import kotlinx.coroutines.CoroutineScope
+
+/** Screen words and replies belong to one composition. Only the target and consent survive a dismissal. */
+internal class ScreenTranslation(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    private val provider: TranslationProvider,
+    private val online: () -> Boolean = { UploadNetworkCheck.hasInternetCapability(context) },
+) {
+    private val store = TranslationStore(context)
+    val name = provider.name
+    val remote = provider.remote
+    private var translator: ScreenTranslator? = null
+    var blocks by mutableStateOf<List<TranslationBlock>?>(null)
+        private set
+    var source by mutableStateOf("auto")
+        private set
+    var target by mutableStateOf(store.target)
+        private set
+    var loading by mutableStateOf(false)
+        private set
+    var result by mutableStateOf<TranslationResult?>(null)
+        private set
+    var message by mutableStateOf<Int?>(null)
+        private set
+    /** Over a translated screen, a tap away from text moves the bar between the bottom and the top. */
+    var controlsAtTop by mutableStateOf(false)
+        private set
+    val success get() = result as? TranslationResult.Success
+    val isOpen get() = blocks != null
+
+    /** A local provider, or a remote one the user already confirmed, translates right away. */
+    fun open(lines: List<TranslationBlock>) {
+        blocks = lines
+        if (lines.isEmpty()) message = R.string.translate_empty
+        else if (!provider.remote || store.confirmed(provider.id)) submit()
+    }
+
+    /**
+     * A language change cancels any request in flight. It translates again only for a local provider or
+     * a remote one the user already confirmed; it never authorizes a remote provider by itself.
+     */
+    fun languages(from: String, to: String) {
+        if (from == source && to == target) return
+        reset()
+        source = from
+        target = to
+        if (!blocks.isNullOrEmpty() && (!provider.remote || store.confirmed(provider.id))) submit()
+    }
+
+    fun moveControls() {
+        controlsAtTop = !controlsAtTop
+    }
+
+    fun submit() {
+        val paragraphs = blocks ?: return
+        if (loading || paragraphs.isEmpty()) return
+        val request = TranslationRequest(paragraphs.map { it.text }, source, target)
+        val problem = when {
+            source == target -> R.string.translate_same
+            !request.isValid() -> R.string.translate_limit
+            provider.remote && !online() -> R.string.translate_offline
+            else -> null
+        }
+        if (problem != null) {
+            // Drop any earlier reply or provider page so the message is what the user sees.
+            reset()
+            message = problem
+            return
+        }
+        store.target = target
+        if (provider.remote) store.confirm(provider.id)
+        loading = true
+        result = null
+        try {
+            val client = translator ?: provider.create(context, scope).also { translator = it }
+            // A closed translator's late reply must not replace a newer one.
+            client.submit(request) { if (translator === client) finish(it) }
+        } catch (_: RuntimeException) {
+            finish(TranslationResult.Failed)
+        }
+    }
+
+    private fun finish(reply: TranslationResult) {
+        loading = false
+        result = reply
+        message = if (reply == TranslationResult.Failed) R.string.translate_failed else null
+    }
+
+    private fun reset() {
+        translator?.close()
+        translator = null
+        loading = false
+        result = null
+        message = null
+    }
+
+    fun close() {
+        reset()
+        blocks = null
+        source = "auto"
+        controlsAtTop = false
+    }
+}

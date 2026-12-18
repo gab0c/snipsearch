@@ -1,0 +1,346 @@
+package com.snipsearch.ui.overlay
+
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.icu.text.BreakIterator
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.core.graphics.withSave
+import com.snipsearch.extraction.AssistTextBlock
+import com.snipsearch.extraction.OcrLine
+import com.snipsearch.extraction.PixelRegion
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
+
+internal data class TranslationBlock(
+    val text: String,
+    val bounds: PixelRegion,
+    val lines: List<PixelRegion> = listOf(bounds),
+)
+
+/**
+ * Send wrapped sentences together. Keep independent columns and controls in their own boxes. [ink] gives a
+ * row's text color, when known, so a label never joins text of another color, such as a grey button or byline.
+ */
+internal fun translationBlocks(lines: List<OcrLine>, ink: (PixelRegion) -> Int? = { null }): List<TranslationBlock> {
+    val paragraphs = mutableListOf<MutableList<Row>>()
+    for (line in lines.sortedBy { it.words.firstOrNull()?.bounds?.top }) {
+        val words = line.words
+        var start = 0
+        for (i in words.indices) {
+            // The detector can return two widely separated labels as a single row, in either direction.
+            val here = words[i].bounds
+            val next = words.getOrNull(i + 1)?.bounds
+            if (next != null && maxOf(next.left - here.right, here.left - next.right) < 2 * here.height) continue
+            val text = line.text.substring(words[start].characters.first, words[i].characters.last + 1).trim()
+            val bounds = words.subList(start, i + 1).map { it.bounds }.reduce(::union)
+            val first = words[start].bounds
+            start = i + 1
+            if (bounds.width <= 0 || bounds.height <= 0 || text.none(Char::isLetter)) continue
+            val row = Row(text, bounds, first.width, ink(bounds))
+            val paragraph = paragraphs.lastOrNull { canWrap(it, row) }
+            if (paragraph == null) paragraphs.add(mutableListOf(row)) else paragraph.add(row)
+        }
+    }
+    return paragraphs.map { rows ->
+        val boxes = rows.map { it.bounds }
+        TranslationBlock(rows.joinToString(" ") { it.text }, boxes.reduce(::union), boxes)
+    }
+}
+
+private class Row(val text: String, val bounds: PixelRegion, val firstWord: Int, val ink: Int?)
+
+private fun union(a: PixelRegion, b: PixelRegion) = PixelRegion(
+    minOf(a.left, b.left), minOf(a.top, b.top), maxOf(a.right, b.right), maxOf(a.bottom, b.bottom),
+)
+
+private fun canWrap(paragraph: List<Row>, row: Row): Boolean {
+    val previous = paragraph.last().bounds
+    val next = row.bounds
+    val height = maxOf(previous.height, next.height)
+    val gap = next.top - previous.bottom
+    val margin = maxOf(next.right, paragraph.maxOf { it.bounds.right })
+    // A list item's second line may hang under its text instead of its bullet.
+    val hanging = paragraph.size == 1 && paragraph.first().text.first() in BULLETS && next.left - previous.left in 0..2 * height
+    return abs(previous.height - next.height) <= height / 3 &&
+        gap in -height / 6..height * 3 / 4 &&
+        previous.width >= maxOf(4 * height, next.width * 2 / 3) &&
+        // A line wraps only when the next word didn't fit, so one ending well short of the margin ends its paragraph.
+        previous.right + row.firstWord + height >= margin &&
+        (minOf(abs(previous.left - next.left), abs(previous.right - next.right)) <= height / 2 || hanging) &&
+        row.text.first() !in BULLETS &&
+        sameInk(paragraph.last().ink, row.ink)
+}
+
+private const val BULLETS = "•·◦▪‣●○■"
+
+private fun sameInk(a: Int?, b: Int?): Boolean {
+    if (a == null || b == null) return true
+    return abs(Color.red(a) - Color.red(b)) <= INK_TOLERANCE && abs(Color.green(a) - Color.green(b)) <= INK_TOLERANCE &&
+        abs(Color.blue(a) - Color.blue(b)) <= INK_TOLERANCE
+}
+
+/** Antialiasing moves sampled ink a little; YouTube's grey (170) and white (241) text differ by 71. */
+private const val INK_TOLERANCE = 48
+
+/**
+ * A row's text color for grouping, or null when unclear: an uneven background such as a photo, or too few
+ * contrasting samples. The upper quartile of the contrasting samples resists antialiasing and a stray pixel.
+ */
+internal fun rowInk(source: Bitmap, row: PixelRegion): Int? {
+    val box = row.intersection(PixelRegion(0, 0, source.width, source.height)) ?: return null
+    fun sample(i: Int, y: Int) = source.getPixel(box.left + i * box.width / 32, y)
+    val edges = List(32) { sample(it, if (it % 2 == 0) box.top else box.bottom - 1) }.map(Color::luminance).sorted()
+    val light = edges[edges.size / 2]
+    if (edges[edges.size / 4] < light - 0.1f || edges[edges.size * 3 / 4] > light + 0.1f) return null
+    fun contrast(color: Int) = Color.luminance(color).let { (maxOf(it, light) + 0.05f) / (minOf(it, light) + 0.05f) }
+    val ink = (1..3).flatMap { r -> List(32) { sample(it, box.top + r * box.height / 4) } }.filter { contrast(it) > 3f }
+    return if (ink.size < 4) null else ink.sortedBy(::contrast)[ink.size * 3 / 4]
+}
+
+/**
+ * Each translated paragraph with its sampled colors and fitted layout. [TranslatedTextLayer] draws
+ * them, and [withTranslatedText] makes the same words selectable. Blank or unchanged replies get no
+ * label, so the original pixels and their OCR words stay in place.
+ */
+internal fun translatedLabels(
+    bitmap: Bitmap,
+    blocks: List<TranslationBlock>,
+    translations: List<String>,
+): List<TranslatedLabel> {
+    if (bitmap.isRecycled || blocks.size != translations.size) return emptyList()
+    // Sample on the session thread so teardown cannot recycle the source while it is being read.
+    val colors = bitmap.withSoftwarePixels { source ->
+        blocks.map { sampleColors(source, it.lines.first()) }
+    } ?: return emptyList()
+    return blocks.mapIndexedNotNull { index, block ->
+        val text = translations[index]
+        if (text.isBlank() || text == block.text) return@mapIndexedNotNull null
+        val (background, foreground) = colors[index]
+        TranslatedLabel(block, background, fitTranslation(block, text, foreground))
+    }
+}
+
+@Composable
+internal fun TranslatedTextLayer(
+    viewport: CropViewport,
+    labels: List<TranslatedLabel>,
+    description: String,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier.fillMaxSize().semantics { contentDescription = description }) {
+        drawContext.canvas.nativeCanvas.withSave {
+            translate(viewport.offset.x, viewport.offset.y)
+            scale(viewport.scale, viewport.scale)
+            val paint = Paint()
+            for (label in labels) {
+                val block = label.block
+                // Only cover line strips, leaving the rest of the app, including inline icons, visible.
+                paint.color = label.background
+                for (line in block.lines) {
+                    drawRect(line.left.toFloat(), line.top.toFloat(), line.right.toFloat(), line.bottom.toFloat(), paint)
+                }
+                val box = block.bounds
+                withSave {
+                    clipRect(box.left, box.top, box.right, box.bottom)
+                    translate(box.left.toFloat(), label.top.toFloat())
+                    // Also cover where each translated line falls, so an emoji beside a short original line
+                    // doesn't show through the new text.
+                    val layout = label.layout
+                    for (i in 0 until layout.lineCount) {
+                        drawRect(layout.getLineLeft(i), layout.getLineTop(i).toFloat(), layout.getLineRight(i), layout.getLineBottom(i).toFloat(), paint)
+                    }
+                    layout.draw(this)
+                }
+            }
+        }
+    }
+}
+
+internal data class TranslatedLabel(val block: TranslationBlock, val background: Int, val layout: StaticLayout) {
+    val text get() = layout.text.toString()
+
+    /** Where the layout's first line starts, vertically centred in the paragraph's box. */
+    val top get() = block.bounds.top + (block.bounds.height - layout.height) / 2
+
+    /**
+     * Each drawn word's characters, image-pixel bounds and direction, clipped to the box like the drawing.
+     * Words come from [selectableRanges], so wrapped tokens and text without spaces stay selectable.
+     */
+    fun words(): List<Triple<IntRange, PixelRegion, Boolean>> {
+        val box = block.bounds
+        val path = Path()
+        val rect = RectF()
+        return selectableRanges(text, layout).mapNotNull { range ->
+            path.reset()
+            layout.getSelectionPath(range.first, range.last + 1, path)
+            path.computeBounds(rect)
+            if (rect.isEmpty) return@mapNotNull null
+            val bounds = PixelRegion(
+                box.left + floor(rect.left).toInt(), top + floor(rect.top).toInt(),
+                box.left + ceil(rect.right).toInt(), top + ceil(rect.bottom).toInt(),
+            ).intersection(box) ?: return@mapNotNull null
+            Triple(range, bounds, layout.isRtlCharAt(range.first))
+        }
+    }
+}
+
+/**
+ * Non-blank runs, cut where the layout wraps and between dictionary words, so Chinese, Japanese and
+ * Thai select by word instead of by paragraph. Punctuation stays attached to the word before it.
+ */
+internal fun selectableRanges(text: String, layout: Layout): List<IntRange> {
+    val cuts = BooleanArray(text.length + 1)
+    val words = BreakIterator.getWordInstance().apply { setText(text) }
+    var previousWord = false
+    var start = words.first()
+    var end = words.next()
+    while (end != BreakIterator.DONE) {
+        val word = words.ruleStatus != BreakIterator.WORD_NONE
+        if (word && previousWord) cuts[start] = true
+        // Full-width punctuation such as 、 and 。 ends a word but separates nothing, so the next word
+        // still starts a new range. Spaces and ASCII punctuation keep "well-known" and "(Lisbon)" whole.
+        if (word) previousWord = true else if (text[start].isWhitespace() || text[start].code < 128) previousWord = false
+        start = end
+        end = words.next()
+    }
+    for (line in 1 until layout.lineCount) cuts[layout.getLineStart(line)] = true
+    return buildList {
+        for (match in wordPattern.findAll(text)) {
+            var from = match.range.first
+            for (i in from + 1..match.range.last) {
+                if (cuts[i]) {
+                    add(from until i)
+                    from = i
+                }
+            }
+            add(from..match.range.last)
+        }
+    }
+}
+
+/**
+ * Selection over a translated screen: words under a translated paragraph give way to its translated
+ * words, in the reading position of the first one they replace. [toScreen] maps image pixels to the
+ * screen coordinates of [base].
+ */
+internal fun withTranslatedText(
+    base: ResolvedTextOptions,
+    labels: List<TranslatedLabel>,
+    toScreen: (PixelRegion) -> PixelRegion,
+): ResolvedTextOptions {
+    if (labels.isEmpty()) return base
+    val blocks = base.blocks.toMutableList()
+    val strips = labels.map { label -> label.block.lines.map(toScreen) }
+    val translated = labels.map { label ->
+        val index = blocks.size
+        blocks += AssistTextBlock(label.text, toScreen(label.block.bounds))
+        label.words().map { (range, bounds, rtl) -> SelectableWord(index, range, toScreen(bounds), rtl) }
+    }
+    val cover = base.words.map { word ->
+        val x = (word.bounds.left + word.bounds.right) / 2
+        val y = (word.bounds.top + word.bounds.bottom) / 2
+        strips.indexOfFirst { lines -> lines.any { x in it.left until it.right && y in it.top until it.bottom } }
+    }
+    // An original line that lost words keeps each remaining run as its own text, so a selection
+    // across it never copies the replaced words between them.
+    val split = base.words.indices.filter { cover[it] >= 0 }.mapTo(HashSet()) { base.words[it].block }
+    val placed = BooleanArray(labels.size)
+    val words = mutableListOf<SelectableWord>()
+    val run = mutableListOf<SelectableWord>()
+    fun flush() {
+        if (run.isEmpty()) return
+        val from = run.first().characters.first
+        val original = base.blocks[run.first().block]
+        val index = blocks.size
+        blocks += original.copy(text = original.text.substring(from, run.last().characters.last + 1))
+        run.mapTo(words) { it.copy(block = index, characters = it.characters.first - from..it.characters.last - from) }
+        run.clear()
+    }
+    for ((i, word) in base.words.withIndex()) {
+        val label = cover[i]
+        when {
+            label >= 0 -> {
+                flush()
+                if (!placed[label]) {
+                    placed[label] = true
+                    words += translated[label]
+                }
+            }
+            word.block in split -> {
+                if (run.isNotEmpty() && run.last().block != word.block) flush()
+                run += word
+            }
+            else -> {
+                flush()
+                words += word
+            }
+        }
+    }
+    flush()
+    for (label in labels.indices) if (!placed[label]) words += translated[label]
+    return ResolvedTextOptions(blocks, words)
+}
+
+/** Estimate the background at the padded edges and the ink from contrasting pixels inside. */
+internal fun sampleColors(source: Bitmap, line: PixelRegion): Pair<Int, Int> {
+    val box = line.intersection(PixelRegion(0, 0, source.width, source.height)) ?: return Color.BLACK to Color.WHITE
+    fun sample(i: Int, y: Int) = source.getPixel(box.left + i * box.width / 32, y)
+    val edges = IntArray(32) { sample(it, if (it % 2 == 0) box.top else box.bottom - 1) }
+    edges.sort()
+    val background = edges[edges.size / 2]
+    edges.fill(0)
+    val light = Color.luminance(background)
+    var foreground = if (light > 0.18f) Color.BLACK else Color.WHITE
+    var bestContrast = 3f
+    for (row in 1..3) {
+        for (i in 0 until 32) {
+            val ink = sample(i, box.top + row * box.height / 4)
+            val value = Color.luminance(ink)
+            val contrast = (maxOf(value, light) + 0.05f) / (minOf(value, light) + 0.05f)
+            if (contrast > bestContrast) {
+                foreground = ink
+                bestContrast = contrast
+            }
+        }
+    }
+    return background to foreground
+}
+
+/** StaticLayout handles script shaping, line breaks and the translated paragraph's direction. */
+internal fun fitTranslation(block: TranslationBlock, text: String, foreground: Int): StaticLayout {
+    val box = block.bounds
+    fun layout(size: Int): StaticLayout {
+        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = size.toFloat()
+            color = foreground
+        }
+        return StaticLayout.Builder.obtain(text, 0, text.length, paint, box.width)
+            .setIncludePad(false)
+            .build()
+    }
+    var low = 1
+    var high = block.lines.maxOf { it.height }
+    while (low < high) {
+        val mid = (low + high + 1) / 2
+        val candidate = layout(mid)
+        if (candidate.height <= box.height && (0 until candidate.lineCount).all { candidate.getLineMax(it) <= box.width }) {
+            low = mid
+        } else {
+            high = mid - 1
+        }
+    }
+    return layout(low)
+}
