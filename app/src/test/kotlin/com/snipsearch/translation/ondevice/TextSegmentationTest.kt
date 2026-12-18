@@ -1,0 +1,76 @@
+package com.snipsearch.translation.ondevice
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class TextSegmentationTest {
+    @Test
+    fun splitsSentencesAtTerminatorsFollowedByASentenceStart() {
+        assertEquals(
+            listOf("Open settings.", "Choose a language!", "Done?", "Yes."),
+            SentenceSplitter.split("Open settings.  Choose a language! Done? Yes."),
+        )
+        assertEquals(listOf("„Fertig.“", "Weiter geht's."), SentenceSplitter.split("„Fertig.“ Weiter geht's."))
+        assertEquals(listOf("Version 2.", "3 changes ahead…", "Really."), SentenceSplitter.split("Version 2. 3 changes ahead… Really."))
+    }
+
+    @Test
+    fun keepsAbbreviationsInitialsDecimalsAndLowercaseContinuations() {
+        assertEquals(listOf("Dr. Smith met J. R. Doe, e.g. at 3.14 p.m. today."), SentenceSplitter.split("Dr. Smith met J. R. Doe, e.g. at 3.14 p.m. today."))
+        assertEquals(listOf("Das ist z.B. gut."), SentenceSplitter.split("Das ist z.B. gut."))
+        assertEquals(listOf("Wait... and then"), SentenceSplitter.split("Wait... and then"))
+    }
+
+    @Test
+    fun splitsCjkWithoutSpaces() {
+        assertEquals(listOf("今日は晴れ。", "「行こう！」", "はい"), SentenceSplitter.split("今日は晴れ。「行こう！」はい"))
+    }
+
+    @Test
+    fun dropsBlankPieces() {
+        assertEquals(emptyList<String>(), SentenceSplitter.split("   "))
+        assertEquals(listOf("One."), SentenceSplitter.split("  One.  "))
+    }
+
+    @Test
+    fun guessesTheSourceByScriptThenByFunctionWords() {
+        val packs = setOf("de", "ru", "ja", "en")
+        fun guess(text: String, candidates: Set<String> = packs) = SourceLanguageGuess.guessEach(listOf(text), candidates).single()
+        assertEquals("ru", guess("Настройки приватности"))
+        assertEquals("ja", guess("設定を開いてください"))
+        assertEquals("de", guess("Die Einstellungen sind nicht verfügbar und das ist gut"))
+        assertEquals("en", guess("The settings are not available for this account"))
+        assertEquals("de", guess("Einstellungen", setOf("de")))
+        assertEquals("el", guess("Ρυθμίσεις απορρήτου", setOf("el", "en")))
+        assertEquals(SourceLanguageGuess.UNKNOWN, guess("Настройки", setOf("de", "en")))
+        assertNull(guess("text", emptySet()))
+    }
+
+    @Test
+    fun guessesEachBlockOfAMixedScreenOnItsOwn() {
+        val packs = setOf("zh", "de", "en")
+        // Mostly English UI around Chinese song titles, as on a music app.
+        assertEquals(
+            listOf("en", "zh", "en", "zh", null),
+            SourceLanguageGuess.guessEach(listOf("Top songs", "认真你就输了", "Play all", "你怎么知道", "2026 · 255"), packs),
+        )
+        // Short labels follow the screen's language, or their own telling letters.
+        assertEquals(
+            listOf("de", "de", "de"),
+            SourceLanguageGuess.guessEach(listOf("Die Einstellungen sind nicht verfügbar", "Konto", "Größe"), packs),
+        )
+        assertEquals("de", SourceLanguageGuess.guessEach(listOf("Play all", "Straße"), packs)[1])
+        // A Spanish phrasebook for Chinese, in capitals: pinyin and Chinese mixed into Spanish lines.
+        val phrasebook = listOf(
+            "FRASES EN “CHINO BASICO”", "CHINO — (PRONUNCIACIÓN) — ESPAÑOL", "你好 (NǏ HǍO) –HOLA",
+            "谢谢 (XIÈ XIE) – GRACIAS", "不客气 (BÚ KÈ QI) – DE NADA", "对不起 (DUÌ BU QǏ) – LO SIENTO",
+            "没关系 (MÉI GUĀN XI) – NO HAY PROBLEMA", "晚上好 (WǍN SHÀNG HǍO) BUENAS NOCHES",
+        )
+        for (installed in listOf(setOf("es", "en"), setOf("es", "zh", "de", "fr", "it", "pt", "nl", "tr", "en"))) {
+            assertEquals("$installed", List(phrasebook.size) { "es" }, SourceLanguageGuess.guessEach(phrasebook, installed))
+        }
+        // Kanji without kana are Japanese when the screen has kana elsewhere.
+        assertEquals(listOf("ja", "ja"), SourceLanguageGuess.guessEach(listOf("設定", "開いてください"), setOf("ja", "zh", "en")))
+    }
+}

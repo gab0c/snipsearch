@@ -66,10 +66,9 @@ internal fun BoxScope.TranslationControls(state: ScreenTranslation) {
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (!state.blocks.isNullOrEmpty()) {
-                    LanguageChoice(
-                        state.source, translated?.detectedSource?.takeIf { state.source == "auto" },
-                        listOf("auto") + state.provider.sources, true,
-                    ) {
+                    // With Detect, name the language found: on a mixed screen, the one most blocks were translated from.
+                    val detected = translated?.detectedSource?.takeIf { state.source == "auto" }
+                    LanguageChoice(state.source, detected, listOf("auto") + state.provider.sources, true) {
                         state.languages(it, state.target)
                     }
                     Text("→", style = MaterialTheme.typography.titleLarge)
@@ -136,13 +135,20 @@ private fun RowScope.LanguageChoice(
     val auto = stringResource(R.string.translate_detect)
     fun name(tag: String) = if (tag == "auto") auto else Locale.forLanguageTag(tag).displayName
     val label = name(detected ?: code)
-    val description = stringResource(if (from) R.string.translate_source else R.string.translate_target, label)
+    val description = when {
+        detected != null -> stringResource(R.string.translate_source_detected, label)
+        else -> stringResource(if (from) R.string.translate_source else R.string.translate_target, label)
+    }
     Box(Modifier.weight(1f)) {
         FilledTonalButton(
             onClick = { expanded = true }, contentPadding = PaddingValues(horizontal = 8.dp),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { contentDescription = description },
         ) {
-            Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // Marks a guessed language apart from one the user picked.
+                if (detected != null) Text(stringResource(R.string.translate_detected), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+            }
         }
         DropdownMenu(expanded, { expanded = false }, modifier = Modifier.heightIn(max = 380.dp)) {
             for (tag in options) {

@@ -114,6 +114,18 @@ scripts/with-android-env.sh python3 scripts/run-text-suite.py run \
 
 Keep the Pixel display awake (`interactiveVerified=True`) while timed trials execute so background throttling does not invalidate latency gates, and reuse the workstation debug keystore that signed the installed debug build when available. See [text-test-suite.md](text-test-suite.md) for profiles, paired A/B comparisons, and baseline calibration rules.
 
+### Try on-device translation
+
+Debug and dogfood builds package Firefox Translations language packs when they are present in the git-ignored `app/translation-packs/`. Fetch the directions to test, then build as usual:
+
+```bash
+python3 scripts/fetch-translation-packs.py --list          # pinned directions and sizes
+python3 scripts/fetch-translation-packs.py de-en en-de ru-en
+./gradlew --dependency-verification strict assembleDogfood
+```
+
+The script downloads Mozilla's unmodified files from the Remote Settings CDN and installs each one only if its SHA-256 matches the pin. `--from DIR` copies files already on disk instead. Each direction adds 22–55 MB to the APK. With at least one pack, the translation bar's provider menu offers **On device** next to Google Translate. The overlay starts with the provider used last, otherwise On device when its packs offer the saved target language. It logs one timing line per submission under the `SnipTranslate` tag, with sentence and block counts but no text. Release builds never include packs. Regenerate the weightless graphs in `app/src/translation/assets/translation/graphs/` with `scripts/build-marian-graphs.py` (needs `onnx`) when the graph code changes, and the tokenizer test fixture with `scripts/make-sentencepiece-fixture.py`.
+
 ## Supplemental emulator testing
 
 Use emulation for a second API level, reproducible fixtures, or development while the Pixel is unavailable. Install Android Emulator in SDK Manager. On an x86_64 Linux desktop, use Device Manager to create a Pixel virtual device with the Android 17 (API 37) x86_64 system image. Use an Android 16 image to check the minimum supported version. Start the virtual device and select it as the run target in Studio.
