@@ -1,0 +1,105 @@
+name: Bug report
+description: Something in SnipSearch doesn't work as it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a problem. Before you post, check what you share:
+
+        - Don't attach screenshots, screen recordings or logs that show personal information, such as messages, names, addresses or account details.
+        - Read any logcat output before you post it, and remove anything personal.
+        - Report security problems privately through [GitHub private vulnerability reporting](https://github.com/gab0c/snipsearch/security/advisories/new), not in a public issue.
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: Android shows it at the bottom of SnipSearch's App info page. To get there, touch and hold the SnipSearch icon and tap App info.
+      placeholder: 1.0.0
+    validations:
+      required: true
+  - type: dropdown
+    id: install-source
+    attributes:
+      label: Install source
+      options:
+        - GitHub release
+        - Obtainium
+        - Built from source
+    validations:
+      required: true
+  - type: input
+    id: phone
+    attributes:
+      label: Phone model
+      placeholder: Pixel 8
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS and build
+      description: On GrapheneOS, the build number from Settings > About phone. On other Android, the Android version from the same page.
+    validations:
+      required: true
+  - type: dropdown
+    id: navigation
+    attributes:
+      label: Navigation mode
+      options:
+        - Gestures
+        - 3-button
+    validations:
+      required: true
+  - type: dropdown
+    id: trigger
+    attributes:
+      label: How you opened SnipSearch
+      options:
+        - Swipe up from a bottom corner
+        - Touch and hold Home
+        - Quick Settings tile
+        - Doesn't apply, such as a problem in Settings
+    validations:
+      required: true
+  - type: dropdown
+    id: network
+    attributes:
+      label: Network permission
+      description: On GrapheneOS, SnipSearch's App info page lists it under Permissions.
+      options:
+        - "On"
+        - "Off"
+        - Not on GrapheneOS
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a web page in Vanadium.
+        2. Swipe up from a bottom corner.
+        3. Drag across a sentence and tap Search.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Optional. Paste only lines you have read and that show nothing personal.
+      render: text
+    validations:
+      required: false

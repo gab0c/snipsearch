@@ -1,0 +1,31 @@
+name: Feature request
+description: Suggest something SnipSearch could do.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the [open issues](https://github.com/gab0c/snipsearch/issues) first. Your idea may already be planned.
+
+        SnipSearch keeps screen content on the phone until you act on it. Ideas that send it automatically, or that need Google Play services, analytics or crash reporting, are out of scope. Don't attach screenshots that show personal information.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and what gets in the way?
+    validations:
+      required: true
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: Suggested change
+      description: What should SnipSearch do instead?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: Optional. Other apps or workarounds you've tried.
+    validations:
+      required: false
