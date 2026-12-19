@@ -84,7 +84,7 @@ See the [security model](SECURITY.md) for details and how to report a vulnerabil
 - **More than 700 unit tests** (JUnit and Robolectric) guard the privacy rules: buffers are scrubbed when the overlay closes, only the language downloader can write files and it never sees screen content, the WebView stays locked down, the manifest requests no accessibility, overlay or screen-recording permissions, and the app degrades cleanly offline.
 - **On-device OCR regression suite.** 14 reference screens run on a Pixel 7 Pro and are scored for accuracy, word positions, reading order and speed against a committed baseline (98% character accuracy today). Every OCR or overlay change has to pass it.
 - **Supply-chain controls.** Gradle checks every dependency's SHA-256 checksum and PGP signature, versions are pinned exactly, and GitHub Actions are pinned to commit SHAs.
-- **Reproducible, isolated releases.** CI builds each release twice from separate clean clones and checks that the APKs match byte for byte. Gradle can only produce unsigned release APKs. Signing and build-provenance attestation happen in a protected GitHub environment, so the release key never reaches the build.
+- **Reproducible, isolated releases.** CI builds each release twice from separate clean clones and checks that the APKs match byte for byte. Gradle can only produce unsigned release APKs. Signing happens in a separate job in a protected GitHub environment, so the release key never reaches the build, and every release APK comes with a build-provenance attestation.
 
 ## Install
 
