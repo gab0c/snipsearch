@@ -154,4 +154,4 @@ sha256sum "$apk"
 
 Send the APK as a file attachment with the commit ID, SHA-256, and the behavior to check on the phone. In T3 Code, a chat attachment transfers the file to the mobile client. A desktop workspace path can be inaccessible from the phone.
 
-For subsequent test builds, keep using the same debug keystore so Android can install updates over the previous build. Debug, dogfood, and release builds all use `com.snipsearch`; debug and dogfood share the debug key, and release builds use a different one. Local release builds produce unsigned APKs. The protected release workflow handles release signing.
+For subsequent test builds, keep using the same debug keystore so Android can install updates over the previous build. Debug, dogfood, and release builds all use `com.snipsearch`; debug and dogfood share the debug key, and release builds use a different one. Local release builds produce unsigned APKs. The protected release workflow signs and publishes releases; the maintainer follows the [release runbook](releasing.md).
