@@ -422,7 +422,7 @@ android {
         minSdk = 36
         targetSdk = 37
         versionCode = 1
-        versionName = "0.1.0"
+        versionName = "1.0.0-rc.1"
     }
 
     // Keep ONNX models uncompressed for direct local asset-descriptor access
@@ -507,14 +507,13 @@ All GitHub Actions MUST be pinned to full 40-character commit SHAs with top-leve
 2. **`codeql.yml` (Push to `main`, PRs, Weekly Schedule):**
    - Runs GitHub CodeQL (`java-kotlin` security-extended suite), except the WebView content-access rule, which flags reads of WebViews that are already locked down. `CapturePrivacyRegressionTest` covers it instead. The build stops after compiling and merging manifests and resources, because CodeQL does not read the APK.
    - Runs the same suite on the workflows (`actions`) and the scripts (`python`).
-3. **`release.yml` (Tag Push `v*` — Protected `release` Environment):**
-   - **Job 1 (`build-unsigned`):** Runs in a clean runner with zero secrets. Builds deterministic unsigned release APKs (`arm64-v8a`, `x86_64`, `universal`) and uploads them with their SHA-256 hashes.
+3. **`release.yml` (Tag Push `v*` — Protected `release` Environment):** Only `sign` sees the release key. The checks in `scripts/release-check.py` are covered by `scripts/test_release_check.py`; the maintainer's runbook is [`docs/releasing.md`](releasing.md).
+   - **Job 1 (`build-unsigned`):** Runs in a clean runner with zero secrets and read-only permissions. Before building, fails unless the tag is `v` plus a SemVer version on `main`, `CHANGELOG.md` has a non-empty section for that version, and `SECURITY.md` pins a real signing certificate fingerprint. Builds deterministic unsigned release APKs (`arm64-v8a`, `x86_64`, `universal`), fails unless `aapt2 dump badging` shows the tag's `versionName` in each, and uploads them with their SHA-256 hashes (`SHA256SUMS`, APKs only). The release notes and R8 `mapping.txt` go in a separate artifact.
    - **Reproducibility gate (`reproducibility`):** Calls `reproducible-build.yml` with zero secrets after Job 1. It builds the tag in two clean clones at different paths, on a separate runner, and fails unless every unsigned APK hash matches across both clean builds and Job 1's `unsigned-apks` artifact. The same workflow also runs after each merge to `main` and weekly.
-   - **Job 2 (`sign-and-attest`):** Runs inside the protected GitHub Environment `release` (restricted to `refs/tags/v*` tags) after both jobs above pass.
-     - Decodes the release keystore from environment secrets into `/dev/shm` (`tmpfs`), signs APKs with `apksigner sign --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false --alignment-preserved true`, and immediately shreds the keystore file. `--alignment-preserved true` is required: without it `apksigner` re-aligns zip entries and the `apksigcopier compare` step below fails.
-     - Verifies reproducibility using `apksigcopier compare` against the unsigned APK from Job 1.
-     - Generates SLSA v1.0 build provenance attestations via `actions/attest-build-provenance`.
-     - Publishes signed APKs, `.sha256` checksums, and the public signing certificate fingerprint (`SHA-256`) to GitHub Releases for **Obtainium** and **AppVerifier**.
+   - **Job 2 (`sign`):** Runs inside the protected GitHub Environment `release` (restricted to `refs/tags/v*` tags) after both jobs above pass, with no token permissions, no checkout and nothing installed.
+     - Checks the unsigned APKs against `SHA256SUMS`, decodes the release keystore from environment secrets into `/dev/shm` (`tmpfs`), signs APKs with the SDK's `apksigner sign --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false --alignment-preserved true`, shreds the keystore file and uploads the signed APKs. `--alignment-preserved true` is required: without it `apksigner` re-aligns zip entries and the `apksigcopier compare` step below fails.
+   - **Job 3 (`verify`):** No environment, no secrets, read-only. Verifies each signed APK with `apksigner verify`, `zipalign -c -P 16 4`, and `apksigcopier compare` against the unsigned APK from Job 1, and fails unless every certificate `apksigner verify --print-certs` reports for it matches the fingerprint pinned in `SECURITY.md`. Writes the `.sha256` checksums and the certificate fingerprint file.
+   - **Job 4 (`publish`):** No environment or secrets. The only job that can write releases and mint attestations, so it runs no repository code. Generates SLSA v1.0 build provenance attestations via `actions/attest-build-provenance` and publishes signed APKs, `.sha256` checksums, the public signing certificate fingerprint (`SHA-256`) and `snipsearch-<version>-mapping.txt` to GitHub Releases for **Obtainium** and **AppVerifier**, with the tag's `CHANGELOG.md` section as release notes. Tags with a hyphen (`v1.0.0-rc.1`) become prereleases; other tags are marked Latest.
 4. **`dependency-report.yml` (Weekly Schedule, Manual):**
    - Lists the pinned Gradle dependencies that have a newer stable release (`scripts/report-outdated-dependencies.py`) and keeps one GitHub issue up to date with the list. Dependabot covers only GitHub Actions, because it cannot update `gradle/verification-metadata.xml`. The workflow can write issues but not code.
 
