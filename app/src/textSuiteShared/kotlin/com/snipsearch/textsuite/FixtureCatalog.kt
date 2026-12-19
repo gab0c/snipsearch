@@ -32,6 +32,7 @@ internal object FixtureCatalog {
         FixtureEntry("nontext_icons_negative", isNegativeControl = true, build = ::buildNonTextIconsNegative),
         FixtureEntry("landscape_two_pane", isNegativeControl = false, build = ::buildLandscapeTwoPane),
         FixtureEntry("occluded_cropped_scaled", isNegativeControl = false, build = ::buildOccludedCroppedScaled),
+        FixtureEntry("cyrillic_article", isNegativeControl = false, build = ::buildCyrillicArticle),
     )
 
     fun allIds(): List<String> = entries.map { it.id }
@@ -754,6 +755,51 @@ internal object FixtureCatalog {
                 gestureCases = listOf(
                     dragLineLtr("photo_subtitle_ltr", spec, "photo_subtitle", "ridge"),
                     lassoBox("photo_thumb_lasso", thumb),
+                ),
+            )
+        }
+    }
+
+    /**
+     * A Russian encyclopedia page with a Ukrainian line, an all-caps heading, a Latin brand name inside Cyrillic
+     * text, and English navigation. Tiny reads Cyrillic as Latin look-alikes, so this checks that the Cyrillic
+     * recognizer takes over those lines while the English ones keep Tiny's reading.
+     */
+    internal fun buildCyrillicArticle(): RenderedFixture {
+        val w = 1080
+        val h = 2340
+        val r = TextLayoutRecorder(w, h, "cyrillic_article", "Cyrillic Encyclopedia Article", FixtureCategory.CYRILLIC_SCRIPT, darkMode = false)
+        r.fillSolid(Color.rgb(255, 255, 255))
+
+        val ink = Color.rgb(32, 33, 34)
+        val muted = Color.rgb(84, 89, 93)
+        val linkBlue = Color.rgb(51, 102, 204)
+        val serif = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
+        val sans = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+        val sansBold = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+
+        r.drawTextBlock("Main page   Search   Log in", 64f, 96f, 952, 30f, linkBlue, "nav_en", RegionRole.UI_CHROME, typeface = sans)
+        r.drawDivider(64f, 150f, 1016f, Color.rgb(200, 204, 209), 2f)
+        r.drawTextBlock("Москва", 64f, 196f, 952, 58f, ink, "headline", RegionRole.HEADLINE, typeface = serif)
+        r.drawTextBlock("Материал из Википедии — свободной энциклопедии", 64f, 296f, 952, 30f, muted, "subhead", RegionRole.HEADLINE, typeface = sans)
+
+        r.drawTextBlock("Москва — столица и крупнейший город России,", 64f, 392f, 952, 36f, ink, "para_1", RegionRole.ARTICLE_BODY, typeface = sans)
+        r.drawTextBlock("политический, экономический и культурный центр", 64f, 456f, 952, 36f, ink, "para_1", RegionRole.ARTICLE_BODY, typeface = sans)
+        r.drawTextBlock("страны. Город расположен на реке Москве.", 64f, 520f, 952, 36f, ink, "para_1", RegionRole.ARTICLE_BODY, typeface = sans)
+
+        r.drawTextBlock("ИСТОРИЯ", 64f, 640f, 952, 40f, ink, "section", RegionRole.HEADLINE, typeface = sansBold)
+        r.drawTextBlock("Первое упоминание о городе относится к 1147 году.", 64f, 724f, 952, 34f, ink, "para_2", RegionRole.ARTICLE_BODY, typeface = sans)
+        r.drawTextBlock("Смартфон iPhone и ноутбук продаются в центре.", 64f, 788f, 952, 34f, ink, "mixed_line", RegionRole.ARTICLE_BODY, typeface = sans)
+        r.drawTextBlock("Київ — столиця України", 64f, 884f, 952, 36f, ink, "uk_line", RegionRole.ARTICLE_BODY, typeface = sans)
+
+        r.drawTextBlock("Privacy policy • About Wikipedia", 64f, 2140f, 952, 28f, muted, "footer_en", RegionRole.FOOTER, typeface = sans)
+
+        return r.build { spec ->
+            spec.copy(
+                gestureCases = listOf(
+                    tapWord("cyr_headline_tap", spec, "headline", "Москва"),
+                    dragLineLtr("cyr_body_ltr", spec, "para_1", "столица"),
+                    tapWord("cyr_nav_tap", spec, "nav_en", "Search"),
                 ),
             )
         }

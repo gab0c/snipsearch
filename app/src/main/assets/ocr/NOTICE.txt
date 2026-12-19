@@ -1,4 +1,4 @@
-PP-OCRv6 Tiny detection/recognition models and character dictionary
+PP-OCRv6 Tiny detection/recognition models, PP-OCRv5 Cyrillic recognition model, and character dictionaries
 Copyright (c) PaddlePaddle Authors. Licensed under the Apache License, Version 2.0
 (https://www.apache.org/licenses/LICENSE-2.0).
 
@@ -25,3 +25,13 @@ To regenerate the bundled models and dictionary from the upstream files:
   python3 scripts/quantize-ocr-model.py --extract-dict rec_inference.yml app/src/main/assets/ocr/ppocrv6_tiny_keys.txt
   python3 scripts/quantize-ocr-model.py det_inference.onnx app/src/main/assets/ocr/PP-OCRv6_tiny_det_infer.onnx --optimize-graph --quantize-weights
   python3 scripts/quantize-ocr-model.py rec_inference.onnx app/src/main/assets/ocr/PP-OCRv6_tiny_rec_infer.onnx --optimize-graph --quantize-weights --replace-softmax-with-argmax --confidence-mode softmax --dynamic-quant-matmul
+
+Cyrillic recognizer and dictionary source
+https://huggingface.co/PaddlePaddle/cyrillic_PP-OCRv5_mobile_rec_onnx/tree/2cef88145434beb8afa9dd82d77d799eb1ad7b29
+inference.onnx SHA-256 5371ee1ddaa7983cc62d0818d99e982b6804638c85e4f960d59a574094e172e5
+inference.yml  SHA-256 5c76cc91fa98410178a09f498db10050d0ec1634a660053d3005ab7be581f501
+
+The Cyrillic export uses opset 7 and stores weights as Constant nodes. The same script lifts them into
+initializers and rewrites Slice and BatchNormalization for opset 13 before the steps above:
+  python3 scripts/quantize-ocr-model.py --extract-dict cyrillic_inference.yml app/src/main/assets/ocr/ppocrv5_cyrillic_keys.txt
+  python3 scripts/quantize-ocr-model.py cyrillic_inference.onnx app/src/main/assets/ocr/cyrillic_PP-OCRv5_mobile_rec_infer.onnx --optimize-graph --quantize-weights --replace-softmax-with-argmax --confidence-mode softmax --dynamic-quant-matmul

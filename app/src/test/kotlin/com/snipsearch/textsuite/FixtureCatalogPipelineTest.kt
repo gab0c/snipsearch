@@ -24,7 +24,7 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class FixtureCatalogPipelineTest {
     @Test
-    fun all13FixturesRenderDeterministicallyAndPassOraclePipeline() {
+    fun all14FixturesRenderDeterministicallyAndPassOraclePipeline() {
         val expectedIds = listOf(
             "light_article_reader",
             "dark_mode_feed",
@@ -39,6 +39,7 @@ class FixtureCatalogPipelineTest {
             "nontext_icons_negative",
             "landscape_two_pane",
             "occluded_cropped_scaled",
+            "cyrillic_article",
         )
         assertEquals(expectedIds, FixtureCatalog.allIds())
 

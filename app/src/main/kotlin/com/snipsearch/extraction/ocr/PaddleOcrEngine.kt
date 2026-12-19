@@ -41,6 +41,7 @@ internal class PaddleOcrEngine private constructor(
     private val recScratches: Array<DirectFloatScratch>,
     private val recRefineScratches: Array<WordBoundsScratch>,
     private val recExecutor: ExecutorService,
+    private val cyrillic: LazyRecognizer? = null,
 ) : OcrEngine {
     override fun recognize(
         argb: IntBuffer,
@@ -109,51 +110,113 @@ internal class PaddleOcrEngine private constructor(
         if (regions.isEmpty() || isCancelled()) return emptyList()
 
         val recBundle = awaitRecognizer(isCancelled) ?: return emptyList()
-        val session = recBundle.session
-        val decoder = recBundle.decoder
         val results = arrayOfNulls<OcrLine>(regions.size)
-        if (regions.size == 1 || recWorkerCount <= 1) {
-            val image = CropImage(argb.duplicate(), width, height, stride, isRgba)
-            val scratch = recScratches[0]
-            val refineScratch = recRefineScratches[0]
-            for ((index, region) in regions.withIndex()) {
-                if (isCancelled()) break
-                results[index] = recognizeLine(session, decoder, scratch, refineScratch, image, region, scaleX, scaleY)
-            }
-        } else {
-            // Longest-first scheduling keeps wide lines from forming a serial tail.
-            val order = regions.indices
-                .sortedByDescending { regions[it].aspectRatio(scaleX, scaleY) }
-                .toIntArray()
-            val nextTask = AtomicInteger(0)
-            val aborted = AtomicBoolean(false)
-            val workerCount = minOf(recWorkerCount, regions.size)
-            executeAndAwaitAll(
-                executor = recExecutor,
-                taskCount = workerCount,
-                onAbort = { aborted.set(true) },
-            ) { workerId ->
-                val workerImage = CropImage(argb.duplicate(), width, height, stride, isRgba)
-                val scratch = recScratches[workerId]
-                val refineScratch = recRefineScratches[workerId]
-                while (!isCancelled() && !aborted.get()) {
-                    val orderIdx = nextTask.getAndIncrement()
-                    if (orderIdx >= order.size) break
-                    val regionIdx = order[orderIdx]
-                    results[regionIdx] = recognizeLine(
-                        session = session,
-                        decoder = decoder,
-                        scratch = scratch,
-                        refineScratch = refineScratch,
-                        image = workerImage,
-                        region = regions[regionIdx],
-                        scaleX = scaleX,
-                        scaleY = scaleY,
-                    )
-                }
-            }
+        val pixels = PixelSource(argb, width, height, stride, isRgba)
+        recognizeRegions(recBundle, pixels, regions, regions.indices.toList(), scaleX, scaleY, results, isCancelled)
+        if (cyrillic != null && !isCancelled()) {
+            rereadCyrillic(cyrillic, pixels, regions, scaleX, scaleY, results, isCancelled)
         }
         return if (isCancelled()) emptyList() else results.filterNotNull()
+    }
+
+    private class PixelSource(val argb: IntBuffer, val width: Int, val height: Int, val stride: Int, val isRgba: Boolean) {
+        fun image() = CropImage(argb.duplicate(), width, height, stride, isRgba)
+    }
+
+    /** Recognizes [indices] of [regions] with [recognizer] into [results], spread over the recognition workers. */
+    private fun recognizeRegions(
+        recognizer: OpenedRecognizer<OrtSession>,
+        pixels: PixelSource,
+        regions: List<TextRegion>,
+        indices: List<Int>,
+        scaleX: Double,
+        scaleY: Double,
+        results: Array<OcrLine?>,
+        isCancelled: () -> Boolean,
+    ) {
+        val session = recognizer.session
+        val decoder = recognizer.decoder
+        if (indices.size == 1 || recWorkerCount <= 1) {
+            val image = pixels.image()
+            val scratch = recScratches[0]
+            val refineScratch = recRefineScratches[0]
+            for (index in indices) {
+                if (isCancelled()) break
+                results[index] = recognizeLine(session, decoder, scratch, refineScratch, image, regions[index], scaleX, scaleY)
+            }
+            return
+        }
+        // Longest-first scheduling keeps wide lines from forming a serial tail.
+        val order = indices.sortedByDescending { regions[it].aspectRatio(scaleX, scaleY) }.toIntArray()
+        val nextTask = AtomicInteger(0)
+        val aborted = AtomicBoolean(false)
+        val workerCount = minOf(recWorkerCount, order.size)
+        executeAndAwaitAll(
+            executor = recExecutor,
+            taskCount = workerCount,
+            onAbort = { aborted.set(true) },
+        ) { workerId ->
+            val workerImage = pixels.image()
+            val scratch = recScratches[workerId]
+            val refineScratch = recRefineScratches[workerId]
+            while (!isCancelled() && !aborted.get()) {
+                val orderIdx = nextTask.getAndIncrement()
+                if (orderIdx >= order.size) break
+                val regionIdx = order[orderIdx]
+                results[regionIdx] = recognizeLine(
+                    session = session,
+                    decoder = decoder,
+                    scratch = scratch,
+                    refineScratch = refineScratch,
+                    image = workerImage,
+                    region = regions[regionIdx],
+                    scaleX = scaleX,
+                    scaleY = scaleY,
+                )
+            }
+        }
+    }
+
+    /**
+     * Tiny has no Cyrillic keys and reads Cyrillic as Latin look-alikes. Lines that look like that are read
+     * again with the Cyrillic recognizer, opened the first time a screen needs it, and its reading replaces
+     * Tiny's only where it is mostly Cyrillic. A failure keeps Tiny's lines.
+     */
+    private fun rereadCyrillic(
+        recognizer: LazyRecognizer,
+        pixels: PixelSource,
+        regions: List<TextRegion>,
+        scaleX: Double,
+        scaleY: Double,
+        results: Array<OcrLine?>,
+        isCancelled: () -> Boolean,
+    ) {
+        val candidates = CyrillicReading.candidates(results.map { it?.text })
+        if (candidates.isEmpty()) return
+        val start = System.nanoTime()
+        try {
+            val opened = recognizer.get() ?: return
+            val openMs = (System.nanoTime() - start) / 1_000_000L
+            val reread = arrayOfNulls<OcrLine>(regions.size)
+            recognizeRegions(opened, pixels, regions, candidates, scaleX, scaleY, reread, isCancelled)
+            if (isCancelled()) return
+            var replaced = 0
+            for (index in candidates) {
+                // A low-confidence reading of a large heading drops every word; Tiny's look-alikes may still map back.
+                val read = reread[index] ?: results[index] ?: continue
+                val line = read.copy(text = CyrillicReading.unmixScripts(read.text))
+                if (CyrillicReading.accept(line.text)) {
+                    results[index] = line
+                    replaced++
+                }
+            }
+            runCatching {
+                Log.i(TAG, "cyrillic: reread ${candidates.size} of ${regions.size} lines, kept $replaced, " +
+                    "${(System.nanoTime() - start) / 1_000_000L} ms (opening $openMs ms)")
+            }
+        } catch (failure: Exception) {
+            runCatching { Log.w(TAG, "cyrillic recognizer failed: ${failure.javaClass.simpleName}") }
+        }
     }
 
     private fun awaitRecognizer(isCancelled: () -> Boolean): OpenedRecognizer<OrtSession>? {
@@ -398,6 +461,7 @@ internal class PaddleOcrEngine private constructor(
             recBundleFuture = recBundleFuture,
             detector = detector,
             scrubScratches = {
+                cyrillic?.close()
                 detRegionScratch.scrub()
                 detScratch.scrub()
                 recScratches.forEach { it.scrub() }
@@ -410,6 +474,25 @@ internal class PaddleOcrEngine private constructor(
         val session: S,
         val decoder: CtcBeamDecoder,
     )
+
+    /** A recognizer opened on first use and closed with the engine. Used only from the engine's worker. */
+    internal class LazyRecognizer(private val open: () -> OpenedRecognizer<OrtSession>) : Closeable {
+        private var opened: OpenedRecognizer<OrtSession>? = null
+        private var closed = false
+
+        @Synchronized
+        fun get(): OpenedRecognizer<OrtSession>? {
+            if (closed) return null
+            return opened ?: open().also { opened = it }
+        }
+
+        @Synchronized
+        override fun close() {
+            closed = true
+            opened?.let { runCatching { it.session.close() } }
+            opened = null
+        }
+    }
 
     internal data class OpenedResources<S : AutoCloseable>(
         val detector: S,
@@ -946,6 +1029,8 @@ internal class PaddleOcrEngine private constructor(
             detector: AssetFileDescriptor,
             recognizer: AssetFileDescriptor,
             dictionary: AssetFileDescriptor,
+            /** Reads the Cyrillic recognizer and its keys, called only when a screen first needs them. */
+            loadCyrillic: (() -> Pair<ModelSource, ByteArray>)? = null,
         ): PaddleOcrEngine {
             val environment = OrtEnvironment.getEnvironment()
             environment.setTelemetry(false)
@@ -1000,6 +1085,20 @@ internal class PaddleOcrEngine private constructor(
                         recScratches = Array(recWorkers) { DirectFloatScratch() },
                         recRefineScratches = Array(recWorkers) { WordBoundsScratch() },
                         recExecutor = resources.recExecutor,
+                        cyrillic = loadCyrillic?.let { load ->
+                            LazyRecognizer {
+                                val (source, keys) = load()
+                                try {
+                                    val alphabet = keys.inputStream().bufferedReader(Charsets.UTF_8).use { it.readLines() }
+                                    require(alphabet.isNotEmpty())
+                                    val session = openSession(environment, source, intraThreads = 1, preferXnnpack = false).first
+                                    OpenedRecognizer(session, CtcBeamDecoder(alphabet + " "))
+                                } finally {
+                                    source.close()
+                                    keys.fill(0)
+                                }
+                            }
+                        },
                     )
                 },
             )
