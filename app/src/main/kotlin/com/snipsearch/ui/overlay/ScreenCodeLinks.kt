@@ -5,9 +5,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.net.Uri
 import android.provider.Settings
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,7 +18,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -60,6 +56,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.snipsearch.R
+import com.snipsearch.ui.theme.rememberEntrance
 import com.snipsearch.extraction.EntityKind
 import com.snipsearch.extraction.ScreenCode
 import kotlin.math.roundToInt
@@ -187,11 +184,7 @@ internal fun FadingCodeChips(
 ) {
     codes.forEach { code ->
         key(code) {
-            val fade = remember { Animatable(if (animate) 0f else 1f) }
-            LaunchedEffect(Unit) {
-                if (animate) fade.animateTo(1f, tween(140, easing = LinearOutSlowInEasing))
-            }
-            chip(code, fade.asState())
+            chip(code, rememberEntrance(animate))
         }
     }
 }

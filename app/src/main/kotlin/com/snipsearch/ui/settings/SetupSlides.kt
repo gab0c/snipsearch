@@ -58,6 +58,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.snipsearch.R
+import com.snipsearch.ui.theme.appear
 import com.snipsearch.storage.SetupStore
 import com.snipsearch.ui.theme.SnipColors
 import kotlinx.coroutines.delay
@@ -163,7 +164,7 @@ private fun ColumnScope.TileSlide(active: Boolean) {
     tile.message?.let {
         Text(
             stringResource(it),
-            Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            Modifier.appear().semantics { liveRegion = LiveRegionMode.Polite },
             style = MaterialTheme.typography.titleSmall,
         )
     }

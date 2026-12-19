@@ -4,6 +4,10 @@ import android.content.Context
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -11,6 +15,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
@@ -23,6 +28,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.snipsearch.R
+import com.snipsearch.ui.theme.FADE_MILLIS
+import com.snipsearch.ui.theme.appear
+import com.snipsearch.ui.theme.rememberEntrance
 
 /**
  * Image results in the same sheet as text results: it opens fully expanded and the header or a
@@ -95,19 +103,10 @@ private class VisualSheetSession(
 
 @Composable
 private fun VisualSearchBody(session: VisualSearchSession) {
-    Column(Modifier.fillMaxSize()) {
-        if (session.phase == VisualSearchSession.Phase.PREPARING || session.isBridgeSubmitting) {
-            val loadingLabel = stringResource(R.string.visual_loading)
-            LinearProgressIndicator(
-                Modifier
-                    .fillMaxWidth()
-                    .semantics { contentDescription = loadingLabel },
-            )
-        }
-
+    Box(Modifier.fillMaxSize()) {
         when (session.phase) {
             VisualSearchSession.Phase.PREPARING -> {
-                Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxWidth().padding(24.dp).appear(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(Modifier.clearAndSetSemantics {})
                 }
             }
@@ -121,11 +120,23 @@ private fun VisualSearchBody(session: VisualSearchSession) {
         }
 
         if (session.phase == VisualSearchSession.Phase.RESULTS) {
+            // Only the fade restarts on navigation. Re-keying AndroidView would detach the page.
+            val page = key(session.resultsPage) { rememberEntrance() }
             AndroidView(
                 factory = { FrameLayout(it) },
                 update = session::attachTo,
-                modifier = Modifier.fillMaxWidth().weight(1f),
+                modifier = Modifier.fillMaxSize().graphicsLayer {
+                    alpha = PAGE_START_ALPHA + (1f - PAGE_START_ALPHA) * page.value
+                },
             )
+        }
+        // Overlay progress so the page never shifts or relayouts when the upload finishes.
+        AnimatedVisibility(
+            visible = session.phase == VisualSearchSession.Phase.PREPARING || session.isBridgeSubmitting,
+            enter = fadeIn(tween(FADE_MILLIS)), exit = fadeOut(tween(FADE_MILLIS)),
+        ) {
+            val loadingLabel = stringResource(R.string.visual_loading)
+            LinearProgressIndicator(Modifier.fillMaxWidth().semantics { contentDescription = loadingLabel })
         }
     }
 }
@@ -134,6 +145,7 @@ private fun VisualSearchBody(session: VisualSearchSession) {
 internal fun VisualSearchStatus(message: String, onRetry: () -> Unit, enabled: Boolean = true) {
     Column(
         Modifier
+            .appear()
             .verticalScroll(rememberScrollState())
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),

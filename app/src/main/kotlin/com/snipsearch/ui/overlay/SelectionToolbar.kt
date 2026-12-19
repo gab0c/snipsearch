@@ -47,6 +47,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.snipsearch.R
+import com.snipsearch.ui.theme.appear
+import com.snipsearch.ui.theme.easeSize
 import com.snipsearch.extraction.DetectedEntity
 import com.snipsearch.extraction.PixelRegion
 import kotlin.math.roundToInt
@@ -150,13 +152,13 @@ internal fun SelectionActionsBubble(
     copyLabel: String = stringResource(R.string.overlay_copy_text),
 ) {
     Surface(
-        modifier.semantics { isTraversalGroup = true },
+        modifier.appear().semantics { isTraversalGroup = true },
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         contentColor = MaterialTheme.colorScheme.onSurface,
         shadowElevation = 8.dp,
     ) {
-        FlowRow {
+        FlowRow(Modifier.easeSize()) {
             Row(Modifier.width(primaryActionsWidth), verticalAlignment = Alignment.CenterVertically) {
                 SelectionIconButton(true, searchLabel, onSearch)
                 VerticalDivider(

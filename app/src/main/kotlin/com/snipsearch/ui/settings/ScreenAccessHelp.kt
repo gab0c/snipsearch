@@ -28,6 +28,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.snipsearch.R
+import com.snipsearch.ui.theme.appear
 
 /**
  * Shown in the assistant window when no screenshot arrives, which usually means "Use screen and
@@ -40,6 +41,7 @@ internal fun ScreenAccessHelp(onOpenAssistantSettings: () -> Unit, onClose: () -
     Box(
         Modifier
             .fillMaxSize()
+            .appear()
             .background(Color.Black.copy(alpha = 0.6f))
             .pointerInput(onClose) { detectTapGestures { onClose() } }
             .safeDrawingPadding()

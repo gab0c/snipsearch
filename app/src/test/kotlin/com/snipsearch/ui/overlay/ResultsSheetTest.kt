@@ -248,6 +248,54 @@ class ResultsSheetTest {
         } finally { f.session.close() }
     }
 
+    @Test fun resizingDuringEntrancePreservesProgressAndTheSamePage() {
+        org.robolectric.shadows.ShadowChoreographer.setPaused(true)
+        val f = Fixture()
+        try {
+            repeat(5) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16)) }
+            val midway = f.sheet.sheetOffset
+            assertTrue(midway > 400f && midway < 1000f)
+            f.size(1000, 600)
+            assertEquals(midway * .6f, f.sheet.sheetOffset, .01f)
+            f.idle()
+            assertEquals(240f, f.sheet.sheetOffset, .01f)
+            assertSame(f.page, f.session.webView)
+            assertEquals(1, f.page.loads)
+        } finally { f.session.close() }
+    }
+
+    @Test fun navigationFadesOnlyTheLivePageAndNeverReloadsIt() {
+        val f = Fixture()
+        val client = shadowOf(f.page).webViewClient
+        try {
+            client.onPageCommitVisible(f.page, f.session.target)
+            assertTrue(f.page.alpha > 0f && f.page.alpha < 1f)
+            f.idle()
+            assertEquals(1f, f.page.alpha, .01f)
+            assertEquals(1, f.page.loads)
+            f.session.close()
+            client.onPageCommitVisible(f.page, "https://www.google.com/")
+            assertEquals(1f, f.page.alpha, .01f)
+        } finally { f.session.close() }
+    }
+
+    @Test fun disabledMotionShowsTheSheetAndPageImmediately() {
+        val setScale = android.animation.ValueAnimator::class.java.getDeclaredMethod("setDurationScale", Float::class.javaPrimitiveType)
+        setScale.isAccessible = true
+        val scale = android.animation.ValueAnimator.getDurationScale()
+        try {
+            setScale.invoke(null, 0f)
+            val f = Fixture()
+            try {
+                assertEquals(400f, f.sheet.sheetOffset, .01f)
+                f.sheet.settle(ResultsPaneMode.FULL)
+                assertEquals(0f, f.sheet.sheetOffset, .01f)
+                shadowOf(f.page).webViewClient.onPageCommitVisible(f.page, f.session.target)
+                assertEquals(1f, f.page.alpha, .01f)
+            } finally { f.session.close() }
+        } finally { setScale.invoke(null, scale) }
+    }
+
     @Test fun reducedTapReachesPageBeforeExpansionAndDoesNotReload() {
         val f = Fixture()
         assertEquals(ResultsPaneMode.REDUCED, f.sheet.mode)

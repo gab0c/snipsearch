@@ -164,6 +164,9 @@ internal class TextSearchSession(
                     }
                     return true
                 }
+                override fun onPageCommitVisible(view: WebView?, url: String?) {
+                    if (view === web && webView === web && authorized) web.fadeIn(from = PAGE_START_ALPHA)
+                }
                 override fun onPageFinished(view: WebView?, url: String?) {
                     if (view === web && webView === web && authorized) loading = false
                 }
@@ -326,6 +329,7 @@ internal class TextSearchSession(
         catch (_: RuntimeException) { }
         finally {
             runCatching { web.settings.blockNetworkLoads = true; web.stopLoading() }
+            web.animate().cancel()
             (web.parent as? ViewGroup)?.removeView(web)
             runCatching { web.clearHistory() }
             runCatching { web.clearCache(true) }

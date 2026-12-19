@@ -33,6 +33,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.snipsearch.R
+import com.snipsearch.ui.theme.appear
+import com.snipsearch.ui.theme.easeSize
 import com.snipsearch.search.BuiltInProviders
 import com.snipsearch.search.SearchProviderConfig
 import com.snipsearch.storage.ProviderSelectionStore
@@ -111,7 +113,7 @@ class SettingsActivity : ComponentActivity() {
 private fun AddTileRow() {
     val context = LocalContext.current
     var tile by rememberSaveable { mutableStateOf(TileStatus.Idle) }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.easeSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             stringResource(R.string.setup_tile_title),
             Modifier.semantics { heading() },
@@ -135,7 +137,7 @@ private fun AddTileRow() {
         tile.message?.let {
             Text(
                 stringResource(it),
-                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                Modifier.appear().semantics { liveRegion = LiveRegionMode.Polite },
                 style = MaterialTheme.typography.bodySmall,
             )
         }

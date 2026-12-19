@@ -8,6 +8,8 @@ import android.graphics.Rect
 import android.view.Display
 import android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND
 import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -84,6 +86,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.createBitmap
 import com.snipsearch.R
+import com.snipsearch.ui.theme.FADE_MILLIS
+import com.snipsearch.ui.theme.appear
 import com.snipsearch.extraction.AssistStructureParser
 import com.snipsearch.extraction.AssistTextBlock
 import com.snipsearch.extraction.EntityAndQrDetector
@@ -297,20 +301,26 @@ internal fun OverlayScreen(
             } else {
                 null
             }
+            val translated by animateFloatAsState(
+                if (translation?.success != null) 1f else 0f, tween(FADE_MILLIS), label = "translation",
+            )
             ImageViewport(
                 source,
                 originalSize,
                 activeRegion,
                 Modifier.fillMaxSize(),
                 screenshotDescription = cropViewportDescription,
-                dimAlpha = if (translation?.success != null) ({ 0f }) else emphasis,
+                dimAlpha = { emphasis() * (1f - translated) },
                 uncoveredTop = liveStatusBar,
             ) { viewport ->
                 if (translation != null && translation.isOpen) {
                     translation.success?.let { reply ->
                         val blocks = translation.blocks.orEmpty()
                         val labels = remember(source, blocks, reply.texts) { translatedLabels(source, blocks, reply.texts) }
-                        TranslatedTextLayer(viewport, labels, remember(reply.texts) { reply.texts.joinToString("\n") })
+                        TranslatedTextLayer(
+                            viewport, labels, remember(reply.texts) { reply.texts.joinToString("\n") },
+                            Modifier.graphicsLayer { alpha = translated },
+                        )
                         // The translated words are selectable like the original text: Search and Copy act on them.
                         TextSelection(
                             bitmap = source,
@@ -358,7 +368,7 @@ internal fun OverlayScreen(
                             region,
                             viewport,
                             { imageSelection = it },
-                            Modifier.fillMaxSize().semantics { traversalIndex = 4f },
+                            Modifier.fillMaxSize().appear().semantics { traversalIndex = 4f },
                             handleGestures = false,
                             onClear = { imageSelection = null },
                         )
@@ -477,7 +487,7 @@ internal fun OverlayScreen(
                     .align(Alignment.TopStart)
                     .safeDrawingPadding()
                     .padding(horizontal = TOP_CONTROL_SIDE_MARGIN, vertical = TOP_CONTROL_TOP_MARGIN)
-                    .semantics { traversalIndex = 0f },
+                    .appear().semantics { traversalIndex = 0f },
             )
         }
         if (!search.isOpen && !visual.isOpen) {
@@ -628,7 +638,7 @@ internal fun BoxScope.TextSelection(
                 }
                 translation.open(blocks ?: translationBlocks(visible))
             },
-            modifier = Modifier.align(Alignment.TopEnd).safeDrawingPadding()
+            modifier = Modifier.align(Alignment.TopEnd).safeDrawingPadding().appear()
                 .padding(horizontal = TOP_CONTROL_SIDE_MARGIN, vertical = TOP_CONTROL_TOP_MARGIN),
         )
     }
