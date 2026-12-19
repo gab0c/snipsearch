@@ -51,7 +51,7 @@ class ResultsSheetTest {
             return true
         }
     }
-    private class Fixture(webAvailable: Boolean = true) {
+    private class Fixture(webAvailable: Boolean = true, committed: Boolean = true) {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         val page = Page(activity)
         val session = TextSearchSession(activity, cookies = immediateCookies(), online = { true }, createWebView = { if (webAvailable) page else error("Unavailable") })
@@ -60,6 +60,7 @@ class ResultsSheetTest {
         private var time = 1000L
         init {
             session.submit("hello")
+            if (webAvailable && committed) shadowOf(page).webViewClient.onPageCommitVisible(page, session.target)
             sheet = ResultsSheet(activity, session) { dismissals++ }
             activity.setContentView(sheet, android.view.ViewGroup.LayoutParams(1000, 1000))
             shadowOf(Looper.getMainLooper()).idle()
@@ -261,6 +262,21 @@ class ResultsSheetTest {
             assertEquals(240f, f.sheet.sheetOffset, .01f)
             assertSame(f.page, f.session.webView)
             assertEquals(1, f.page.loads)
+        } finally { f.session.close() }
+    }
+
+    @Test fun theBlankPageDoesNotFlashOrReceiveTapsWhileWaitingForContent() {
+        val f = Fixture(committed = false)
+        try {
+            f.idle()
+            assertEquals(0f, f.page.alpha, .01f)
+            f.touch(MotionEvent.ACTION_DOWN, 800f)
+            f.touch(MotionEvent.ACTION_UP, 800f)
+            assertTrue(f.page.touches.isEmpty())
+            // A finish without a separate commit callback must also reveal the page.
+            shadowOf(f.page).webViewClient.onPageFinished(f.page, f.session.target)
+            f.idle()
+            assertEquals(1f, f.page.alpha, .01f)
         } finally { f.session.close() }
     }
 

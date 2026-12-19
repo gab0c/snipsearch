@@ -48,6 +48,7 @@ internal class TextSearchSession(
     private var disposed = false
     private var submission = 0L
     @Volatile private var cookieSession: CookieSessionManager.Session? = null
+    val waitingForPage: Boolean get() = !failed && webView?.alpha == 0f
     val canClearSession: Boolean get() = isOpen && !cookies.busy
     // Clear always ends this search, even offline with no cookie grant to revoke, so no stale
     // query stays launchable. The global clear already wipes every jar: no strict hide follows.
@@ -108,6 +109,9 @@ internal class TextSearchSession(
                     } catch (_: RuntimeException) { fail() }
                 }
             }, onRevoke = { if (webView === web) close() })
+            // The provider has no pixels yet. Let the sheet surface show through until
+            // Chromium can draw the first committed page, including a consent or CAPTCHA page.
+            web.alpha = 0f
             web.webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
                     // The grant's volatile flag closes the gate the moment the manager suspends or revokes it.
@@ -165,10 +169,15 @@ internal class TextSearchSession(
                     return true
                 }
                 override fun onPageCommitVisible(view: WebView?, url: String?) {
-                    if (view === web && webView === web && authorized) web.fadeIn(from = PAGE_START_ALPHA)
+                    if (view === web && webView === web && authorized) {
+                        web.fadeIn(from = minOf(web.alpha, PAGE_START_ALPHA))
+                    }
                 }
                 override fun onPageFinished(view: WebView?, url: String?) {
-                    if (view === web && webView === web && authorized) loading = false
+                    if (view === web && webView === web && authorized) {
+                        if (web.alpha == 0f) web.fadeIn()
+                        loading = false
+                    }
                 }
                 override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
                     if (view === web && webView === web && request?.isForMainFrame == true && authorized) fail()

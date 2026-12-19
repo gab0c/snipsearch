@@ -69,6 +69,8 @@ internal interface ResultsSheetSession {
     val isOpen: Boolean
     val failed: Boolean
     val loading: Boolean get() = false
+    /** A still-blank WebView must not receive taps intended for the loading surface. */
+    val waitingForPage: Boolean get() = false
     /** The search or results page that Open in browser hands off, if any. */
     val target: String?
     fun openInBrowser(context: Context, onOpened: () -> Unit) {
@@ -393,7 +395,7 @@ internal class ResultsSheet(
             val onButton = listOf(back, browser, clear).any {
                 it.visibility == View.VISIBLE && event.x >= it.left && event.x <= it.right
             }
-            return fromTab && !onButton
+            return if (fromTab) !onButton else session.waitingForPage
         }
         if (event.actionMasked != MotionEvent.ACTION_MOVE || !gestureActive || pageOwnsGesture) return dragging
         val dx = event.x - startX
@@ -482,6 +484,7 @@ private fun TextSearchSession.asSheetSession(): ResultsSheetSession {
         override val isOpen get() = text.isOpen
         override val failed get() = text.failed
         override val loading get() = text.loading
+        override val waitingForPage get() = text.waitingForPage
         override val target get() = text.target
         override val canClearSession get() = text.canClearSession
         override fun clearSession(onComplete: (Boolean) -> Unit) = text.clearSession(onComplete)

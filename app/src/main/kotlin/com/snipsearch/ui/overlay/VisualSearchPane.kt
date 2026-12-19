@@ -80,7 +80,8 @@ private class VisualSheetSession(
     /** A status page with Retry, not results; a tap there must not expand the sheet. */
     override val failed get() = visual.phase != VisualSearchSession.Phase.PREPARING &&
         visual.phase != VisualSearchSession.Phase.RESULTS
-    override val loading get() = visual.phase == VisualSearchSession.Phase.PREPARING || visual.isBridgeSubmitting
+    override val waitingForPage get() = visual.phase == VisualSearchSession.Phase.RESULTS && !visual.pageCommitted
+    override val loading get() = visual.phase == VisualSearchSession.Phase.PREPARING || waitingForPage
     override val target: String? get() = visual.resultsPage?.toString()
     override fun openInBrowser(context: Context, onOpened: () -> Unit) {
         if (visual.isLens) visual.openLensInBrowser(onOpened) else super.openInBrowser(context, onOpened)
@@ -121,18 +122,21 @@ private fun VisualSearchBody(session: VisualSearchSession) {
 
         if (session.phase == VisualSearchSession.Phase.RESULTS) {
             // Only the fade restarts on navigation. Re-keying AndroidView would detach the page.
+            val ready = session.pageCommitted
             val page = key(session.resultsPage) { rememberEntrance() }
+            val reveal = if (ready) rememberEntrance() else null
             AndroidView(
                 factory = { FrameLayout(it) },
                 update = session::attachTo,
                 modifier = Modifier.fillMaxSize().graphicsLayer {
-                    alpha = PAGE_START_ALPHA + (1f - PAGE_START_ALPHA) * page.value
+                    alpha = (reveal?.value ?: 0f) * (PAGE_START_ALPHA + (1f - PAGE_START_ALPHA) * page.value)
                 },
             )
         }
         // Overlay progress so the page never shifts or relayouts when the upload finishes.
         AnimatedVisibility(
-            visible = session.phase == VisualSearchSession.Phase.PREPARING || session.isBridgeSubmitting,
+            visible = session.phase == VisualSearchSession.Phase.PREPARING ||
+                (session.phase == VisualSearchSession.Phase.RESULTS && !session.pageCommitted),
             enter = fadeIn(tween(FADE_MILLIS)), exit = fadeOut(tween(FADE_MILLIS)),
         ) {
             val loadingLabel = stringResource(R.string.visual_loading)

@@ -159,6 +159,11 @@ class VisualResultsSheetTest {
         try {
             f.search()
             f.encode()
+            assertFalse(f.session.pageCommitted)
+            // Even a consent page with no browser target must be revealed and scrollable.
+            f.session.showResultsPage(null)
+            assertTrue(f.session.pageCommitted)
+            assertNull(f.session.resultsPage)
             f.tapHeader()
             assertEquals(ResultsPaneMode.REDUCED, f.sheet.mode)
             assertEquals(400f, f.sheet.sheetOffset, .01f)

@@ -54,6 +54,8 @@ internal class VisualSearchSession(
     val isLens get() = provider == BuiltInProviders.GOOGLE_LENS
     /** Marks a committed result. A Lens URL is session-bound and must never be launched. */
     var resultsPage by mutableStateOf<Uri?>(null); private set
+    /** Includes consent and CAPTCHA pages, even when Open in browser is unavailable. */
+    var pageCommitted by mutableStateOf(false); private set
 
     private var crop: Bitmap? = null
     private var provider: SearchProviderConfig.BrowserFormVisualProvider? = null
@@ -106,6 +108,7 @@ internal class VisualSearchSession(
         generation++
         // A local replacement must not be mistaken for global revocation by the Idle callback.
         phase = Phase.IDLE
+        pageCommitted = false
         bridge.cancelActiveSubmission()
         isBridgeSubmitting = false
         when {
@@ -301,6 +304,7 @@ internal class VisualSearchSession(
 
     internal fun showResultsPage(page: Uri?) {
         if (phase != Phase.RESULTS) return
+        pageCommitted = true
         // Consent, CAPTCHA and the upload endpoint are not result pages.
         resultsPage = page?.takeIf {
             !isLens || (it.scheme == "https" && it.encodedAuthority == "www.google.com" &&
