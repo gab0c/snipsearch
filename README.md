@@ -3,7 +3,7 @@
 <p align="center">
   <strong>Select anything on your Android screen and search it.</strong><br>
   A privacy-first take on Circle to Search for GrapheneOS and Android 16–17.<br>
-  Text and QR codes are read on the phone, and nothing leaves it until you tap Search.
+  Text and QR codes are read on the phone. Nothing is sent until you choose an action.
 </p>
 
 <p align="center">
@@ -13,13 +13,13 @@
 </p>
 
 <p align="center">
-  <img src="docs/media/demo.gif" width="280" alt="Demo: selecting a phrase in a MoMA article and searching it, circling the artwork to copy it and identify it with Google Lens, then opening a QR code on Wikipedia from its link chip">
+  <img src="docs/media/demo.gif" width="280" alt="SnipSearch searches selected text, copies and identifies artwork with Google Lens, opens a QR link, and translates the Japanese Wikipedia article on Mount Fuji into English on the phone.">
 </p>
 
 ## What it does
 
 - **Search any text on screen.** Drag across words, even in images or apps that don't let you select text, then search or copy them. Links, email addresses and phone numbers in the selection get their own buttons.
-- **Translate in place.** Tap **Google Translate** on the frozen screen to read the text where it appeared.
+- **[Translate in place](#translate-a-screen).** Read translated text right where it appeared on the screen.
 - **Search or copy part of an image.** Circle something to crop it, adjust the box, then search it with Google Lens, Bing Visual Search or Yandex, or copy it to paste somewhere else.
 - **Open QR codes and barcodes.** Codes on screen are decoded on the phone and labeled with a chip. Tap it to open the link or copy the contents.
 - **See results without leaving the screen.** Results from Google, DuckDuckGo, Brave Search or Startpage open in a sheet over the frozen screen. Results you tap open in your browser.
@@ -53,9 +53,11 @@ flowchart LR
 
 ## Translate a screen
 
-Open SnipSearch over the screen you want to read. When recognition finishes, tap **Google Translate**. The first time, check the destination and choose **Translate**. Later taps send the visible recognized text immediately. The screenshot stays on your phone. The target starts as your phone's language. Use the language buttons to change the source or target at any time, even while a translation is loading, and the screen translates again. Select translated words like any other text to search or copy them. Tap away from the text to move the language bar out of the way. Tap the translation icon to return to the original and select images.
+To try the demo, download **Japanese** in **Settings → Languages for on-device translation**. Open SnipSearch over [Japanese Wikipedia’s Mount Fuji article](https://ja.wikipedia.org/wiki/富士山) and tap **On device**. Set the source language to **Japanese** and the target to **English**. The text stays on your phone.
 
-Google Translate uses Google's web service, which can change or rate-limit requests. If Google asks for verification, complete it in the embedded browser and tap **Retry**. Translation needs network access.
+The target defaults to your phone's language. Tap either language to change it and translate again. Select translated words to search or copy them. Tap away from the text to move the language bar out of the way. Tap the translation icon to return to the original and select images.
+
+You can also tap **Google Translate** without downloading a language. It needs network access. The first time, confirm that you want to send the visible text to Google by tapping **Translate**. Later taps send the text immediately. The screenshot stays on your phone. If Google asks for verification, complete it in the embedded browser and tap **Retry**.
 
 ## Privacy and security
 

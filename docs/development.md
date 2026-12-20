@@ -155,3 +155,46 @@ sha256sum "$apk"
 Send the APK as a file attachment with the commit ID, SHA-256, and the behavior to check on the phone. In T3 Code, a chat attachment transfers the file to the mobile client. A desktop workspace path can be inaccessible from the phone.
 
 For subsequent test builds, keep using the same debug keystore so Android can install updates over the previous build. Debug, dogfood, and release builds all use `com.snipsearch`; debug and dogfood share the debug key, and release builds use a different one. Local release builds produce unsigned APKs. The protected release workflow handles release signing.
+
+## Record the README demo GIF
+
+`docs/media/demo.gif` is a single looping capture (`360×828`, rendered at `width="280"` in `README.md`, ~12 s total) showing SnipSearch on a physical Pixel test phone.
+
+### Prepare the phone
+
+1. Build and install the `dogfood` APK (see above) rather than `debug`, so overlay and sheet animations run at compiled speed.
+2. Confirm SnipSearch is the active digital assistant with screenshot and structure access enabled, and download **Japanese** in **Settings → Languages for on-device translation**.
+3. Clear notifications and avoid screens with personal data or location banners. Enable **Developer options → Show taps** (or overlay a touch dot in post) so taps and drags are visible at README width.
+
+### Scenes and captions
+
+Record clean public pages for four short clips (all shown on a `1080×2340` portrait screen):
+
+1. **Select text → search** — bottom-corner swipe over a MoMA *Physichromie 21* article, drag-select a phrase, tap **Search**, and show the results sheet.
+2. **Circle an image → copy or search** — lasso the artwork on the same page, tap **Copy**, then **Search** with Google Lens.
+3. **QR codes, decoded on-device** — open the overlay over Wikipedia’s QR code article and tap the decoded link chip.
+4. **Translate on-device** — open the overlay over [Japanese Wikipedia’s Mount Fuji article](https://ja.wikipedia.org/wiki/富士山), tap **On device** (Japanese → English), and hold on the translated result long enough to read without zooming.
+
+Capture raw MP4 takes with `adb shell screenrecord` (or `agent-device` recording). For reproducible swipe, drag, and lasso paths, scripted touch events can be played through Android’s built-in `hid` virtual touchscreen command over `adb`. Keep raw takes, `ffmpeg`, and caption fonts in a local cache outside the repository (such as `~/.cache/snipsearch-readme-demo/`).
+
+### Cut, caption, and encode
+
+Use `ffmpeg` to normalize takes to constant frame rate (`fps=30`), scale with `lanczos` to `360×780`, trim idle waits, concatenate the segments, and add a 48 px dark caption bar (`#111827`, total `360×828`) with centered white 18 px text (`Inter SemiBold`):
+
+```bash
+ffmpeg -y -hide_banner -loglevel error \
+  -i take1.mp4 -i take2.mp4 \
+  -filter_complex "
+    ... trim & concat at 360x780 ...
+    [cat]pad=360:828:0:0:color=0x111827,
+    drawtext=fontfile=$FONT:textfile=caption.txt:fontsize=18:fontcolor=white:x=(w-tw)/2:y=794:enable='between(t,0,3.5)',
+    fps=20,split[a][b];
+    [a]palettegen=max_colors=256:stats_mode=full[p];
+    [b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle[out]
+  " \
+  -map '[out]' -loop 0 docs/media/demo.gif
+```
+
+When updating or appending a single scene without re-recording earlier clips, you can keep the existing GIF’s frames and global palette, encode only the new segment with its own `palettegen`/`paletteuse`, attach that palette as a local color table on the appended frames, and tune frame delays (e.g., 40–50 ms) to stay at or under 12 seconds.
+
+Before committing `docs/media/demo.gif`, check that `loop` is `0`, total duration is ~12 seconds, file size is reasonable for GitHub, and key frames remain legible when scaled down to `280` px wide. Update the `alt` text and instructions in `README.md` to match any scene changes.
