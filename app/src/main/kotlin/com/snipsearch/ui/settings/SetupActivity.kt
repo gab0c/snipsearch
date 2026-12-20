@@ -53,17 +53,21 @@ class SetupActivity : ComponentActivity() {
     internal var assistantEnabled by mutableStateOf(false)
         private set
 
+    internal var guide by mutableStateOf(OpenGuide(SetupTrigger.Tile))
+        private set
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         SetupStore(this).setupShown = true
         // Read the role before the first frame so the first slide never shows a stale status.
-        assistantEnabled = isAssistantRoleHeld()
+        refreshSetupStatus()
         setContent {
             SnipTheme {
                 Surface(Modifier.fillMaxSize()) {
                     SetupSlideshow(
                         roleHeld = assistantEnabled,
+                        guide = guide,
                         onOpenAssistantSettings = ::openAssistantSettingsOrExplain,
                         onFinish = ::finish,
                     )
@@ -72,20 +76,30 @@ class SetupActivity : ComponentActivity() {
         }
     }
 
+    private fun refreshSetupStatus() {
+        assistantEnabled = isAssistantRoleHeld()
+        guide = readOpenGuide()
+    }
+
     override fun onResume() {
         super.onResume()
-        assistantEnabled = isAssistantRoleHeld()
+        refreshSetupStatus()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         // The assistant settings page can be closed without pausing this activity.
-        if (hasFocus) assistantEnabled = isAssistantRoleHeld()
+        if (hasFocus) refreshSetupStatus()
     }
 }
 
 @Composable
-private fun SetupSlideshow(roleHeld: Boolean, onOpenAssistantSettings: () -> Unit, onFinish: () -> Unit) {
+private fun SetupSlideshow(
+    roleHeld: Boolean,
+    guide: OpenGuide,
+    onOpenAssistantSettings: () -> Unit,
+    onFinish: () -> Unit,
+) {
     val slides = SetupSlide.entries
     // The requested slide is the saved state. The pager scrolls to each request, even back to a
     // slide it has partly left, and once it comes to rest, its slide becomes the request.
@@ -101,7 +115,10 @@ private fun SetupSlideshow(roleHeld: Boolean, onOpenAssistantSettings: () -> Uni
     val last = page == slides.lastIndex
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth()) { index ->
-            SetupSlideContent(slides[index], index, slides.size, roleHeld, onOpenAssistantSettings, active = index == pager.settledPage)
+            SetupSlideContent(
+                slides[index], index, slides.size, roleHeld, guide, onOpenAssistantSettings,
+                active = index == pager.settledPage,
+            )
         }
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),

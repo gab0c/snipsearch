@@ -39,6 +39,8 @@ class SetupActivityTest {
     @Test fun theSlideshowWalksThroughEachStepWithItsReferencePicture() {
         val app = RuntimeEnvironment.getApplication()
         SetupStore(app).tileAdded = true
+        Settings.Global.putInt(app.contentResolver, "power_button_long_press", 1)
+        Settings.Secure.putInt(app.contentResolver, "navigation_mode", 2)
         val controller = Robolectric.buildActivity(SetupActivity::class.java).setup().visible()
         try {
             var activity = controller.get()
@@ -93,23 +95,38 @@ class SetupActivityTest {
             nodes.assertShows(
                 app.getString(R.string.setup_step_counter, 4, 4),
                 app.getString(R.string.setup_open_title),
-                app.getString(R.string.setup_open_gesture),
-                app.getString(R.string.setup_open_home),
-                app.getString(R.string.setup_open_tile),
                 app.getString(R.string.setup_done),
             )
-            assertTrue(nodes.any { it.description == app.getString(R.string.setup_open_illustration) })
+            nodes.assertGuide(SetupTrigger.Corner)
+            Settings.Global.putInt(app.contentResolver, "power_button_long_press", 5)
+            controller.recreate()
+            controller.get().semantics().assertGuide(SetupTrigger.Power)
+
+            Settings.Global.putInt(app.contentResolver, "power_button_long_press", 1)
+            Settings.Secure.putInt(app.contentResolver, "navigation_mode", 0)
+            controller.recreate()
+            controller.get().semantics().assertGuide(SetupTrigger.Home)
+
+            shadowOf(app.packageManager).setSystemFeature("com.google.android.feature.CONTEXTUAL_SEARCH", true)
+            controller.recreate()
+            activity = controller.get()
+            nodes = activity.semantics()
+            nodes.assertGuide(SetupTrigger.Tile)
             nodes.click(app.getString(R.string.setup_done))
             assertTrue(activity.isFinishing)
         } finally { controller.pause().stop().destroy() }
     }
 
-    @Test fun roleStatusIsReadBeforeTheFirstFrameAndAfterReturningFromSettings() {
-        val roles = shadowOf(RuntimeEnvironment.getApplication().getSystemService(RoleManager::class.java))
+    @Test fun roleAndGuideRefreshOnResumeAndFocusAfterReturningFromSettings() {
+        val app = RuntimeEnvironment.getApplication()
+        val roles = shadowOf(app.getSystemService(RoleManager::class.java))
+        Settings.Global.putInt(app.contentResolver, "power_button_long_press", 5)
+        Settings.Secure.putInt(app.contentResolver, "navigation_mode", 0)
         roles.addAvailableRole(RoleManager.ROLE_ASSISTANT)
         roles.addHeldRole(RoleManager.ROLE_ASSISTANT)
         val created = Robolectric.buildActivity(SetupActivity::class.java).create()
         assertTrue(created.get().assistantEnabled)
+        assertEquals(SetupTrigger.Power, created.get().guide.trigger)
         created.destroy()
 
         roles.removeHeldRole(RoleManager.ROLE_ASSISTANT)
@@ -118,12 +135,26 @@ class SetupActivityTest {
             val activity = controller.get()
             assertFalse(activity.assistantEnabled)
             roles.addHeldRole(RoleManager.ROLE_ASSISTANT)
+            Settings.Global.putInt(app.contentResolver, "power_button_long_press", 1)
             controller.pause().resume()
             assertTrue(activity.assistantEnabled)
+            assertEquals(SetupTrigger.Home, activity.guide.trigger)
             roles.removeHeldRole(RoleManager.ROLE_ASSISTANT)
+            Settings.Secure.putString(app.contentResolver, "contextual_search_package", "example.search")
             activity.onWindowFocusChanged(true)
             assertFalse(activity.assistantEnabled)
+            assertEquals(SetupTrigger.Tile, activity.guide.trigger)
         } finally { controller.pause().stop().destroy() }
+    }
+
+    private fun List<SemanticsNode>.assertGuide(expected: SetupTrigger) {
+        val app = RuntimeEnvironment.getApplication()
+        for (trigger in SetupTrigger.entries) {
+            val instruction = app.getString(trigger.instruction)
+            val description = app.getString(trigger.illustration)
+            assertEquals(instruction, if (trigger == expected || trigger == SetupTrigger.Tile) 1 else 0, count { it.label == instruction })
+            assertEquals(description, trigger == expected, any { it.description == description })
+        }
     }
 
     private val SemanticsNode.label: String?

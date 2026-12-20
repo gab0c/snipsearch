@@ -43,7 +43,13 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
@@ -90,6 +96,7 @@ internal fun SetupSlideContent(
     index: Int,
     count: Int,
     roleHeld: Boolean,
+    guide: OpenGuide,
     onOpenAssistantSettings: () -> Unit,
     active: Boolean = true,
 ) {
@@ -107,7 +114,7 @@ internal fun SetupSlideContent(
             SetupSlide.Role -> RoleSlide(roleHeld, onOpenAssistantSettings, active)
             SetupSlide.ScreenData -> ScreenDataSlide(onOpenAssistantSettings, active)
             SetupSlide.Tile -> TileSlide(active)
-            SetupSlide.Open -> OpenSlide(active)
+            SetupSlide.Open -> OpenSlide(guide, active)
         }
     }
 }
@@ -177,12 +184,11 @@ private fun ColumnScope.TileSlide(active: Boolean) {
 }
 
 @Composable
-private fun ColumnScope.OpenSlide(active: Boolean) {
-    OpenGestureIllustration(active, Modifier.align(Alignment.CenterHorizontally))
-    Bullet(R.string.setup_open_gesture)
-    Bullet(R.string.setup_open_home)
+private fun ColumnScope.OpenSlide(guide: OpenGuide, active: Boolean) {
+    OpenGestureIllustration(guide.trigger, active, Modifier.align(Alignment.CenterHorizontally))
+    if (guide.trigger != SetupTrigger.Tile) Bullet(guide.trigger.instruction)
     Bullet(R.string.setup_open_tile)
-    Text(stringResource(R.string.setup_open_gesture_off), style = MaterialTheme.typography.bodySmall)
+    guide.hint?.let { Text(stringResource(it), style = MaterialTheme.typography.bodySmall) }
 }
 
 /**
@@ -240,16 +246,15 @@ internal fun ReferencePhoto(
     }
 }
 
-/**
- * A phone whose screen is swiped up from the bottom-left corner, after which SnipSearch's glow
- * appears around the edges. Once [active], it plays a few times and then rests on the opened state.
- */
+/** The demonstrated action ends with the same edge glow for every way of opening SnipSearch. */
 @Composable
-private fun OpenGestureIllustration(active: Boolean, modifier: Modifier = Modifier) {
-    val description = stringResource(R.string.setup_open_illustration)
+private fun OpenGestureIllustration(trigger: SetupTrigger, active: Boolean, modifier: Modifier = Modifier) {
+    val description = stringResource(trigger.illustration)
+    val tileIcon = if (trigger == SetupTrigger.Tile) painterResource(R.drawable.ic_qs_snipsearch) else null
+    val onPrimary = MaterialTheme.colorScheme.onPrimary
     val reducedMotion = rememberReducedMotion()
-    val progress = remember { Animatable(if (reducedMotion) 1f else 0f) }
-    LaunchedEffect(active, reducedMotion) {
+    val progress = remember(trigger, reducedMotion) { Animatable(if (reducedMotion) 1f else 0f) }
+    LaunchedEffect(active, reducedMotion, trigger) {
         if (reducedMotion) return@LaunchedEffect
         if (!active) {
             progress.snapTo(0f)
@@ -270,16 +275,17 @@ private fun OpenGestureIllustration(active: Boolean, modifier: Modifier = Modifi
     ) {
         val corner = CornerRadius(22.dp.toPx())
         val inset = 10.dp.toPx()
-        // Screen content placeholders.
+        // Reserve the top of the screen for the Quick Settings grid.
+        val firstBar = if (tileIcon == null) 0 else 4
         val barHeight = 10.dp.toPx()
-        for (i in 0 until 6) {
+        for (i in firstBar until 6) {
             val top = inset + 28.dp.toPx() + i * 22.dp.toPx()
             val width = (size.width - 2 * inset - 16.dp.toPx()) * (if (i % 3 == 2) 0.55f else 0.9f)
             drawRoundRect(content, Offset(inset + 8.dp.toPx(), top), Size(width, barHeight), CornerRadius(barHeight / 2))
         }
         val p = progress.value
-        // 0–45%: the swipe; 40–60%: the glow comes in; the rest holds the opened state.
-        val swipe = FastOutSlowInEasing.transform((p / 0.45f).coerceIn(0f, 1f))
+        // 0–45%: the action; 40–60%: the glow comes in; the rest holds the opened state.
+        val action = (p / 0.45f).coerceIn(0f, 1f)
         val opened = ((p - 0.4f) / 0.2f).coerceIn(0f, 1f)
         val touchAlpha = if (reducedMotion) 1f else 1f - ((p - 0.45f) / 0.15f).coerceIn(0f, 1f)
         for (layer in 0 until 4) {
@@ -293,14 +299,75 @@ private fun OpenGestureIllustration(active: Boolean, modifier: Modifier = Modifi
             )
         }
         drawRoundRect(frame, cornerRadius = corner, style = Stroke(3.dp.toPx()))
-        val start = Offset(inset + 4.dp.toPx(), size.height - inset - 4.dp.toPx())
-        val end = Offset(size.width * 0.45f, size.height * 0.66f)
-        val point = Offset(lerpFloat(start.x, end.x, swipe), lerpFloat(start.y, end.y, swipe))
-        if (touchAlpha > 0f && swipe > 0f) {
-            drawLine(lerp(touch, glow, 0.3f).copy(alpha = 0.4f * touchAlpha), start, point, 10.dp.toPx(), StrokeCap.Round)
-            drawCircle(touch.copy(alpha = 0.85f * touchAlpha), 12.dp.toPx(), point)
+        when (trigger) {
+            SetupTrigger.Corner -> {
+                val start = Offset(inset + 4.dp.toPx(), size.height - inset - 4.dp.toPx())
+                val end = Offset(size.width * 0.45f, size.height * 0.66f)
+                val swipe = FastOutSlowInEasing.transform(action)
+                val point = start + (end - start) * swipe
+                if (touchAlpha > 0f && swipe > 0f) {
+                    val trail = lerp(touch, glow, 0.3f).copy(alpha = 0.4f * touchAlpha)
+                    drawLine(trail, start, point, 10.dp.toPx(), StrokeCap.Round)
+                    drawCircle(touch.copy(alpha = 0.85f * touchAlpha), 12.dp.toPx(), point)
+                }
+            }
+            SetupTrigger.Power -> {
+                val button = Offset(size.width + 2.dp.toPx(), size.height * 0.3f)
+                val half = Offset(0f, 18.dp.toPx())
+                drawLine(touch, button - half, button + half, 7.dp.toPx(), StrokeCap.Round)
+                drawPress(button, touch, action, touchAlpha)
+            }
+            SetupTrigger.Home -> {
+                val home = Offset(center.x, size.height - 25.dp.toPx())
+                drawNavigationButtons(home, frame)
+                drawPress(home, touch, action, touchAlpha)
+            }
+            SetupTrigger.Tile -> {
+                val tile = drawQuickSettings(requireNotNull(tileIcon), content, touch, onPrimary)
+                drawPress(tile, touch, ((action - 0.6f) / 0.4f).coerceAtLeast(0f), touchAlpha)
+            }
         }
     }
+}
+
+private fun DrawScope.drawPress(point: Offset, color: Color, progress: Float, alpha: Float) {
+    val opacity = (progress * 6f).coerceAtMost(1f) * alpha
+    val radius = (12 + 13 * progress).dp.toPx()
+    drawCircle(color.copy(alpha = 0.22f * opacity), radius, point)
+    drawCircle(color.copy(alpha = 0.85f * opacity), radius, point, style = Stroke(2.dp.toPx()))
+}
+
+private fun DrawScope.drawNavigationButtons(home: Offset, color: Color) {
+    val r = 7.dp.toPx()
+    val gap = size.width * 0.26f
+    val back = Path().apply {
+        moveTo(home.x - gap - r, home.y)
+        lineTo(home.x - gap + r, home.y - r)
+        lineTo(home.x - gap + r, home.y + r)
+        close()
+    }
+    drawPath(back, color)
+    drawCircle(color, r, home, style = Stroke(2.dp.toPx()))
+    drawRoundRect(color, home + Offset(gap - r, -r), Size(2 * r, 2 * r), CornerRadius(2.dp.toPx()))
+}
+
+private fun DrawScope.drawQuickSettings(icon: Painter, content: Color, tile: Color, tint: Color): Offset {
+    val width = size.width * 0.38f
+    val height = 36.dp.toPx()
+    val target = Offset(size.width * 0.71f, 86.dp.toPx())
+    for (i in 0..3) {
+        val x = size.width * (if (i % 2 == 0) 0.29f else 0.71f)
+        val y = if (i < 2) 44.dp.toPx() else target.y
+        drawRoundRect(
+            if (i == 3) tile else content, Offset(x - width / 2, y - height / 2),
+            Size(width, height), CornerRadius(height / 2),
+        )
+    }
+    val side = 22.dp.toPx()
+    translate(target.x - side / 2, target.y - side / 2) {
+        with(icon) { draw(Size(side, side), colorFilter = ColorFilter.tint(tint)) }
+    }
+    return target
 }
 
 @Composable
@@ -321,8 +388,6 @@ private fun rememberReducedMotion(): Boolean {
         Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
     }
 }
-
-private fun lerpFloat(from: Float, to: Float, fraction: Float) = from + (to - from) * fraction
 
 private const val HIGHLIGHT_MILLIS = 500
 private const val HIGHLIGHT_DELAY_MILLIS = 250

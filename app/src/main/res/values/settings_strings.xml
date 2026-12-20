@@ -24,10 +24,13 @@
     <string name="setup_tile_already_added">The SnipSearch tile is already in Quick Settings.</string>
     <string name="setup_tile_manual">To add the tile, open Quick Settings, tap Edit, and add SnipSearch from the list.</string>
     <string name="setup_open_title">Open SnipSearch</string>
-    <string name="setup_open_gesture">Gesture navigation: swipe up from a bottom corner of the screen.</string>
-    <string name="setup_open_home">3-button navigation: touch and hold Home.</string>
-    <string name="setup_open_tile">Either navigation: tap the SnipSearch tile in Quick Settings.</string>
+    <string name="setup_open_power">Press and hold the power button.</string>
+    <string name="setup_open_gesture">Swipe up from a bottom corner of the screen.</string>
+    <string name="setup_open_home">Touch and hold Home.</string>
+    <string name="setup_open_tile">Tap the SnipSearch tile in Quick Settings.</string>
     <string name="setup_open_gesture_off">If the corner swipe does nothing, search system Settings for “Swipe to invoke assistant” and turn it on.</string>
+    <string name="setup_open_gesture_or_power">If the swipe does nothing, turn on “Swipe to invoke assistant” in Settings. Or choose “Digital assistant” under “Press and hold power button”.</string>
+    <string name="setup_open_enable_power">To use the power button instead, search Settings for “Press and hold power button” and choose “Digital assistant”.</string>
     <string name="settings_selected">Selected</string>
     <string name="settings_not_selected">Not selected</string>
     <string name="settings_group_selected">Selected: %1$s</string>
@@ -42,6 +45,9 @@
     <string name="setup_tile_steps">Tap Add tile, then Add tile again in the dialog that opens.</string>
     <string name="setup_tile_photo">Android’s “Add tile to Quick Settings” dialog for SnipSearch</string>
     <string name="setup_open_illustration">A phone screen swiped up from its bottom-left corner, which opens SnipSearch</string>
+    <string name="setup_open_power_illustration">A phone’s side power button held down to open SnipSearch</string>
+    <string name="setup_open_home_illustration">The center Home button held down to open SnipSearch</string>
+    <string name="setup_open_tile_illustration">The SnipSearch tile tapped in Quick Settings</string>
     <string name="settings_open_setup">Open SnipSearch Setup</string>
     <string name="screen_help_title">SnipSearch can’t see your screen</string>
     <string name="screen_help_body">“Use screen and app data” is probably off. Turn it on in your assistant settings.</string>
