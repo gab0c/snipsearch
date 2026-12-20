@@ -1,11 +1,14 @@
 package com.snipsearch.ui.overlay
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -16,6 +19,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.snipsearch.R
+import com.snipsearch.ui.theme.appear
+import com.snipsearch.ui.theme.easeSize
+import com.snipsearch.ui.theme.SLIDE_MILLIS
 import com.snipsearch.search.GoogleTranslate
 import java.util.Locale
 
@@ -45,22 +51,26 @@ internal fun BoxScope.TranslationControls(state: ScreenTranslation) {
     val error = state.message
     val providerName = stringResource(state.name)
     // A tap away from the translated text moves the bar, to read the bottom of the page without a second request.
-    val controlsAtTop = state.controlsAtTop
+    val position by animateFloatAsState(
+        if (state.controlsAtTop && translated != null) -1f else 1f, tween(SLIDE_MILLIS), label = "translationBar",
+    )
+    // At the top the bar also clears the 48 dp Close button and a 4 dp gap.
+    val topPadding = 16.dp + 52.dp * ((1f - position) / 2f)
     Surface(
-        Modifier.align(if (controlsAtTop && translated != null) Alignment.TopCenter else Alignment.BottomCenter)
+        Modifier.align(BiasAlignment(0f, position))
             .safeDrawingPadding().padding(horizontal = 16.dp)
-            .padding(top = if (controlsAtTop && translated != null) 68.dp else 16.dp, bottom = 16.dp)
-            .widthIn(max = 460.dp).fillMaxWidth(),
+            .padding(top = topPadding, bottom = 16.dp)
+            .widthIn(max = 460.dp).fillMaxWidth().appear(),
         shape = RoundedCornerShape(32.dp), shadowElevation = 8.dp,
     ) {
-        Column(Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.easeSize().padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             if (state.providers.size > 1) ProviderChoice(state)
             if (translated == null && !state.loading) {
                 Text(
                     if (error != null) stringResource(error)
                     else if (state.remote) stringResource(R.string.translate_disclosure, providerName)
                     else stringResource(R.string.translate_local),
-                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp).appear().semantics { liveRegion = LiveRegionMode.Polite },
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
@@ -82,10 +92,10 @@ internal fun BoxScope.TranslationControls(state: ScreenTranslation) {
                         if (state.loading) {
                             val loading = stringResource(R.string.translate_busy)
                             CircularProgressIndicator(
-                                Modifier.size(24.dp).semantics { contentDescription = "$loading $exit" },
+                                Modifier.size(24.dp).appear().semantics { contentDescription = "$loading $exit" },
                                 color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp,
                             )
-                        } else Icon(painterResource(R.drawable.ic_translate), exit)
+                        } else Icon(painterResource(R.drawable.ic_translate), exit, Modifier.appear())
                     }
                 }
             }
@@ -164,7 +174,7 @@ private fun RowScope.LanguageChoice(
 @Composable
 private fun VerificationPanel(google: GoogleTranslate, retry: () -> Unit, close: () -> Unit) {
     val web = google.challenge ?: return
-    Surface(Modifier.fillMaxSize()) {
+    Surface(Modifier.fillMaxSize().appear(slideFromBottom = true)) {
         Column(Modifier.safeDrawingPadding().imePadding()) {
             Row(Modifier.padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(close) { Icon(painterResource(R.drawable.ic_arrow_back), stringResource(R.string.translate_exit)) }

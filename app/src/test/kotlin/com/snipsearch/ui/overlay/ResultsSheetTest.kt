@@ -51,7 +51,7 @@ class ResultsSheetTest {
             return true
         }
     }
-    private class Fixture(webAvailable: Boolean = true) {
+    private class Fixture(webAvailable: Boolean = true, committed: Boolean = true) {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         val page = Page(activity)
         val session = TextSearchSession(activity, cookies = immediateCookies(), online = { true }, createWebView = { if (webAvailable) page else error("Unavailable") })
@@ -60,6 +60,7 @@ class ResultsSheetTest {
         private var time = 1000L
         init {
             session.submit("hello")
+            if (webAvailable && committed) shadowOf(page).webViewClient.onPageCommitVisible(page, session.target)
             sheet = ResultsSheet(activity, session) { dismissals++ }
             activity.setContentView(sheet, android.view.ViewGroup.LayoutParams(1000, 1000))
             shadowOf(Looper.getMainLooper()).idle()
@@ -246,6 +247,69 @@ class ResultsSheetTest {
             assertEquals(240f, f.sheet.sheetOffset, .01f)
             assertEquals(1, f.page.loads)
         } finally { f.session.close() }
+    }
+
+    @Test fun resizingDuringEntrancePreservesProgressAndTheSamePage() {
+        org.robolectric.shadows.ShadowChoreographer.setPaused(true)
+        val f = Fixture()
+        try {
+            repeat(5) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16)) }
+            val midway = f.sheet.sheetOffset
+            assertTrue(midway > 400f && midway < 1000f)
+            f.size(1000, 600)
+            assertEquals(midway * .6f, f.sheet.sheetOffset, .01f)
+            f.idle()
+            assertEquals(240f, f.sheet.sheetOffset, .01f)
+            assertSame(f.page, f.session.webView)
+            assertEquals(1, f.page.loads)
+        } finally { f.session.close() }
+    }
+
+    @Test fun theBlankPageDoesNotFlashOrReceiveTapsWhileWaitingForContent() {
+        val f = Fixture(committed = false)
+        try {
+            f.idle()
+            assertEquals(0f, f.page.alpha, .01f)
+            f.touch(MotionEvent.ACTION_DOWN, 800f)
+            f.touch(MotionEvent.ACTION_UP, 800f)
+            assertTrue(f.page.touches.isEmpty())
+            // A finish without a separate commit callback must also reveal the page.
+            shadowOf(f.page).webViewClient.onPageFinished(f.page, f.session.target)
+            f.idle()
+            assertEquals(1f, f.page.alpha, .01f)
+        } finally { f.session.close() }
+    }
+
+    @Test fun navigationFadesOnlyTheLivePageAndNeverReloadsIt() {
+        val f = Fixture()
+        val client = shadowOf(f.page).webViewClient
+        try {
+            client.onPageCommitVisible(f.page, f.session.target)
+            assertTrue(f.page.alpha > 0f && f.page.alpha < 1f)
+            f.idle()
+            assertEquals(1f, f.page.alpha, .01f)
+            assertEquals(1, f.page.loads)
+            f.session.close()
+            client.onPageCommitVisible(f.page, "https://www.google.com/")
+            assertEquals(1f, f.page.alpha, .01f)
+        } finally { f.session.close() }
+    }
+
+    @Test fun disabledMotionShowsTheSheetAndPageImmediately() {
+        val setScale = android.animation.ValueAnimator::class.java.getDeclaredMethod("setDurationScale", Float::class.javaPrimitiveType)
+        setScale.isAccessible = true
+        val scale = android.animation.ValueAnimator.getDurationScale()
+        try {
+            setScale.invoke(null, 0f)
+            val f = Fixture()
+            try {
+                assertEquals(400f, f.sheet.sheetOffset, .01f)
+                f.sheet.settle(ResultsPaneMode.FULL)
+                assertEquals(0f, f.sheet.sheetOffset, .01f)
+                shadowOf(f.page).webViewClient.onPageCommitVisible(f.page, f.session.target)
+                assertEquals(1f, f.page.alpha, .01f)
+            } finally { f.session.close() }
+        } finally { setScale.invoke(null, scale) }
     }
 
     @Test fun reducedTapReachesPageBeforeExpansionAndDoesNotReload() {

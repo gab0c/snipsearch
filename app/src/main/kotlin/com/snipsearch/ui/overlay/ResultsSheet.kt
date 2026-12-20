@@ -24,6 +24,9 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -47,10 +50,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.viewinterop.AndroidView
 import com.snipsearch.R
+import com.snipsearch.ui.theme.FADE_MILLIS
+import com.snipsearch.ui.theme.SLIDE_MILLIS
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
@@ -63,6 +69,8 @@ internal interface ResultsSheetSession {
     val isOpen: Boolean
     val failed: Boolean
     val loading: Boolean get() = false
+    /** A still-blank WebView must not receive taps intended for the loading surface. */
+    val waitingForPage: Boolean get() = false
     /** The search or results page that Open in browser hands off, if any. */
     val target: String?
     fun openInBrowser(context: Context, onOpened: () -> Unit) {
@@ -273,7 +281,9 @@ internal class ResultsSheet(
     fun updateContent(background: Int, foreground: Int, link: Int) {
         surface.setColor(background)
         grip.background = GradientDrawable().apply { setColor(foreground); cornerRadius = dp(2).toFloat() }
-        browser.visibility = if (session.target == null) View.GONE else View.VISIBLE
+        val showBrowser = session.target != null
+        if (showBrowser && browser.visibility != View.VISIBLE) browser.fadeIn()
+        browser.visibility = if (showBrowser) View.VISIBLE else View.GONE
         message.setTextColor(foreground)
         globe.setTint(link)
         arrow.setTint(link)
@@ -285,7 +295,9 @@ internal class ResultsSheet(
         back.imageTintList = ColorStateList.valueOf(link)
         clear.isEnabled = session.canClearSession
         clear.alpha = if (clear.isEnabled) 1f else .4f
+        val previous = body.getChildAt(0)
         session.renderInto(body, failureScroll)
+        if (previous !== failureScroll && failureScroll.parent === body) failureScroll.fadeIn()
         val loading = session.loading
         val nextStatus = when {
             !session.isOpen || session.failed -> ""
@@ -301,34 +313,38 @@ internal class ResultsSheet(
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        animation?.cancel()
         gestureActive = false
         // Translate the already measured page once. IME resizes and loading updates must
         // never replay the entrance or recreate the WebView.
         if (!entered && w > 0 && h > 0) {
             entered = true
             sheet.translationY = h.toFloat()
-            settle(mode, entering = true)
+            settle(mode)
+        } else if (animation?.isRunning == true && oldh > 0) {
+            // Insets can settle during the very first frames. Keep travelling from the
+            // same fraction of the viewport instead of snapping to the destination.
+            sheet.translationY *= h.toFloat() / oldh
         } else {
+            animation?.cancel()
             sheet.translationY = offsetFor(mode)
         }
     }
 
     private fun offsetFor(target: ResultsPaneMode) = if (target == ResultsPaneMode.FULL) 0f else height * .4f
 
-    internal fun settle(target: ResultsPaneMode, animate: Boolean = true, entering: Boolean = false) {
+    internal fun settle(target: ResultsPaneMode, animate: Boolean = true) {
         animation?.cancel()
         mode = target
         header.stateDescription = modeStateDescription()
         val destination = offsetFor(target)
-        if (!animate || !ValueAnimator.areAnimatorsEnabled() || sheet.translationY == destination) {
+        if (!animate || height == 0 || !ValueAnimator.areAnimatorsEnabled() || sheet.translationY == destination) {
             sheet.translationY = destination
             return
         }
-        animation = ValueAnimator.ofFloat(sheet.translationY, destination).apply {
-            duration = if (entering) 200 else 220
-            if (entering) interpolator = DecelerateInterpolator()
-            addUpdateListener { sheet.translationY = it.animatedValue as Float }
+        animation = ValueAnimator.ofFloat(sheet.translationY / height, destination / height).apply {
+            duration = SLIDE_MILLIS.toLong()
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { sheet.translationY = height * (it.animatedValue as Float) }
             start()
         }
     }
@@ -379,7 +395,7 @@ internal class ResultsSheet(
             val onButton = listOf(back, browser, clear).any {
                 it.visibility == View.VISIBLE && event.x >= it.left && event.x <= it.right
             }
-            return fromTab && !onButton
+            return if (fromTab) !onButton else session.waitingForPage
         }
         if (event.actionMasked != MotionEvent.ACTION_MOVE || !gestureActive || pageOwnsGesture) return dragging
         val dx = event.x - startX
@@ -440,11 +456,26 @@ internal class ResultsSheet(
 
     override fun onDetachedFromWindow() {
         animation?.cancel()
+        browser.animate().cancel()
+        failureScroll.animate().cancel()
         tracker?.recycle(); tracker = null
         gestureActive = false
         generation++
         super.onDetachedFromWindow()
     }
+}
+
+/** A committed page can already be interactive. Keep it visible throughout navigation. */
+internal const val PAGE_START_ALPHA = .65f
+
+internal fun View.fadeIn(from: Float = 0f) {
+    animate().cancel()
+    if (!ValueAnimator.areAnimatorsEnabled() || !isAttachedToWindow) {
+        alpha = 1f
+        return
+    }
+    alpha = from
+    animate().alpha(1f).setDuration(FADE_MILLIS.toLong()).setInterpolator(DecelerateInterpolator()).start()
 }
 
 private fun TextSearchSession.asSheetSession(): ResultsSheetSession {
@@ -453,6 +484,7 @@ private fun TextSearchSession.asSheetSession(): ResultsSheetSession {
         override val isOpen get() = text.isOpen
         override val failed get() = text.failed
         override val loading get() = text.loading
+        override val waitingForPage get() = text.waitingForPage
         override val target get() = text.target
         override val canClearSession get() = text.canClearSession
         override fun clearSession(onComplete: (Boolean) -> Unit) = text.clearSession(onComplete)
@@ -484,8 +516,15 @@ internal fun ResultsSheetPane(
         val icon = withContext(Dispatchers.IO) { BrowserLinkLauncher.defaultBrowserIcon(sheet.context.applicationContext) }
         if (icon != null) sheet.setBrowserIcon(icon)
     }
+    // Travel down with the overlay's existing close fade. Session teardown, browser
+    // handoff and cancellation still remove the actual page immediately.
+    val exit = animateFloatAsState(
+        if (motion?.exiting == true) 1f else 0f,
+        tween(OverlayMotion.FADE_OUT_MILLIS, easing = FastOutLinearInEasing), label = "sheetExit",
+    )
     Column(
         modifier
+            .graphicsLayer { translationY = size.height * exit.value }
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
             .windowInsetsPadding(WindowInsets.ime),

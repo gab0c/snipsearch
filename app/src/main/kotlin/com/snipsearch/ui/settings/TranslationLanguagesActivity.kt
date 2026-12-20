@@ -40,6 +40,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.snipsearch.R
+import com.snipsearch.ui.theme.appear
+import com.snipsearch.ui.theme.easeSize
 import com.snipsearch.search.TRANSLATION_LANGUAGES
 import com.snipsearch.translation.ondevice.OnDeviceScreenTranslator
 import com.snipsearch.translation.ondevice.OnDeviceTranslation
@@ -109,7 +111,7 @@ private fun LanguagePacksScreen(downloads: PackDownloads) {
 private fun LanguageRow(language: PackLanguage, state: PackState, downloads: PackDownloads) {
     val context = LocalContext.current
     val size = Formatter.formatShortFileSize(context, downloads.size(language.code))
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(Modifier.fillMaxWidth().easeSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(end = 16.dp)) {
                 Text(language.name, style = MaterialTheme.typography.titleMedium)
@@ -148,7 +150,7 @@ private fun LanguageRow(language: PackLanguage, state: PackState, downloads: Pac
         if (state is PackState.Downloading) {
             LinearProgressIndicator(
                 progress = { state.received.toFloat() / state.total.coerceAtLeast(1) },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().appear(),
             )
         }
     }

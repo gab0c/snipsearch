@@ -35,6 +35,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.snipsearch.R
+import com.snipsearch.ui.theme.appear
+import com.snipsearch.ui.theme.easeSize
 import com.snipsearch.search.CookieSessionManager
 import com.snipsearch.search.PrivacyPreferences
 import com.snipsearch.ui.theme.SnipTheme
@@ -93,7 +95,7 @@ class PrivacySettingsActivity : ComponentActivity() {
                         if (clearStatus.isNotEmpty()) {
                             Text(
                                 clearStatus,
-                                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                                Modifier.appear().semantics { liveRegion = LiveRegionMode.Polite },
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
@@ -134,10 +136,10 @@ private fun RetentionChoice(model: PrivacySettingsModel) {
             contentDescription = title
             stateDescription = groupState
         },
-        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         for (strict in listOf(false, true)) {
             val selected = model.strict == strict
+            if (strict) Spacer(Modifier.height(8.dp))
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -159,8 +161,12 @@ private fun RetentionChoice(model: PrivacySettingsModel) {
                     )
                 }
             }
-            if (!strict && !model.strict) {
-                IdleTimeoutField(model, Modifier.padding(start = 48.dp))
+            if (!strict) {
+                // Remove the editable field immediately when switching to Strict. Only its
+                // space collapses, so the other radio option travels with the field.
+                Box(Modifier.fillMaxWidth().easeSize()) {
+                    if (!model.strict) IdleTimeoutField(model, Modifier.padding(start = 48.dp, top = 8.dp).appear())
+                }
             }
         }
     }
