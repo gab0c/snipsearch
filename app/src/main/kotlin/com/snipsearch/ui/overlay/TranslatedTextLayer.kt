@@ -8,6 +8,7 @@ import android.graphics.RectF
 import android.icu.text.BreakIterator
 import android.text.Layout
 import android.text.StaticLayout
+import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
@@ -107,7 +108,7 @@ private fun canWrap(paragraph: List<Row>, row: Row): Boolean {
         (minOf(abs(previous.left - next.left), abs(previous.right - next.right)) <= height / 2 || hanging) &&
         row.text.first() !in BULLETS &&
         // A byline or button in another colour stays apart.
-        sameColor(last.ink, row.ink, INK_TOLERANCE)
+        (last.ink == null || row.ink == null || sameColor(last.ink, row.ink, INK_TOLERANCE))
     if (!wraps) return false
     if (!row.hasLetters) {
         // A number row only ends a wrapped sentence ("1897.", "45 %.", "18:30."), starting at the line's left edge.
@@ -148,14 +149,16 @@ private fun endsSentence(text: String): Boolean {
 private fun endsWithTerminator(text: String): Boolean =
     text.trimEnd('"', '\'', '”', '’', '“', '‘', '»', '«', ')', ']', '}', '」', '』', '）', '】').lastOrNull()?.let { it in ".!?…。！？" } == true
 
-private fun sameColor(a: Int?, b: Int?, tolerance: Int): Boolean {
-    if (a == null || b == null) return true
+private fun sameColor(a: Int, b: Int, tolerance: Int): Boolean {
     return abs(Color.red(a) - Color.red(b)) <= tolerance && abs(Color.green(a) - Color.green(b)) <= tolerance &&
         abs(Color.blue(a) - Color.blue(b)) <= tolerance
 }
 
 /** Antialiasing moves sampled ink a little; YouTube's grey (170) and white (241) text differ by 71. */
 private const val INK_TOLERANCE = 48
+
+/** Allow slight background gradients, but keep a stricter threshold than for antialiased ink. */
+private const val BACKGROUND_TOLERANCE = 16
 
 /**
  * A row's text color for grouping, or null when unclear: an uneven background such as a photo, or too few
@@ -183,16 +186,101 @@ internal fun translatedLabels(
     translations: List<String>,
 ): List<TranslatedLabel> {
     if (bitmap.isRecycled || blocks.size != translations.size) return emptyList()
-    // Sample on the session thread so teardown cannot recycle the source while it is being read.
-    val colors = bitmap.withSoftwarePixels { source ->
-        blocks.map { sampleColors(source, it.lines.first()) }
-    } ?: return emptyList()
-    return blocks.mapIndexedNotNull { index, block ->
-        val text = translations[index]
-        if (text.isBlank() || text == block.text) return@mapIndexedNotNull null
-        val (background, foreground) = colors[index]
-        TranslatedLabel(block, background, fitTranslation(block, text, foreground))
+    // The source may be a temporary software copy. Finish reading it before returning any labels.
+    return bitmap.withSoftwarePixels { source ->
+        val row = IntArray(source.width)
+        try {
+            blocks.mapIndexedNotNull { index, block ->
+                val text = translations[index]
+                if (text.isBlank() || text == block.text) return@mapIndexedNotNull null
+                val (background, foreground) = sampleColors(source, block.lines.first())
+                val centered = block.lines.size == 1 &&
+                    abs(block.bounds.left + block.bounds.right - source.width) <= block.bounds.height / 2
+                val space = labelSpace(source, block, blocks, text, centered, background, row)
+                // Keep the original line strips for erasing and replacing OCR words. Only the layout
+                // and its selectable word bounds get the extra space.
+                val expanded = block.copy(bounds = space)
+                TranslatedLabel(expanded, background, fitTranslation(expanded, text, foreground, centered))
+            }
+        } finally {
+            row.fill(0)
+        }
+    } ?: emptyList()
+}
+
+/**
+ * A short label can become much wider in another script. Borrow only flat background beside
+ * a single row, keeping its leading edge (or a centred heading's midpoint) fixed. Split the
+ * gap between neighbours so two translations cannot claim the same pixels.
+ */
+private fun labelSpace(
+    source: Bitmap,
+    block: TranslationBlock,
+    blocks: List<TranslationBlock>,
+    text: String,
+    centered: Boolean,
+    background: Int,
+    row: IntArray,
+): PixelRegion {
+    val box = block.bounds
+    if (block.lines.size != 1 || box.left < 0 || box.top < 0 ||
+        box.right > source.width || box.bottom > source.height) return box
+
+    // OCR bounds hug the ink. Leave room for the font's ascent and descent, equally on both sides.
+    var padding = minOf(box.height / 5, box.top, source.height - box.bottom)
+    var left = 0
+    var right = source.width
+    for (other in blocks) {
+        if (other === block) continue
+        val b = other.bounds
+        val gap = maxOf(b.top - box.bottom, box.top - b.bottom)
+        if (gap >= padding + b.height / 5) continue
+        when {
+            b.left >= box.right -> right = minOf(right, (box.right + b.left) / 2)
+            b.right <= box.left -> left = maxOf(left, (box.left + b.right + 1) / 2)
+            else -> padding = minOf(padding, gap.coerceAtLeast(0) / 2)
+        }
     }
+    fun clear(y: Int): Boolean {
+        source.getPixels(row, 0, box.width, box.left, y, box.width, 1)
+        return (0 until box.width).all { sameColor(row[it], background, BACKGROUND_TOLERANCE) }
+    }
+    for (d in 1..padding) {
+        if (!clear(box.top - d) || !clear(box.bottom + d - 1)) {
+            padding = d - 1
+            break
+        }
+    }
+
+    val rtl = TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(text, 0, text.length)
+    if (!centered) {
+        if (rtl) right = box.right else left = box.left
+    }
+    // Read a row at a time, narrowing at the first non-background pixel. This catches
+    // icons, rules and numbers too, even when they didn't produce a translation block.
+    val margin = box.height / 5
+    for (y in box.top - padding until box.bottom + padding) {
+        if (left == box.left && right == box.right) break
+        source.getPixels(row, left, source.width, left, y, right - left, 1)
+        for (x in box.left - 1 downTo left) {
+            if (!sameColor(row[x], background, BACKGROUND_TOLERANCE)) {
+                left = minOf(box.left, x + 1 + margin)
+                break
+            }
+        }
+        for (x in box.right until right) {
+            if (!sameColor(row[x], background, BACKGROUND_TOLERANCE)) {
+                right = maxOf(box.right, x - margin)
+                break
+            }
+        }
+    }
+    if (centered) {
+        val extra = minOf(box.left - left, right - box.right)
+        left = box.left - extra
+        right = box.right + extra
+    }
+    return PixelRegion(left, box.top - padding, right, box.bottom + padding)
 }
 
 @Composable
@@ -382,7 +470,12 @@ internal fun sampleColors(source: Bitmap, line: PixelRegion): Pair<Int, Int> {
 }
 
 /** StaticLayout handles script shaping, line breaks and the translated paragraph's direction. */
-internal fun fitTranslation(block: TranslationBlock, text: String, foreground: Int): StaticLayout {
+internal fun fitTranslation(
+    block: TranslationBlock,
+    text: String,
+    foreground: Int,
+    centered: Boolean = false,
+): StaticLayout {
     val box = block.bounds
     fun layout(size: Int): StaticLayout {
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -390,11 +483,12 @@ internal fun fitTranslation(block: TranslationBlock, text: String, foreground: I
             color = foreground
         }
         return StaticLayout.Builder.obtain(text, 0, text.length, paint, box.width)
+            .setAlignment(if (centered) Layout.Alignment.ALIGN_CENTER else Layout.Alignment.ALIGN_NORMAL)
             .setIncludePad(false)
             .build()
     }
     var low = 1
-    var high = block.lines.maxOf { it.height }
+    var high = if (block.lines.size == 1) box.height else block.lines.maxOf { it.height }
     while (low < high) {
         val mid = (low + high + 1) / 2
         val candidate = layout(mid)

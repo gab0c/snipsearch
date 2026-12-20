@@ -501,6 +501,69 @@ class TranslatedTextLayerTest {
     }
 
     @Test
+    fun longerTitleUsesClearSpaceAtTheOriginalScaleAndRemainsSelectable() {
+        val bitmap = Bitmap.createBitmap(1080, 240, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLACK) }
+        val title = PixelRegion(160, 40, 360, 80)
+        val plays = PixelRegion(160, 110, 450, 150)
+        val text = "Chrysanthemums are full of injuries."
+        val blocks = listOf(TranslationBlock("菊花残满地伤", title), TranslationBlock("3.8K plays", plays))
+        val label = translatedLabels(bitmap, blocks, listOf(text, "3.8K plays")).single()
+        assertEquals(1, label.layout.lineCount)
+        assertTrue(label.layout.paint.textSize >= title.height)
+        assertEquals(title.left, label.block.bounds.left)
+        assertEquals(listOf(title), label.block.lines)
+        assertTrue(label.block.bounds.bottom < plays.top)
+        val last = label.words().last()
+        assertEquals("injuries.", text.substring(last.first))
+        assertTrue(last.second.left > title.right)
+        assertTrue(last.second.right <= bitmap.width)
+    }
+
+    @Test
+    fun translatedHeadingStaysCenteredAndDoesNotCoverAnUnrecognizedIcon() {
+        val bitmap = Bitmap.createBitmap(800, 160, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.WHITE)
+            setPixel(620, 70, Color.BLACK)
+        }
+        val heading = PixelRegion(320, 50, 480, 110)
+        val label = translatedLabels(bitmap, listOf(TranslationBlock("专辑", heading)), listOf("Album title")).single()
+        val box = label.block.bounds
+        assertTrue(box.right in 481..619)
+        assertEquals(bitmap.width, box.left + box.right)
+        val layout = label.layout
+        assertEquals(layout.width.toFloat(), layout.getLineLeft(0) + layout.getLineRight(0), 1f)
+    }
+
+    @Test
+    fun neighbouringTranslationsShareTheGapWithoutOverlapping() {
+        val bitmap = Bitmap.createBitmap(600, 120, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+        val first = TranslationBlock("一", PixelRegion(10, 30, 70, 70))
+        val second = TranslationBlock("二", PixelRegion(530, 30, 590, 70))
+        val (left, right) = translatedLabels(bitmap, listOf(first, second), listOf("First option", "الخيار الثاني"))
+        assertTrue(left.block.bounds.right > first.bounds.right)
+        assertTrue(right.block.bounds.left < second.bounds.left)
+        assertNull(left.block.bounds.intersection(right.block.bounds))
+        assertEquals(Layout.DIR_RIGHT_TO_LEFT, right.layout.getParagraphDirection(0))
+        assertEquals(590, right.block.bounds.right)
+    }
+
+    @Test
+    fun backgroundChangesAndAdjacentRowsLimitExpansionAtScreenEdge() {
+        val bitmap = Bitmap.createBitmap(320, 160, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.BLACK)
+            for (y in 0 until height) setPixel(125, y, Color.DKGRAY)
+        }
+        val title = TranslationBlock("A", PixelRegion(0, 0, 80, 40))
+        val subtitle = TranslationBlock("B", PixelRegion(0, 41, 80, 81))
+        val labels = translatedLabels(bitmap, listOf(title, subtitle), listOf("Very long title", "Another long label"))
+        for (label in labels) {
+            assertTrue(label.block.bounds.right in 81..124)
+            assertTrue(label.layout.height <= label.block.bounds.height)
+        }
+        assertNull(labels.first().block.bounds.intersection(labels.last().block.bounds))
+    }
+
+    @Test
     fun translatedWordsReplaceTheCoveredOriginalsInReadingOrder() {
         val bitmap = Bitmap.createBitmap(400, 200, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
         val greeting = PixelRegion(20, 20, 220, 50)
@@ -512,9 +575,13 @@ class TranslatedTextLayerTest {
         assertEquals(listOf("Buenos días"), labels.map { it.text })
         val drawn = labels.single().words()
         assertEquals(listOf(0..5, 7..10), drawn.map { it.first })
+        // The font's ascent and descent can extend equally into the clear background.
+        val expanded = labels.single().block.bounds
+        assertEquals(greeting.top + greeting.bottom, expanded.top + expanded.bottom)
+        assertEquals(greeting.height / 5, greeting.top - expanded.top)
         for ((_, bounds, rtl) in drawn) {
             assertTrue(bounds.left >= greeting.left && bounds.right <= greeting.right)
-            assertTrue(bounds.top >= greeting.top && bounds.bottom <= greeting.bottom)
+            assertTrue(bounds.top >= expanded.top && bounds.bottom <= expanded.bottom)
             assertFalse(rtl)
         }
         assertTrue(drawn[0].second.right <= drawn[1].second.left)
