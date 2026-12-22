@@ -19,7 +19,7 @@ The first release candidate of SnipSearch 1.0.0, a privacy-first take on Circle 
 - **Open QR codes and barcodes.** Codes on screen are decoded on the phone and labeled with a chip. Tap a link's chip to open it, or another code's chip to copy its contents.
 - **Translate the screen in place.** Tap the translate button, which names the service it uses, to read the translation where the text was. Use Google Translate, or translate on the phone with Firefox's translation models: download any of 36 languages under **Languages for on-device translation** in Settings. You can select translated words to search or copy them.
 - **See results without leaving the screen.** Text searches with Google, DuckDuckGo, Brave Search or Startpage, and image searches, open in a sheet over the frozen screen. Results you tap, and **Open in browser**, continue in your browser. Choose the default engines in Settings.
-- **Open it your way.** Swipe up from a bottom corner in gesture navigation, touch and hold Home in 3-button navigation, or tap the SnipSearch tile in Quick Settings. Setup in the app shows how to make SnipSearch your digital assistant.
+- **Open it your way.** Swipe up from a bottom corner in gesture navigation, touch and hold Home in 3-button navigation, or tap the SnipSearch tile in Quick Settings. On phones that open the digital assistant with the power button, hold that instead. Setup in the app shows how to make SnipSearch your digital assistant.
 
 ### Privacy
 

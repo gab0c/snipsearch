@@ -147,7 +147,7 @@ Test the signed APKs downloaded from the release, never a local build.
 On both test phones, the Pixel 7 Pro and the Pixel 6 Pro (GrapheneOS, Android 17):
 
 - [ ] Uninstall the debug or dogfood build, install `snipsearch-<version>-arm64-v8a.apk` fresh, and go through setup: digital assistant, **Use screen and app data**, and the Quick Settings tile.
-- [ ] Open SnipSearch all three ways: the bottom-corner swipe in gesture navigation, touch and hold Home in 3-button navigation, and the Quick Settings tile.
+- [ ] Open SnipSearch all three ways: the bottom-corner swipe in gesture navigation, touch and hold Home in 3-button navigation, and the Quick Settings tile. On a phone that opens the assistant with the power button, hold that too. The last setup step shows the shortcut that matches the phone's settings.
 - [ ] Search selected text with Google, DuckDuckGo, Brave Search and Startpage. Try the link, email and phone chips, and **Copy text**.
 - [ ] Select image areas by lasso and by tap. Search them with Google Lens, Bing Visual Search and Yandex Images. Try **Back to crop**, **Copy image** (paste the image in another app) and **Open in browser**.
 - [ ] Open a QR code's link chip and copy a code that isn't a link.
