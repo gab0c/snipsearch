@@ -56,6 +56,7 @@ body:
     attributes:
       label: How you opened SnipSearch
       options:
+        - Press and hold the power button
         - Swipe up from a bottom corner
         - Touch and hold Home
         - Quick Settings tile
