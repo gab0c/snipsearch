@@ -23,7 +23,15 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.unit.IntSize
+import com.snipsearch.R
 import com.snipsearch.extraction.PixelRegion
+import com.snipsearch.search.ScreenTranslator
+import com.snipsearch.search.TranslationProvider
+import com.snipsearch.search.TranslationRequest
+import com.snipsearch.search.TranslationResult
+import com.snipsearch.ui.theme.SnipTheme
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
@@ -39,7 +47,7 @@ import org.robolectric.annotation.LooperMode
 import java.time.Duration
 import kotlin.math.roundToInt
 
-/** Drives the real pointer-input path of a mounted crop box with framework touch events. */
+/** Drives the real pointer-input paths of a mounted crop box and language bar with framework touch events. */
 @RunWith(RobolectricTestRunner::class)
 @ConscryptMode(ConscryptMode.Mode.OFF)
 @LooperMode(LooperMode.Mode.PAUSED)
@@ -105,12 +113,14 @@ class AdjustableCropBoxGestureTest {
     }
 
     /** Presses at [from], moves through [path] in small steps, and releases at the last point. */
-    private fun drag(m: Mounted, from: Offset, path: List<Offset> = emptyList()) {
+    private fun drag(m: Mounted, from: Offset, path: List<Offset> = emptyList()) = drag(m.view, from, path)
+
+    private fun drag(view: View, from: Offset, path: List<Offset>) {
         // Real uptime stamps: frames() advances the sandbox clock between events.
         val down = android.os.SystemClock.uptimeMillis()
         fun send(action: Int, at: Offset) {
             val event = MotionEvent.obtain(down, android.os.SystemClock.uptimeMillis(), action, at.x, at.y, 0)
-            m.view.dispatchTouchEvent(event)
+            view.dispatchTouchEvent(event)
             event.recycle()
             frames()
         }
@@ -184,13 +194,49 @@ class AdjustableCropBoxGestureTest {
      * One test drives every scenario in sequence. Compose's main frame clock is process-wide, and a
      * fresh Robolectric sandbox restarts uptime, which would stall gesture resumption in a later test.
      */
-    @Test fun mountedCropBoxGestures() {
+    @Test fun mountedOverlayGestures() {
         interiorDragMovesWithExactFingerOffsetReversesAndClampsWithoutDrift()
         minimumAndSmallBoxesStillMoveFromTheirCoreWhileExteriorCornersResize()
         tapsAndOutsideDragsLeaveTheSelectionUnchanged()
         visualSearchCopiesThePixelsOfTheMovedSelection()
         secondFingerTakingOverBeforeOrAfterSlopContinuesWithoutAJump()
         theBoxClaimsItsOwnTouchesAndLeavesTheRestToTheLayerBelow()
+        theLanguageBarDragsByItsButtonsAndLeavesOtherTouchesToTheScreen()
+    }
+
+    private fun theLanguageBarDragsByItsButtonsAndLeavesOtherTouchesToTheScreen() {
+        unclaimedDowns = 0
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
+        try {
+            val activity = controller.get()
+            val translator = object : ScreenTranslator {
+                override fun submit(request: TranslationRequest, callback: (TranslationResult) -> Unit) =
+                    callback(TranslationResult.Success(request.texts, null))
+                override fun close() = Unit
+            }
+            val provider = TranslationProvider("fake", R.string.translate_screen, false, listOf("en"), listOf("de")) { _, _ -> translator }
+            val state = ScreenTranslation(activity, CoroutineScope(Dispatchers.Unconfined), listOf(provider)) { false }
+            state.open(listOf(TranslationBlock("Travel notes", PixelRegion(20, 40, 180, 70))))
+            activity.setContent {
+                SnipTheme {
+                    Box(Modifier.fillMaxSize().pointerInput(Unit) { awaitEachGesture { awaitFirstDown(); unclaimedDowns++ } }) {
+                        TranslationControls(state)
+                    }
+                }
+            }
+            frames()
+            val view = descendants(activity.window.decorView).filterIsInstance<ComposeView>().single()
+            val d = activity.resources.displayMetrics.density
+            val away = Offset(80 * d, view.height / 3f)
+            drag(view, away, listOf(away + Offset(0f, 40 * d)))
+            assertEquals(1, unclaimedDowns)
+            assertEquals(1f, state.controlsPosition)
+            // The source language button, at the left of the bar's bottom row.
+            val button = Offset(80 * d, view.height - 48 * d)
+            drag(view, button, listOf(button - Offset(0f, 120 * d)))
+            assertEquals(1, unclaimedDowns)
+            assertTrue("moved to ${state.controlsPosition}", state.controlsPosition in 0.01f..0.99f)
+        } finally { controller.pause().stop().destroy() }
     }
 
     private fun theBoxClaimsItsOwnTouchesAndLeavesTheRestToTheLayerBelow() {

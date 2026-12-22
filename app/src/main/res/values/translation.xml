@@ -12,6 +12,8 @@
     <string name="translate_source_detected">From %1$s, detected</string>
     <string name="translate_source">From %1$s</string>
     <string name="translate_target">To %1$s</string>
+    <string name="translate_bar">Language bar</string>
+    <string name="translate_bar_move">move it to the other end of the screen</string>
     <string name="translate_busy">Translating screen…</string>
     <string name="translate_empty">No readable text found.</string>
     <string name="translate_limit">Too much text to translate at once. Try a screen with less text.</string>

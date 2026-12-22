@@ -2,6 +2,7 @@ package com.snipsearch.ui.overlay
 
 import android.content.Context
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.snipsearch.R
@@ -51,8 +52,8 @@ internal class ScreenTranslation(
         private set
     var message by mutableStateOf<Int?>(null)
         private set
-    /** Over a translated screen, a tap away from text moves the bar between the bottom and the top. */
-    var controlsAtTop by mutableStateOf(false)
+    /** Where the language bar sits between the top (0) and the bottom (1). It stays there until the translation closes. */
+    var controlsPosition by mutableFloatStateOf(1f)
         private set
     val success get() = result as? TranslationResult.Success
     val isOpen get() = blocks != null
@@ -90,8 +91,14 @@ internal class ScreenTranslation(
         if (!blocks.isNullOrEmpty() && (!next.remote || store.confirmed(next.id))) submit()
     }
 
+    /** Moves the bar by a fraction of its travel, following a finger. */
+    fun dragControls(delta: Float) {
+        controlsPosition = (controlsPosition + delta).coerceIn(0f, 1f)
+    }
+
+    /** Sends the bar to the end of the screen it is farther from. */
     fun moveControls() {
-        controlsAtTop = !controlsAtTop
+        controlsPosition = if (controlsPosition < 0.5f) 1f else 0f
     }
 
     fun submit() {
@@ -142,6 +149,6 @@ internal class ScreenTranslation(
         reset()
         blocks = null
         source = "auto"
-        controlsAtTop = false
+        controlsPosition = 1f
     }
 }

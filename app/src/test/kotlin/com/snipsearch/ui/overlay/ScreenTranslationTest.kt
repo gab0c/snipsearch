@@ -110,6 +110,30 @@ class ScreenTranslationTest {
         assertEquals("de", fakes[1].requests.single().target)
     }
 
+    @Test fun theBarStaysWhereItIsDraggedUntilTheTranslationCloses() {
+        val fakes = mutableListOf<Fake>()
+        val controller = ScreenTranslation(context, scope, listOf(provider(remote = false, fakes))) { false }
+        controller.open(blocks)
+        assertEquals(1f, controller.controlsPosition)
+        controller.dragControls(-0.25f)
+        controller.languages("en", "de")
+        fakes.last().callback!!(TranslationResult.Success(listOf("Reisenotizen"), null))
+        assertEquals(0.75f, controller.controlsPosition)
+        // A tap away sends it to the farther end, wherever it was left.
+        controller.moveControls()
+        assertEquals(0f, controller.controlsPosition)
+        controller.dragControls(0.25f)
+        controller.moveControls()
+        assertEquals(1f, controller.controlsPosition)
+        // Dragging past an end stops there.
+        controller.dragControls(3f)
+        assertEquals(1f, controller.controlsPosition)
+        controller.dragControls(-3f)
+        assertEquals(0f, controller.controlsPosition)
+        controller.close()
+        assertEquals(1f, controller.controlsPosition)
+    }
+
     @Test fun goingOfflineBeforeARetryClosesTheTranslatorAndShowsWhy() {
         val fakes = mutableListOf<Fake>()
         TranslationStore(context).confirm("fake")
