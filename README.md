@@ -55,7 +55,7 @@ flowchart LR
 
 To try the demo, download **Japanese** in **Settings → Languages for on-device translation**. Open SnipSearch over [Japanese Wikipedia’s Mount Fuji article](https://ja.wikipedia.org/wiki/富士山) and tap **On device**. Set the source language to **Japanese** and the target to **English**. The text stays on your phone.
 
-The target defaults to your phone's language. Tap either language to change it and translate again. Select translated words to search or copy them. Tap away from the text to move the language bar out of the way. Tap the translation icon to return to the original and select images.
+The target defaults to your phone's language. Tap either language to change it and translate again. Select translated words to search or copy them. Drag the language bar up or down if it covers something, or tap away from the text to send it to the other end of the screen. Tap the translation icon to return to the original and select images.
 
 You can also tap **Google Translate** without downloading a language. It needs network access. The first time, confirm that you want to send the visible text to Google by tapping **Translate**. Later taps send the text immediately. The screenshot stays on your phone. If Google asks for verification, complete it in the embedded browser and tap **Retry**.
 

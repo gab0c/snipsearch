@@ -1,17 +1,20 @@
 package com.snipsearch.ui.overlay
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
@@ -24,6 +27,7 @@ import com.snipsearch.ui.theme.easeSize
 import com.snipsearch.ui.theme.SLIDE_MILLIS
 import com.snipsearch.search.GoogleTranslate
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 internal fun TranslateButton(provider: Int, onClick: () -> Unit, modifier: Modifier) {
@@ -41,7 +45,7 @@ internal fun TranslateButton(provider: Int, onClick: () -> Unit, modifier: Modif
 }
 
 @Composable
-internal fun BoxScope.TranslationControls(state: ScreenTranslation) {
+internal fun TranslationControls(state: ScreenTranslation) {
     val challenge = state.verification
     if (challenge != null) {
         VerificationPanel(challenge, state::submit, state::close)
@@ -50,20 +54,48 @@ internal fun BoxScope.TranslationControls(state: ScreenTranslation) {
     val translated = state.success
     val error = state.message
     val providerName = stringResource(state.name)
-    // A tap away from the translated text moves the bar, to read the bottom of the page without a second request.
-    val position by animateFloatAsState(
-        if (state.controlsAtTop && translated != null) -1f else 1f, tween(SLIDE_MILLIS), label = "translationBar",
+    // Dragging the bar, or a tap away from the translated text, uncovers what is beneath it. A drag
+    // follows the finger; the other moves slide.
+    var dragging by remember { mutableStateOf(false) }
+    val settled = animateFloatAsState(
+        state.controlsPosition, if (dragging) snap() else tween(SLIDE_MILLIS), label = "translationBar",
     )
-    // At the top the bar also clears the 48 dp Close button and a 4 dp gap.
-    val topPadding = 16.dp + 52.dp * ((1f - position) / 2f)
+    var travel by remember { mutableFloatStateOf(0f) }
     Surface(
-        Modifier.align(BiasAlignment(0f, position))
-            .safeDrawingPadding().padding(horizontal = 16.dp)
-            .padding(top = topPadding, bottom = 16.dp)
-            .widthIn(max = 460.dp).fillMaxWidth().appear(),
+        Modifier.safeDrawingPadding().padding(16.dp)
+            .layout { measurable, constraints ->
+                val bar = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+                // At the top the bar also clears the 48 dp Close button and a 4 dp gap.
+                val room = (constraints.maxHeight - bar.height - 52.dp.roundToPx()).coerceAtLeast(0)
+                travel = room.toFloat()
+                layout(constraints.maxWidth, constraints.maxHeight) {
+                    val position = if (dragging) state.controlsPosition else settled.value
+                    bar.place(
+                        (constraints.maxWidth - bar.width) / 2,
+                        constraints.maxHeight - bar.height - ((1f - position) * room).roundToInt(),
+                    )
+                }
+            }
+            .widthIn(max = 460.dp).fillMaxWidth()
+            // The whole bar drags. Its buttons still take taps.
+            .pointerInput(state) {
+                detectVerticalDragGestures(
+                    onDragStart = { dragging = true },
+                    onDragEnd = { dragging = false },
+                    onDragCancel = { dragging = false },
+                ) { change, distance ->
+                    change.consume()
+                    if (travel > 0f) state.dragControls(distance / travel)
+                }
+            }
+            .appear(),
         shape = RoundedCornerShape(32.dp), shadowElevation = 8.dp,
     ) {
-        Column(Modifier.easeSize().padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            Modifier.easeSize().padding(start = 8.dp, top = 2.dp, end = 8.dp, bottom = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            DragHandle(state::moveControls)
             if (state.providers.size > 1) ProviderChoice(state)
             if (translated == null && !state.loading) {
                 Text(
@@ -106,6 +138,26 @@ internal fun BoxScope.TranslationControls(state: ScreenTranslation) {
                 }
             }
         }
+    }
+}
+
+/** Shows that the bar can be dragged. A screen reader moves the bar by activating it. */
+@Composable
+private fun DragHandle(move: () -> Unit) {
+    val name = stringResource(R.string.translate_bar)
+    val action = stringResource(R.string.translate_bar_move)
+    Box(
+        Modifier.size(width = 64.dp, height = 12.dp).semantics {
+            contentDescription = name
+            role = Role.Button
+            onClick(action) { move(); true }
+        },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier.size(width = 32.dp, height = 4.dp)
+                .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f), CircleShape),
+        )
     }
 }
 
