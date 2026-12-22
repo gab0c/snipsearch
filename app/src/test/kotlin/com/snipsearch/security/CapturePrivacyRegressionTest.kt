@@ -1,5 +1,6 @@
 package com.snipsearch.security
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -95,6 +96,33 @@ class CapturePrivacyRegressionTest {
         assertTrue(hits.joinToString("\n"), hits.isEmpty())
     }
 
+    /**
+     * Stands in for CodeQL's java/android/websettings-allow-content-access, which codeql.yml excludes.
+     * A new WebView belongs in this list only with a test that its settings are locked down.
+     */
+    @Test
+    fun webViewsAreCreatedOnlyWhereContentAccessIsTurnedOff() {
+        val root = file("src/main/kotlin/com/snipsearch")
+        val sources = root.walkTopDown().filter { it.extension == "kt" }
+            .associate { it.toRelativeString(root) to it.readText() }
+        val created = sources.mapValues { (_, text) -> WEB_VIEW_CREATION.findAll(text).count() }.filterValues { it > 0 }
+        assertEquals(
+            mapOf(
+                "search/GoogleTranslate.kt" to 1,
+                "search/WebViewFormUploadBridge.kt" to 1,
+                "ui/overlay/TextSearchPane.kt" to 1,
+            ),
+            created,
+        )
+        for (name in created.keys) {
+            val text = sources.getValue(name)
+            assertTrue(name, "UploadWebViewHardening.harden(" in text || "allowContentAccess = false" in text)
+        }
+        assertTrue("allowContentAccess = false" in sources.getValue("search/UploadWebViewHardening.kt"))
+        val enabled = sources.filterValues(CONTENT_ACCESS_NOT_DISABLED::containsMatchIn).keys
+        assertTrue(enabled.joinToString(), enabled.isEmpty())
+    }
+
     @Test
     fun ocrHasNoNetworkOrIpcBoundaryAndRunsWithoutAnOcrService() {
         val root = file("src/main/kotlin/com/snipsearch/extraction/ocr").parentFile
@@ -109,6 +137,12 @@ class CapturePrivacyRegressionTest {
         assertFalse(file("src/main/aidl").exists())
     }
 }
+
+// A constructor call, a subclass's superclass call or a constructor reference, but not createWebView().
+private val WEB_VIEW_CREATION = Regex("""\bWebView\(|::WebView\b""")
+
+// Any use of the setting, as a property or a setter call, other than turning it off.
+private val CONTENT_ACCESS_NOT_DISABLED = Regex("""allowContentAccess\b(?!\s*=\s*false\b)""", RegexOption.IGNORE_CASE)
 
 private const val PACKS = "src/main/kotlin/com/snipsearch/translation/packs"
 
