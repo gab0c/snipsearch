@@ -19,7 +19,7 @@
 ## What it does
 
 - **Search any text on screen.** Drag across words, even in images or apps that don't let you select text, then search or copy them. Links, email addresses and phone numbers in the selection get their own buttons.
-- **[Translate in place](#translate-a-screen).** Read translated text right where it appeared on the screen.
+- **[Translate in place](#translate-a-screen).** Read translated text right where it appeared on the screen. Translate on the phone with Mozilla's Firefox Translations models once you download a language, or with Google Translate.
 - **Search or copy part of an image.** Circle something to crop it, adjust the box, then search it with Google Lens, Bing Visual Search or Yandex, or copy it to paste somewhere else.
 - **Open QR codes and barcodes.** Codes on screen are decoded on the phone and labeled with a chip. Tap it to open the link or copy the contents.
 - **See results without leaving the screen.** Results from Google, DuckDuckGo, Brave Search or Startpage open in a sheet over the frozen screen. Results you tap open in your browser.
@@ -34,15 +34,21 @@ flowchart LR
         capture --> codes["QR and barcodes<br>ZXing"]
         ocr --> overlay["Overlay<br>select text or<br>circle an image"]
         codes --> overlay
+        overlay --> local["Translation<br>Firefox Translations<br>on ONNX Runtime"]
     end
     subgraph web ["Only after you tap Search or Translate"]
         text["Text search<br>Google, DuckDuckGo,<br>Brave, Startpage"]
         translate["Screen text<br>Google Translate"]
         image["Image search<br>Google Lens,<br>Bing, Yandex"]
     end
-    overlay --> text
-    overlay --> translate
-    overlay --> image
+    subgraph downloads ["Only when you tap Download in Settings"]
+        packs["Language files<br>Mozilla's CDN or<br>GitHub mirror"]
+    end
+    %% The longer links keep the network group to the right of on-device translation.
+    overlay ---> text
+    overlay ---> translate
+    overlay ---> image
+    packs -.-> local
 ```
 
 **No accessibility service, no screen recording.** SnipSearch is a digital assistant app built on Android's `VoiceInteractionService`. When you open it, Android hands it one screenshot and the view hierarchy of the current screen. Between uses it sees nothing and runs nothing in the background. Screens that apps mark as secure with `FLAG_SECURE`, such as banking apps, stay protected: Android sends no screenshot, and SnipSearch says so and closes.
@@ -53,17 +59,20 @@ flowchart LR
 
 ## Translate a screen
 
-To try the demo, download **Japanese** in **Settings → Languages for on-device translation**. Open SnipSearch over [Japanese Wikipedia’s Mount Fuji article](https://ja.wikipedia.org/wiki/富士山) and tap **On device**. Set the source language to **Japanese** and the target to **English**. The text stays on your phone.
+Open SnipSearch over the screen you want to read. When recognition finishes, tap the translate button. It names the service it uses: **On device** or **Google Translate**. The target defaults to your phone's language. The source starts as **Detect**, and the language bar names the language it found. Tap either language to change it, even while a translation is loading, and the screen translates again. Once you've downloaded a language, tap the service name above the language buttons to switch between **On device** and **Google Translate**. SnipSearch starts with the one you used last. Select translated words to search or copy them. Drag the language bar up or down if it covers something, or tap away from the text to send it to the other end of the screen. Tap the translation icon to return to the original and select images.
 
-The target defaults to your phone's language. Tap either language to change it and translate again. Select translated words to search or copy them. Drag the language bar up or down if it covers something, or tap away from the text to send it to the other end of the screen. Tap the translation icon to return to the original and select images.
+**On device.** Open the SnipSearch app from your app list, tap **Languages for on-device translation** and download the languages you read. There are 36 languages, and each one translates to and from English with Mozilla's Firefox Translations models. A language is a 43–106 MB download. After that, translation works without network access and the text never leaves your phone. **Detect** guesses the language of each block of text on its own. Blocks already in the target language, or in a language you haven't downloaded, stay as they are. Translating between two languages other than English, such as Spanish to German, goes through English, so download both.
 
-You can also tap **Google Translate** without downloading a language. It needs network access. The first time, confirm that you want to send the visible text to Google by tapping **Translate**. Later taps send the text immediately. The screenshot stays on your phone. If Google asks for verification, complete it in the embedded browser and tap **Retry**.
+To try the demo, download **Japanese** and open SnipSearch over [Japanese Wikipedia's Mount Fuji article](https://ja.wikipedia.org/wiki/富士山). Translate it with **On device**, with **Japanese** as the source language and **English** as the target.
+
+**Google Translate.** You don't need to download a language, but it needs network access. The first time, confirm that you want to send the visible text to Google by tapping **Translate**. Later taps send the text immediately. The screenshot stays on your phone. Google Translate uses Google's web service, which can change or rate-limit requests. If Google asks for verification, complete it in the embedded browser and tap **Retry**.
 
 ## Privacy and security
 
 - **Screen content never touches storage.** Screenshots, crops and recognized text stay in RAM and are zeroed when the overlay closes. A copied image stays in memory for the clipboard and expires after an hour.
 - **Nothing is sent automatically.** Recognized text, QR contents and pixels go nowhere until you tap Search, Translate or an action chip.
-- **Works without network access.** With GrapheneOS's Network permission turned off, text selection, Copy and QR codes keep working, and Search hands off to your browser.
+- **Works without network access.** With GrapheneOS's Network permission turned off, text selection, Copy, QR codes and on-device translation keep working, and Search hands off to your browser.
+- **On-device translation sends nothing.** Languages download only when you tap **Download** in SnipSearch's settings. Each file comes from Mozilla's CDN or, if that fails, from this repository's [`translation-models-1`](https://github.com/gab0c/snipsearch/releases/tag/translation-models-1) release. That server sees your phone's IP address and which language you downloaded. SnipSearch keeps a file only if it matches a SHA-256 hash built into the app.
 - **No Google or tracking SDKs.** No Google Play services, Firebase, ML Kit, analytics or crash reporting.
 - **Hardened for GrapheneOS.** The app opts into synchronous hardware memory tagging (MTE) on phones that support it and ships 16 KB page-aligned native code. The WebView has no file or content access and keeps each search engine to its own HTTPS origins. Cookies can be cleared with one tap, or on every close.
 
@@ -72,16 +81,24 @@ See the [security model](SECURITY.md) for details and how to report a vulnerabil
 ## Engineering
 
 - **Kotlin and Jetpack Compose**, targeting Android 17 (API 37) with Android 16 as the minimum.
-- **More than 600 unit tests** (JUnit and Robolectric) guard the privacy rules: buffers are scrubbed when the overlay closes, app code has no file-writing APIs, the WebView stays locked down, the manifest requests no accessibility, overlay or screen-recording permissions, and the app degrades cleanly offline.
-- **On-device OCR regression suite.** 13 reference screens run on a Pixel 7 Pro and are scored for accuracy, word positions, reading order and speed against a committed baseline (98% character accuracy today). Every OCR or overlay change has to pass it.
+- **More than 700 unit tests** (JUnit and Robolectric) guard the privacy rules: buffers are scrubbed when the overlay closes, only the language downloader can write files and it never sees screen content, the WebView stays locked down, the manifest requests no accessibility, overlay or screen-recording permissions, and the app degrades cleanly offline.
+- **On-device OCR regression suite.** 14 reference screens run on a Pixel 7 Pro and are scored for accuracy, word positions, reading order and speed against a committed baseline (98% character accuracy today). Every OCR or overlay change has to pass it.
 - **Supply-chain controls.** Gradle checks every dependency's SHA-256 checksum and PGP signature, versions are pinned exactly, and GitHub Actions are pinned to commit SHAs.
-- **Reproducible, isolated releases.** CI builds each release twice from separate clean clones and checks that the APKs match byte for byte. Gradle can only produce unsigned release APKs. Signing and build-provenance attestation happen in a protected GitHub environment, so the release key never reaches the build.
+- **Reproducible, isolated releases.** CI builds each release twice from separate clean clones and checks that the APKs match byte for byte. Gradle can only produce unsigned release APKs. Signing happens in a separate job in a protected GitHub environment, so the release key never reaches the build, and every release APK comes with a build-provenance attestation.
 
-## Status
+## Install
 
-SnipSearch is in active development and hasn't had a release yet. Text, image and QR search work today on a Pixel 7 Pro running GrapheneOS on Android 17. Next up: SearXNG and custom search engines ([#48](https://github.com/gab0c/snipsearch/issues/48), [#53](https://github.com/gab0c/snipsearch/issues/53)), answers from vision models ([#49](https://github.com/gab0c/snipsearch/issues/49), [#50](https://github.com/gab0c/snipsearch/issues/50)), and TalkBack support for text selection ([#64](https://github.com/gab0c/snipsearch/issues/64)).
+SnipSearch needs Android 16 or later and is tested on Pixel phones running GrapheneOS.
 
-## Build and install
+Download an APK from [GitHub Releases](https://github.com/gab0c/snipsearch/releases): `snipsearch-<version>-arm64-v8a.apk` for phones, `snipsearch-<version>-x86_64.apk` for emulators, or `snipsearch-<version>-universal.apk`, which runs on both. Or add `https://github.com/gab0c/snipsearch` in [Obtainium](https://github.com/ImranR98/Obtainium) to get updates. To test release candidates, turn on **Include prereleases** in Obtainium. To check that a download is genuine, follow [Verify a release](SECURITY.md#verify-a-release).
+
+If you built SnipSearch yourself or installed a dogfood or debug build, uninstall it first. Those builds are signed with a different key, so Android won't install a release over them. Uninstalling deletes their settings and downloaded languages.
+
+Then open SnipSearch and follow the setup: choose it as your digital assistant and turn on **Use screen and app data**.
+
+Next up: SearXNG and custom search engines ([#48](https://github.com/gab0c/snipsearch/issues/48), [#53](https://github.com/gab0c/snipsearch/issues/53)), answers from vision models ([#49](https://github.com/gab0c/snipsearch/issues/49), [#50](https://github.com/gab0c/snipsearch/issues/50)), and TalkBack support for text selection ([#64](https://github.com/gab0c/snipsearch/issues/64)).
+
+## Build from source
 
 You need JDK 21 and the Android SDK with API 37.
 
@@ -106,4 +123,4 @@ The [development guide](docs/development.md) covers the full local check (`./scr
 
 ## License
 
-[Apache License 2.0](LICENSE). The bundled OCR models come from PaddleOCR (Apache 2.0) and run on ONNX Runtime (MIT); see the [model notice](app/src/main/assets/ocr/NOTICE.txt).
+[Apache License 2.0](LICENSE). The bundled OCR models come from PaddleOCR (Apache 2.0) and run on ONNX Runtime (MIT); see the [model notice](app/src/main/assets/ocr/NOTICE.txt). Languages downloaded for on-device translation are Mozilla's Firefox Translations models (MPL 2.0); see the [translation notice](app/src/main/assets/translation/NOTICE.txt).
