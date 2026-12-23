@@ -31,7 +31,7 @@
 ### 2.1 What Targeting Android 17 (API 37) Changes
 `targetSdk = 37` opts the app into these Android 17 behaviours. Later milestones must account for them:
 - **Local network endpoints are not supported for now:** on Android 17, connecting to a host on the local network requires the `ACCESS_LOCAL_NETWORK` runtime permission, which SnipSearch does not declare or request. A user-configured SearXNG or OpenAI-compatible endpoint on the LAN (for example a self-hosted SearXNG or Ollama) is therefore not supported on Android 17. Built-in presets and internet-hosted endpoints are unaffected. No milestone covers this.
-- **Certificate Transparency is on by default** for the app's TLS connections. Android 16 leaves it off, so `network_security_config.xml` turns it on for every host (`NetworkSecurityConfigTest`). Do not opt out there.
+- **Certificate Transparency is on by default** for the app's TLS connections. Android 16 leaves it off, so `network_security_config.xml` turns it on for every host (`NetworkSecurityConfigTest`). Android enforces it only while the phone has a log list less than 70 days old; the stock Android 16 emulator images have none and accept unlogged certificates. Do not opt out there.
 - **Orientation, resizability and aspect-ratio locks are ignored on large screens (sw >= 600dp).** The settings UI must lay out correctly at any window size and must not rely on `screenOrientation`. The overlay keeps the orientation it opened in (§4.2); verify that this also holds on a large-screen emulator.
 - **Native libraries loaded with `System.load()` must be read-only.** Bundled libraries loaded from the APK with `System.loadLibrary()` are unaffected; never extract and load a `.so` from writable storage.
 
