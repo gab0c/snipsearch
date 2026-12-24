@@ -13,6 +13,7 @@ import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewConfiguration
+import android.view.WindowInsets as ViewInsets
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.animation.DecelerateInterpolator
 import android.widget.Button
@@ -184,6 +185,8 @@ internal class ResultsSheet(
     private var dragging = false
     private var moved = false
     private var pageOwnsGesture = false
+    /** The finger landed on the navigation handle's strip, where swipes belong to the system. */
+    private var fromHandle = false
     private var gestureActive = false
     private var dismissed = false
     private var generation = 0
@@ -351,7 +354,7 @@ internal class ResultsSheet(
 
     override fun requestDisallowInterceptTouchEvent(disallowIntercept: Boolean) {
         // WebView must not claim swipes that belong to the reduced sheet or top-of-page pull.
-        if (gestureActive && (fromTab || startMode == ResultsPaneMode.REDUCED || startedAtTop) && !pageOwnsGesture) return
+        if (gestureActive && (fromHandle || fromTab || startMode == ResultsPaneMode.REDUCED || startedAtTop) && !pageOwnsGesture) return
         super.requestDisallowInterceptTouchEvent(disallowIntercept)
     }
 
@@ -371,6 +374,7 @@ internal class ResultsSheet(
                 startX = event.x; startY = event.y; startOffset = sheet.translationY; startMode = mode
                 fromTab = event.y - sheet.translationY < header.height
                 startedAtTop = !session.canScrollPageUp()
+                fromHandle = isOnNavigationHandle(event.y)
                 dragging = false; moved = false; pageOwnsGesture = false; gestureActive = true
             }
             MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> if (abs(event.x - startX) > slop || abs(event.y - startY) > slop) moved = true
@@ -401,6 +405,9 @@ internal class ResultsSheet(
         val dx = event.x - startX
         val dy = event.y - startY
         if (abs(dx) <= slop && abs(dy) <= slop) return false
+        // The system takes a Home or Recents swipe only after its first moves arrive here.
+        // Hold both the sheet and the page still until then; taps still reach the page.
+        if (fromHandle) return true
         val canDrag = fromTab || startMode == ResultsPaneMode.REDUCED ||
             (startedAtTop && dy > slop && abs(dy) > abs(dx) && !session.canScrollPageUp())
         if (!canDrag) { pageOwnsGesture = true; return false }
@@ -411,6 +418,7 @@ internal class ResultsSheet(
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (!gestureActive) return false
+        if (fromHandle && moved) return true
         when (event.actionMasked) {
             MotionEvent.ACTION_MOVE -> {
                 if (abs(event.y - startY) > slop || abs(event.x - startX) > slop) { dragging = true; moved = true }
@@ -425,6 +433,12 @@ internal class ResultsSheet(
             MotionEvent.ACTION_CANCEL -> if (gestureActive) settle(startMode)
         }
         return true
+    }
+
+    private fun isOnNavigationHandle(y: Float): Boolean {
+        val strip = rootWindowInsets?.getInsets(ViewInsets.Type.mandatorySystemGestures())?.bottom ?: 0
+        val location = IntArray(2).also(::getLocationInWindow)
+        return strip > 0 && location[1] + y >= rootView.height - strip
     }
 
     private fun performTabClick() { header.performClick() }
