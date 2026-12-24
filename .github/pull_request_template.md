@@ -4,7 +4,7 @@
 
 ## Verification
 
-- [ ] `./scripts/verify-local.sh` passed (strict dependency verification, `lintRelease`, `testDebugUnitTest`, `assembleRelease` + 16 KB ELF alignment, `check-release-isolation.sh`, and Python text-suite host tests)
+- [ ] `./scripts/verify-local.sh` passed (strict dependency verification, `lintRelease`, `testDebugUnitTest`, `assembleRelease` + 16 KB ELF alignment, `check-release-isolation.sh`, `check-apk-policy.py`, and Python text-suite host tests)
 - [ ] Dependency verification intact (no unpinned dependencies; `gradle/libs.versions.toml`, `gradle/verification-metadata.xml`, and `gradle/verification-keyring.keys` updated via `AGENTS.md` §3.2 if dependencies changed)
 - [ ] Privacy and security invariants preserved (zero disk persistence for captures, no release `signingConfigs`, no device serials or personal screen data in diffs/reports)
 

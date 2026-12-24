@@ -7,6 +7,9 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # A hijacked release is usually found within days. Security updates ignore the cooldown.
+    cooldown:
+      default-days: 7
     groups:
       github-actions:
         patterns:
