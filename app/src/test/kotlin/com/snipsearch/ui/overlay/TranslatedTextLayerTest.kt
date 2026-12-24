@@ -1,8 +1,13 @@
 package com.snipsearch.ui.overlay
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.Typeface
 import android.text.Layout
+import android.text.StaticLayout
 import com.snipsearch.extraction.AssistTextBlock
 import com.snipsearch.extraction.OcrLine
 import com.snipsearch.extraction.OcrWord
@@ -41,6 +46,15 @@ class TranslatedTextLayerTest {
     }
 
     @Test
+    fun smallerDetailsUnderATitleStayApart() {
+        // The boxes recognized on a Pixel 7 Pro: a 16 sp medium title over 12 sp details in nearly the same color.
+        val blocks = translationBlocks(
+            listOf(row("Chinese (China)", 64, 1356, 368, 1404), row("Downloaded, 106 MB", 64, 1414, 372, 1450)),
+        )
+        assertEquals(listOf("Chinese (China)", "Downloaded, 106 MB"), blocks.map { it.text })
+    }
+
+    @Test
     fun aLineWithRoomLeftEndsItsParagraph() {
         val blocks = translationBlocks(
             listOf(
@@ -69,7 +83,7 @@ class TranslatedTextLayerTest {
         val grey = Color.rgb(170, 170, 170)
         assertEquals(
             listOf("@viewer • 5mo ago", "Uff tema"),
-            translationBlocks(lines, ink = { if (it.top == 700) grey else Color.WHITE }).map { it.text },
+            translationBlocks(lines, ink = { RowInk(if (it.top == 700) grey else Color.WHITE) }).map { it.text },
         )
     }
 
@@ -364,11 +378,13 @@ class TranslatedTextLayerTest {
                 row("Details", 780, 928, 920, 968),
             ),
             ink = { region ->
-                when (region.top) {
-                    774 -> Color.rgb(170, 170, 170)
-                    928 -> Color.rgb(26, 115, 232)
-                    else -> Color.BLACK
-                }
+                RowInk(
+                    when (region.top) {
+                        774 -> Color.rgb(170, 170, 170)
+                        928 -> Color.rgb(26, 115, 232)
+                        else -> Color.BLACK
+                    },
+                )
             },
         )
         assertEquals(
@@ -456,9 +472,42 @@ class TranslatedTextLayerTest {
             val v = x * 255 / 320
             bitmap.setPixel(x, y, if (y in 88..112 && x % 4 == 0) white else Color.rgb(v, v, v))
         }
-        assertEquals(white, rowInk(bitmap, PixelRegion(0, 0, 320, 40)))
-        assertEquals(grey, rowInk(bitmap, PixelRegion(0, 40, 320, 80)))
+        assertEquals(white, rowInk(bitmap, PixelRegion(0, 0, 320, 40))?.main)
+        assertEquals(grey, rowInk(bitmap, PixelRegion(0, 40, 320, 80))?.main)
         assertNull(rowInk(bitmap, PixelRegion(0, 80, 320, 120)))
+    }
+
+    @Test
+    fun linksDoNotSplitASentenceButALinkColoredButtonStaysApart() {
+        val link = Color.rgb(51, 102, 204)
+        val lines = listOf(
+            row("The mountain is a symbol of the country and spans", 40, 0, 1000, 40),
+            row("Fujiyoshida, Narusawa and Fujinomiya, Gotemba and", 40, 60, 1000, 100),
+            row("See all the places around the mountain", 40, 120, 800, 160),
+        )
+        val bitmap = Bitmap.createBitmap(1080, 160, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+        // Mostly links, then mostly text, then only a link.
+        val linkFrom = listOf(200, 700, 0)
+        for ((i, from) in linkFrom.withIndex()) for (x in 40 until 1000) for (y in 8..32) {
+            if (x % 5 < 2) bitmap.setPixel(x, i * 60 + y, if (x < from) Color.BLACK else link)
+        }
+        assertEquals(
+            listOf("${lines[0].text} ${lines[1].text}", lines[2].text),
+            translationBlocks(lines) { rowInk(bitmap, it) }.map { it.text },
+        )
+    }
+
+    @Test
+    fun misreadCharactersDoNotMakeADenseLabelHeavier() {
+        val bitmap = Bitmap.createBitmap(1080, 300, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+        val canvas = Canvas(bitmap)
+        val caption = canvas.drawParagraph(listOf("富士市役所屋上のミエルラから"), 40f, 80f, 40f)
+        val header = canvas.drawParagraph(listOf("所在地"), 40f, 220f, 60f, weight = 700)
+        val misread = "富士市役所屋上三工方办"
+        val labels = translatedLabels(
+            bitmap, listOf(caption.copy(text = misread, lineTexts = listOf(misread)), header), listOf("City Hall Rooftop", "Location"),
+        )
+        assertEquals(listOf(400, 700), labels.map { it.layout.paint.typeface?.weight ?: 400 })
     }
 
     /** One OCR line whose words share its width by length, a character's width apart. */
@@ -488,15 +537,31 @@ class TranslatedTextLayerTest {
         }
     }
 
+    /** From the top of the first line's ink to the bottom of the last line's. */
+    private fun inkHeight(layout: StaticLayout): Int {
+        val glyphs = Rect()
+        val last = layout.lineCount - 1
+        layout.paint.getTextBounds(layout.text, 0, layout.getLineEnd(0), glyphs)
+        val top = layout.getLineBaseline(0) + glyphs.top
+        layout.paint.getTextBounds(layout.text, layout.getLineStart(last), layout.getLineEnd(last), glyphs)
+        return layout.getLineBaseline(last) + glyphs.bottom - top
+    }
+
+    private fun fit(block: TranslationBlock, text: String): StaticLayout {
+        val line = block.lines.first()
+        val style = SourceStyle(line.height * 0.9f, line.top + line.height * 0.75f, Color.WHITE, Color.BLACK)
+        return fitTranslation(block, text, style).layout
+    }
+
     @Test
     fun reflowsLongerTranslationInPlaceAndUsesTargetDirection() {
         val block = TranslationBlock("Hello", PixelRegion(30, 90, 200, 140))
         val text = "مرحبا بكم في هذا المكان الجميل"
-        val layout = fitTranslation(block, text, Color.BLACK)
+        val layout = fit(block, text)
         assertEquals(Layout.DIR_RIGHT_TO_LEFT, layout.getParagraphDirection(0))
         assertTrue(layout.lineCount > 1)
         assertEquals(text.length, layout.getLineEnd(layout.lineCount - 1))
-        assertTrue(layout.height <= block.bounds.height)
+        assertTrue(inkHeight(layout) <= block.bounds.height)
         for (i in 0 until layout.lineCount) assertTrue(layout.getLineMax(i) <= block.bounds.width)
     }
 
@@ -517,6 +582,123 @@ class TranslatedTextLayerTest {
         assertEquals("injuries.", text.substring(last.first))
         assertTrue(last.second.left > title.right)
         assertTrue(last.second.right <= bitmap.width)
+    }
+
+    /** Draws [lines] like an app would and returns the block recognition finds, with its margin around the ink. */
+    private fun Canvas.drawParagraph(
+        lines: List<String>, x: Float, baseline: Float, size: Float, pitch: Float = 0f, weight: Int = 400, ink: Int = Color.BLACK,
+    ): TranslationBlock {
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = size
+            typeface = Typeface.create(Typeface.DEFAULT, weight, false)
+            color = ink
+        }
+        val glyphs = Rect()
+        val boxes = lines.mapIndexed { i, line ->
+            val y = baseline + i * pitch
+            drawText(line, x, y, paint)
+            paint.getTextBounds(line, 0, line.length, glyphs)
+            val margin = glyphs.height() / 10 + 1
+            PixelRegion(
+                x.toInt() + glyphs.left - 1, y.toInt() + glyphs.top - margin,
+                x.toInt() + glyphs.right + 1, y.toInt() + glyphs.bottom + margin,
+            )
+        }
+        val bounds = PixelRegion(boxes.minOf { it.left }, boxes.minOf { it.top }, boxes.maxOf { it.right }, boxes.maxOf { it.bottom })
+        return TranslationBlock(lines.joinToString(" "), bounds, boxes, lines)
+    }
+
+    @Test
+    fun latinTranslationsKeepTheOriginalSizeWeightAndBaseline() = assertKeepsStyle(paper = Color.WHITE, ink = Color.BLACK)
+
+    @Test
+    fun lightTextOnDarkKeepsItsStyleToo() = assertKeepsStyle(paper = Color.rgb(16, 20, 24), ink = Color.rgb(224, 226, 232))
+
+    private fun assertKeepsStyle(paper: Int, ink: Int) {
+        val bitmap = Bitmap.createBitmap(1080, 700, Bitmap.Config.ARGB_8888).apply { eraseColor(paper) }
+        val canvas = Canvas(bitmap)
+        // Letters of different heights: the size must not follow each label's own box.
+        val names = listOf("Google", "Startpage", "a new screen", "Bing Visual Search")
+        val rows = names.mapIndexed { i, name -> canvas.drawParagraph(listOf(name), 160f, 80f + i * 110, 44f, ink = ink) }
+        val heading = canvas.drawParagraph(listOf("Default text search"), 60f, 520f, 60f, weight = 700, ink = ink)
+        val button = canvas.drawParagraph(listOf("Choose digital assistant"), 60f, 640f, 38f, weight = 500, ink = ink)
+        val labels = translatedLabels(
+            bitmap, rows + heading + button,
+            listOf(
+                "Gúgol", "Página de inicio", "una pantalla nueva", "Búsqueda visual de Bing",
+                "Búsqueda de texto predeterminada", "Elegir el asistente digital",
+            ),
+        )
+        val sizes = labels.map { it.layout.paint.textSize }
+        for (size in sizes.take(4)) assertEquals(44f, size, 1.5f)
+        assertEquals(1, sizes.take(4).distinct().size)
+        assertEquals(60f, sizes[4], 2f)
+        assertEquals(38f, sizes[5], 1.5f)
+        assertEquals(listOf(400, 400, 400, 400, 700, 500), labels.map { it.layout.paint.typeface?.weight ?: 400 })
+        val baselines = labels.map { (it.top + it.layout.getLineBaseline(0)).toFloat() }
+        listOf(80f, 190f, 300f, 410f, 520f, 640f).zip(baselines).forEach { (expected, actual) -> assertEquals(expected, actual, 1.5f) }
+    }
+
+    @Test
+    fun labelsOfOneSizeShareTheirSizeAndHeavierWeight() {
+        fun style(size: Float, weight: Int) = SourceStyle(size, 0f, Color.BLACK, Color.WHITE, weight = weight)
+        val even = evenStyles(
+            listOf(style(42f, 500), style(43f, 700), style(41.5f, 500), style(42.5f, 400), style(60f, 700)),
+        )
+        assertEquals(listOf(500, 500, 500, 400, 700), even.map { it.weight })
+        assertEquals(1, even.take(4).map { it.size }.distinct().size)
+        assertEquals(60f, even.last().size, 0f)
+    }
+
+    @Test
+    fun paragraphsKeepTheirLineSpacingUntilTheTranslationNeedsTheRoom() {
+        val bitmap = Bitmap.createBitmap(1080, 400, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+        val lines = listOf("Results open here when the app has", "network access and in your browser", "when it does not.")
+        val block = Canvas(bitmap).drawParagraph(lines, 60f, 100f, 40f, pitch = 64f)
+        fun label(text: String) = translatedLabels(bitmap, listOf(block), listOf(text)).single()
+
+        val same = label("Los resultados se abren aquí cuando hay red y en el navegador cuando no la hay.").layout
+        assertEquals(40f, same.paint.textSize, 1.5f)
+        assertTrue(same.lineCount in 2..3)
+        assertEquals(64f, (same.getLineBaseline(1) - same.getLineBaseline(0)).toFloat(), 2f)
+
+        // One more line than the original fits by closing up the lines, at the same size.
+        val longer = label(
+            "Los resultados se abren aquí cuando la aplicación tiene acceso a la red y en su navegador preferido " +
+                "cuando no lo tiene por algún motivo.",
+        )
+        assertEquals(4, longer.layout.lineCount)
+        assertEquals(same.paint.textSize, longer.layout.paint.textSize, 2f)
+        assertTrue(longer.layout.getLineBaseline(1) - longer.layout.getLineBaseline(0) < 60)
+        assertTrue(inkHeight(longer.layout) <= longer.block.bounds.height)
+    }
+
+    @Test
+    fun aButtonLabelStaysCenteredInsideItsOutline() {
+        val bitmap = Bitmap.createBitmap(1080, 300, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+        val canvas = Canvas(bitmap)
+        val block = canvas.drawParagraph(listOf("Cookies and site data"), 110f, 114f, 40f)
+        val outline = Paint().apply { style = Paint.Style.STROKE }
+        val left = block.bounds.left - 50
+        val right = block.bounds.right + 50
+        canvas.drawRect(left.toFloat(), 50f, right.toFloat(), 150f, outline)
+        for (text in listOf("Cookies", "Cookies y datos del sitio", "Cookies y otros datos guardados del sitio web")) {
+            val label = translatedLabels(bitmap, listOf(block), listOf(text)).single()
+            val words = label.words()
+            val start = words.first().second.left - left
+            val end = right - words.last().second.right
+            assertTrue("$text: $start $end", start >= 10 && end >= 10 && kotlin.math.abs(start - end) <= 4)
+        }
+    }
+
+    @Test
+    fun onlyDenseScriptsGrowWhenTranslatedIntoLatin() {
+        val bitmap = Bitmap.createBitmap(1080, 200, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.WHITE) }
+        val title = PixelRegion(160, 40, 400, 84)
+        fun size(from: String, to: String) =
+            translatedLabels(bitmap, listOf(TranslationBlock(from, title)), listOf(to)).single().layout.paint.textSize
+        assertEquals(size("菊花残满地伤", "菊の花が散る") * 1.25f, size("菊花残满地伤", "Chrysanthemums"), 0.5f)
+        assertEquals(size("Default search", "默认搜索"), size("Default search", "Búsqueda predeterminada"), 0.5f)
     }
 
     @Test
@@ -558,7 +740,7 @@ class TranslatedTextLayerTest {
         val labels = translatedLabels(bitmap, listOf(title, subtitle), listOf("Very long title", "Another long label"))
         for (label in labels) {
             assertTrue(label.block.bounds.right in 81..124)
-            assertTrue(label.layout.height <= label.block.bounds.height)
+            assertTrue(inkHeight(label.layout) <= label.block.bounds.height)
         }
         assertNull(labels.first().block.bounds.intersection(labels.last().block.bounds))
     }
@@ -575,10 +757,9 @@ class TranslatedTextLayerTest {
         assertEquals(listOf("Buenos días"), labels.map { it.text })
         val drawn = labels.single().words()
         assertEquals(listOf(0..5, 7..10), drawn.map { it.first })
-        // The font's ascent and descent can extend equally into the clear background.
+        // The font's ascent and descent can extend into the clear background.
         val expanded = labels.single().block.bounds
-        assertEquals(greeting.top + greeting.bottom, expanded.top + expanded.bottom)
-        assertEquals(greeting.height / 5, greeting.top - expanded.top)
+        assertTrue(expanded.top <= greeting.top && expanded.bottom >= greeting.bottom)
         for ((_, bounds, rtl) in drawn) {
             assertTrue(bounds.left >= greeting.left && bounds.right <= greeting.right)
             assertTrue(bounds.top >= expanded.top && bounds.bottom <= expanded.bottom)
@@ -609,17 +790,17 @@ class TranslatedTextLayerTest {
         val lines = listOf(PixelRegion(0, 0, 120, 30), PixelRegion(0, 30, 120, 60))
         val block = TranslationBlock("Lisbon is the capital and largest city of Portugal", PixelRegion(0, 0, 120, 60), lines)
         val text = "里斯本是葡萄牙的首都和最大城市"
-        val layout = fitTranslation(block, text, Color.BLACK)
+        val layout = fit(block, text)
         assertTrue(layout.lineCount > 1)
         val ranges = selectableRanges(text, layout)
         assertTrue(ranges.size >= 4)
         assertEquals(text, ranges.joinToString("") { text.substring(it) })
         for (range in ranges) assertEquals(layout.getLineForOffset(range.first), layout.getLineForOffset(range.last))
         // Punctuation stays with its word, as it does after OCR.
-        val latin = fitTranslation(TranslationBlock("x", PixelRegion(0, 0, 400, 30)), "capital, (Lisbon)", Color.BLACK)
+        val latin = fit(TranslationBlock("x", PixelRegion(0, 0, 400, 30)), "capital, (Lisbon)")
         assertEquals(listOf("capital,", "(Lisbon)"), selectableRanges("capital, (Lisbon)", latin).map { "capital, (Lisbon)".substring(it) })
         val list = "東京、大阪、京都。well-known"
-        val oneLine = fitTranslation(TranslationBlock("x", PixelRegion(0, 0, 900, 30)), list, Color.BLACK)
+        val oneLine = fit(TranslationBlock("x", PixelRegion(0, 0, 900, 30)), list)
         assertEquals(1, oneLine.lineCount)
         assertEquals(listOf("東京、", "大阪、", "京都。", "well-known"), selectableRanges(list, oneLine).map { list.substring(it) })
     }
