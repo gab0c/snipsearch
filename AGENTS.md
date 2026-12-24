@@ -122,12 +122,13 @@ All AI coding agents (**Cursor**, **Codex**, and **Hermes**) and human contribut
    - Release your T3 device session as soon as device work ends, including after a failed test and before pausing for user input or handing off. Run the exact agent-device command returned by `device_open` with `close` and no app argument. Confirm your session is absent from `session list` and report any cleanup failure. Reacquire the device when testing resumes. Only the owning agent may close its session.
 2. **Standard Verification Commands (Run Before Finishing Any Task):**
    - **Full Local Host Gate (Recommended — matches `.github/workflows/ci.yml`):** `./scripts/verify-local.sh`
-     - Runs strict dependency verification, `lintRelease`, `testDebugUnitTest`, `assembleRelease` + 16KB ELF alignment (`scripts/check-elf-alignment.sh`), `assembleDebug assembleDebugAndroidTest`, binary AXML/DEX APK isolation (`scripts/check-release-isolation.sh`), and Python text-suite host tests (`python3 -m unittest discover -s scripts -v -p 'test_*.py'`).
+     - Runs strict dependency verification, `lintRelease`, `testDebugUnitTest`, `assembleRelease` + 16KB ELF alignment (`scripts/check-elf-alignment.sh`), `assembleDebug assembleDebugAndroidTest`, binary AXML/DEX APK isolation (`scripts/check-release-isolation.sh`), the APK policy check (`scripts/check-apk-policy.py`), and Python host tests (`python3 -m unittest discover -s scripts -v -p 'test_*.py'`).
    - **Unit & Security Regression Tests:** `./gradlew testDebugUnitTest`
    - **Android Lint Security Gate:** `./gradlew lintRelease`
    - **Dependency Integrity Check:** `./gradlew --dependency-verification strict help`
    - **Release APK Assembly & 16KB Alignment Check:** `./gradlew assembleRelease`
    - **APK Isolation & Python Text-Suite Host Tests:** `./gradlew assembleDebug assembleDebugAndroidTest && scripts/check-release-isolation.sh && python3 -m unittest discover -s scripts -v -p 'test_*.py'`
+   - **APK Policy Check:** `scripts/check-apk-policy.py` compares the built APKs with exact lists of permissions, exported components, native libraries and forbidden dependencies (§1.1, §3.1, §3.3). Change a list only when the maintainer asked for the new permission, component or library, and say so in the PR. Never extend a list just to make a build pass.
    - **On-Device Text Regression & Benchmark Gate (Required for OCR / Extraction / Overlay PRs):**
      - Required whenever a PR modifies `extraction.ocr`, `extraction` (`AssistStructure`, entity, QR/barcode), overlay text selection / gesture / crop logic (`ui`), or the text suite itself (`app/src/textSuiteShared`, `app/src/androidTest`, `scripts/run-text-suite.py`, `scripts/text_suite_lib.py`, `docs/benchmarks/text-suite/`).
      - Run on an awake physical Pixel 7 Pro (`interactiveVerified=true`; see `docs/text-test-suite.md` and `docs/development.md`):

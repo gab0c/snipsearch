@@ -56,8 +56,47 @@ jobs:
       - name: Check text suite APK isolation
         run: scripts/check-release-isolation.sh --expect-test-apk app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk app/build/outputs/apk/release/*.apk app/build/outputs/apk/debug/*.apk
 
+      # Reads the merged manifest and packaged code, so it also catches what a library adds.
+      - name: Check APK permissions, exported components and contents
+        run: scripts/check-apk-policy.py --release app/build/outputs/apk/release/*.apk --debug app/build/outputs/apk/debug/*.apk
+
       - name: Run text suite host Python tests
         run: python3 -m unittest discover -s scripts -v -p 'test_*.py'
+
+  workflow-lint:
+    name: Lint workflows and scripts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      ACTIONLINT_VERSION: 1.7.12
+      ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+      # Applies to shell scripts and, through actionlint, to the workflows' run steps.
+      SHELLCHECK_OPTS: --severity=warning
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run actionlint
+        run: |
+          archive="$RUNNER_TEMP/actionlint.tar.gz"
+          curl -fsSL --retry 3 -o "$archive" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "$ACTIONLINT_SHA256  $archive" | sha256sum --check --strict
+          tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color
+
+      - name: Run ShellCheck
+        run: shellcheck scripts/*.sh
+
+      # The action installs a zizmor build pinned by hash in its own repository.
+      - name: Run zizmor
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          advanced-security: false
+          annotations: true
+          min-severity: medium
 
   dependency-review:
     name: Dependency review

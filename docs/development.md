@@ -23,7 +23,7 @@ For non-interactive shells, keep the workstation’s shell exports in `${XDG_CON
 ./scripts/verify-local.sh
 ```
 
-This runs strict Gradle dependency verification, unit and security regression tests, release lint, unsigned release assembly, debug and instrumentation APK assembly, ELF 16 KB alignment checks, APK release/debug isolation checks ([check-release-isolation.sh](../scripts/check-release-isolation.sh)), and Python host text-suite tests (`scripts/test_*.py`). These host checks run without an emulator or phone. See the [CI workflow](../.github/workflows/ci.yml), [text-test-suite.md](text-test-suite.md), and the [dependency-update instructions](../AGENTS.md) when changing version pins.
+This runs strict Gradle dependency verification, unit and security regression tests, release lint, unsigned release assembly, debug and instrumentation APK assembly, ELF 16 KB alignment checks, APK release/debug isolation checks ([check-release-isolation.sh](../scripts/check-release-isolation.sh)), a check of the APKs' permissions, exported components, native libraries and dependencies ([check-apk-policy.py](../scripts/check-apk-policy.py)), and Python host tests (`scripts/test_*.py`). These host checks run without an emulator or phone. See the [CI workflow](../.github/workflows/ci.yml), [text-test-suite.md](text-test-suite.md), and the [dependency-update instructions](../AGENTS.md) when changing version pins.
 
 ## Check that release builds are reproducible
 
