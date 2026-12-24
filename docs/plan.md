@@ -497,7 +497,7 @@ All GitHub Actions MUST be pinned to full 40-character commit SHAs with top-leve
    - Verifies 16KB ELF alignment on all packaged `.so` files with `scripts/check-elf-alignment.sh` (`readelf -lW`, every `LOAD` segment aligned to a multiple of 16384).
    - Runs `actions/dependency-review-action` on PRs.
 2. **`codeql.yml` (Push to `main`, PRs, Weekly Schedule):**
-   - Runs GitHub CodeQL (`java-kotlin` security-extended suite).
+   - Runs GitHub CodeQL (`java-kotlin` security-extended suite), except the WebView content-access rule, which flags reads of WebViews that are already locked down. `CapturePrivacyRegressionTest` covers it instead.
 3. **`release.yml` (Tag Push `v*` — Protected `release` Environment):**
    - **Job 1 (`build-unsigned`):** Runs in a clean runner with zero secrets. Builds deterministic unsigned release APKs (`arm64-v8a`, `x86_64`, `universal`) and uploads them with their SHA-256 hashes.
    - **Reproducibility gate (`reproducibility`):** Calls `reproducible-build.yml` with zero secrets after Job 1. It builds the tag in two clean clones at different paths, on a separate runner, and fails unless every unsigned APK hash matches across both clean builds and Job 1's `unsigned-apks` artifact. The same workflow also runs after each merge to `main` and weekly.

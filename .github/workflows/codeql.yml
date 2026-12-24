@@ -46,6 +46,13 @@ jobs:
           languages: java-kotlin
           build-mode: manual
           queries: security-extended
+          # This rule expects content access to be turned off after every expression that returns a
+          # WebView, so it flags reads of WebViews that were locked down when they were created.
+          # CapturePrivacyRegressionTest checks where WebViews are created and that they are locked down.
+          config: |
+            query-filters:
+              - exclude:
+                  id: java/android/websettings-allow-content-access
 
       # CodeQL traces the compiler, so the build must start after init and must not reuse a daemon.
       - name: Build
