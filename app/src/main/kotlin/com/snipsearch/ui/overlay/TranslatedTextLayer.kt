@@ -1,10 +1,13 @@
 package com.snipsearch.ui.overlay
 
 import android.graphics.Bitmap
+import android.graphics.Canvas as BitmapCanvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Typeface
 import android.icu.text.BreakIterator
 import android.text.Layout
 import android.text.StaticLayout
@@ -17,27 +20,34 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.core.graphics.createBitmap
 import androidx.core.graphics.withSave
 import com.snipsearch.extraction.AssistTextBlock
 import com.snipsearch.extraction.OcrLine
 import com.snipsearch.extraction.OcrWord
 import com.snipsearch.extraction.PixelRegion
+import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.roundToInt
 
 internal data class TranslationBlock(
     val text: String,
     val bounds: PixelRegion,
     val lines: List<PixelRegion> = listOf(bounds),
+    /** The recognized text of each of [lines]. */
+    val lineTexts: List<String> = listOf(text),
 )
 
 /**
  * Send wrapped sentences together. Keep independent columns and controls in their own boxes. [ink] gives a
  * row's text color, when known, so a label never joins text of another color, such as a grey button or byline.
  */
-internal fun translationBlocks(lines: List<OcrLine>, ink: (PixelRegion) -> Int? = { null }): List<TranslationBlock> {
+internal fun translationBlocks(lines: List<OcrLine>, ink: (PixelRegion) -> RowInk? = { null }): List<TranslationBlock> {
     val paragraphs = mutableListOf<MutableList<Row>>()
+    val unit = textPaint(UNIT)
+    val glyphs = Rect()
     for (line in lines.sortedBy { it.words.firstOrNull()?.bounds?.top }) {
         val words = line.words
         var start = 0
@@ -62,7 +72,12 @@ internal fun translationBlocks(lines: List<OcrLine>, ink: (PixelRegion) -> Int? 
             if (bounds.width <= 0 || bounds.height <= 0) continue
             val hasLetters = text.any(Char::isLetter)
             if (!hasLetters && text.none(::isWrappedNumberOrUnitChar)) continue
-            val row = Row(text, bounds, firstWidth, wordCount, ink(bounds), hasLetters)
+            unit.getTextBounds(text, 0, text.length, glyphs)
+            val row = Row(
+                text, bounds, firstWidth, wordCount, ink(bounds), hasLetters,
+                sizeByWidth = bounds.width.toFloat() / glyphs.width().coerceAtLeast(1),
+                sizeByHeight = bounds.height.toFloat() / glyphs.height().coerceAtLeast(1),
+            )
             val paragraph = paragraphs.lastOrNull { canWrap(it, row) }
             if (paragraph != null) {
                 paragraph.add(row)
@@ -73,7 +88,7 @@ internal fun translationBlocks(lines: List<OcrLine>, ink: (PixelRegion) -> Int? 
     }
     return paragraphs.map { rows ->
         val boxes = rows.map { it.bounds }
-        TranslationBlock(rows.joinToString(" ") { it.text }, boxes.reduce(::union), boxes)
+        TranslationBlock(rows.joinToString(" ") { it.text }, boxes.reduce(::union), boxes, rows.map { it.text })
     }
 }
 
@@ -82,8 +97,11 @@ private class Row(
     val bounds: PixelRegion,
     val firstWord: Int,
     val wordCount: Int,
-    val ink: Int?,
+    val ink: RowInk?,
     val hasLetters: Boolean,
+    /** The text size, relative to other rows, that its width and its height each suggest. */
+    val sizeByWidth: Float,
+    val sizeByHeight: Float,
 )
 
 private fun union(a: PixelRegion, b: PixelRegion) = PixelRegion(
@@ -107,8 +125,13 @@ private fun canWrap(paragraph: List<Row>, row: Row): Boolean {
         previous.right + row.firstWord + height >= margin &&
         (minOf(abs(previous.left - next.left), abs(previous.right - next.right)) <= height / 2 || hanging) &&
         row.text.first() !in BULLETS &&
-        // A byline or button in another colour stays apart.
-        (last.ink == null || row.ink == null || sameColor(last.ink, row.ink, INK_TOLERANCE))
+        // A title's details are smaller. Width tells sizes apart within a few percent; height, which a clipped
+        // bracket can skew, has to agree so that a line in another font stays with its sentence.
+        (paragraph.size > 1 || last.text.first() in BULLETS ||
+            last.sizeByWidth < row.sizeByWidth * TITLE_SCALE || last.sizeByHeight < row.sizeByHeight * 1.1f) &&
+        // A byline or button in another colour stays apart, but a sentence's rows can each mix text and links.
+        (last.ink == null || row.ink == null || sameColor(last.ink.main, row.ink.main, INK_TOLERANCE) ||
+            (last.ink.has(row.ink.main) && row.ink.has(last.ink.main)))
     if (!wraps) return false
     if (!row.hasLetters) {
         // A number row only ends a wrapped sentence ("1897.", "45 %.", "18:30."), starting at the line's left edge.
@@ -120,6 +143,9 @@ private fun canWrap(paragraph: List<Row>, row: Row): Boolean {
     }
     return true
 }
+
+/** A first row this much larger than the next is a title, such as 16 sp over 12 sp details. */
+private const val TITLE_SCALE = 1.25f
 
 private const val BULLETS = "•·◦▪‣●○■"
 
@@ -160,19 +186,25 @@ private const val INK_TOLERANCE = 48
 /** Allow slight background gradients, but keep a stricter threshold than for antialiased ink. */
 private const val BACKGROUND_TOLERANCE = 16
 
+/** A row's [main] text color, with [samples] of all its text, which can include links. */
+internal class RowInk(val main: Int, private val samples: List<Int> = emptyList()) {
+    /** Whether the row also has text in [color]. One sample could be a stray pixel. */
+    fun has(color: Int) = samples.count { sameColor(it, color, INK_TOLERANCE) } >= 2
+}
+
 /**
- * A row's text color for grouping, or null when unclear: an uneven background such as a photo, or too few
+ * A row's text colors for grouping, or null when unclear: an uneven background such as a photo, or too few
  * contrasting samples. The upper quartile of the contrasting samples resists antialiasing and a stray pixel.
  */
-internal fun rowInk(source: Bitmap, row: PixelRegion): Int? {
+internal fun rowInk(source: Bitmap, row: PixelRegion): RowInk? {
     val box = row.intersection(PixelRegion(0, 0, source.width, source.height)) ?: return null
-    fun sample(i: Int, y: Int) = source.getPixel(box.left + i * box.width / 32, y)
-    val edges = List(32) { sample(it, if (it % 2 == 0) box.top else box.bottom - 1) }.map(Color::luminance).sorted()
+    fun sample(i: Int, y: Int) = source.getPixel(box.left + i * box.width / 64, y)
+    val edges = List(64) { sample(it, if (it % 2 == 0) box.top else box.bottom - 1) }.map(Color::luminance).sorted()
     val light = edges[edges.size / 2]
     if (edges[edges.size / 4] < light - 0.1f || edges[edges.size * 3 / 4] > light + 0.1f) return null
     fun contrast(color: Int) = Color.luminance(color).let { (maxOf(it, light) + 0.05f) / (minOf(it, light) + 0.05f) }
-    val ink = (1..3).flatMap { r -> List(32) { sample(it, box.top + r * box.height / 4) } }.filter { contrast(it) > 3f }
-    return if (ink.size < 4) null else ink.sortedBy(::contrast)[ink.size * 3 / 4]
+    val ink = (1..3).flatMap { r -> List(64) { sample(it, box.top + r * box.height / 4) } }.filter { contrast(it) > 3f }
+    return if (ink.size < 8) null else RowInk(ink.sortedBy(::contrast)[ink.size * 3 / 4], ink)
 }
 
 /**
@@ -190,17 +222,20 @@ internal fun translatedLabels(
     return bitmap.withSoftwarePixels { source ->
         val row = IntArray(source.width)
         try {
+            val styles = evenStyles(blocks.map { sourceStyle(source, it, row) })
             blocks.mapIndexedNotNull { index, block ->
                 val text = translations[index]
                 if (text.isBlank() || text == block.text) return@mapIndexedNotNull null
-                val (background, foreground) = sampleColors(source, block.lines.first())
-                val centered = block.lines.size == 1 &&
-                    abs(block.bounds.left + block.bounds.right - source.width) <= block.bounds.height / 2
-                val space = labelSpace(source, block, blocks, text, centered, background, row)
+                var style = styles[index]
+                // A Latin letter fills about half of the square a Chinese character does, so a label at the
+                // same nominal size reads as smaller. Other scripts keep the size they had.
+                if (block.lines.size == 1 && isDenseScript(block.text) && !isDenseScript(text)) {
+                    style = style.copy(size = style.size * DENSE_LABEL_SCALE)
+                }
+                val (space, centered) = labelSpace(source, block, blocks, text, style, row)
                 // Keep the original line strips for erasing and replacing OCR words. Only the layout
                 // and its selectable word bounds get the extra space.
-                val expanded = block.copy(bounds = space)
-                TranslatedLabel(expanded, background, fitTranslation(expanded, text, foreground, centered))
+                fitTranslation(block.copy(bounds = space), text, style, centered)
             }
         } finally {
             row.fill(0)
@@ -208,79 +243,331 @@ internal fun translatedLabels(
     } ?: emptyList()
 }
 
+/** How a paragraph was set on the screen, so its translation can be set the same way. Lengths are image pixels. */
+internal data class SourceStyle(
+    val size: Float,
+    /** The first line's baseline. */
+    val baseline: Float,
+    val background: Int,
+    val foreground: Int,
+    /** Distance between baselines, or null for a single line. */
+    val pitch: Float? = null,
+    val weight: Int = REGULAR,
+    /** Where the first line starts, before its first letter's side bearing, or null when unclear. */
+    val left: Int? = null,
+    /** The size its width suggests: a little large when letters are spaced, but steady across one style's labels. */
+    val sizeByWidth: Float = size,
+)
+
+private const val REGULAR = 400
+private const val MEDIUM = 500
+private const val BOLD = 700
+
+private const val DENSE_LABEL_SCALE = 1.25f
+
+/** Labels this close in size share a style; Material's nearest sizes, such as 22 and 24 sp, are 9% apart. */
+private const val SAME_SIZE = 1.07f
+
+private fun isDenseScript(text: String): Boolean {
+    val dense = text.count {
+        when (Character.UnicodeScript.of(it.code)) {
+            Character.UnicodeScript.HAN, Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA,
+            Character.UnicodeScript.HANGUL -> true
+            else -> false
+        }
+    }
+    return dense * 2 > text.count(Char::isLetter)
+}
+
+private fun textPaint(size: Float, weight: Int = REGULAR) = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+    textSize = size
+    if (weight != REGULAR) typeface = Typeface.create(Typeface.DEFAULT, weight, false)
+}
+
 /**
- * A short label can become much wider in another script. Borrow only flat background beside
- * a single row, keeping its leading edge (or a centred heading's midpoint) fixed. Split the
- * gap between neighbours so two translations cannot claim the same pixels.
+ * Labels that share a text style measure a pixel or so apart. Give each run of close sizes its median. Medium and
+ * bold are also easy to confuse, so the heavier labels of a size share a weight.
+ */
+internal fun evenStyles(styles: List<SourceStyle>): List<SourceStyle> {
+    val result = styles.toMutableList()
+    val order = styles.indices.sortedBy { styles[it].sizeByWidth }
+    var start = 0
+    while (start < order.size) {
+        var end = start + 1
+        while (end < order.size && styles[order[end]].sizeByWidth <= styles[order[start]].sizeByWidth * SAME_SIZE) end++
+        val size = order.subList(start, end).map { styles[it].size }.sorted()[(end - start) / 2]
+        val heavy = order.subList(start, end).map { styles[it].weight }.filter { it != REGULAR }.sorted()
+        for (i in order.subList(start, end)) {
+            val style = styles[i]
+            // The lower median: a tie is more likely medium, the usual weight for controls.
+            val weight = if (style.weight == REGULAR) REGULAR else heavy[(heavy.size - 1) / 2]
+            result[i] = style.copy(size = size, weight = weight)
+        }
+        start = end
+    }
+    return result
+}
+
+/**
+ * Measure the recognized text in the system font and compare it with the ink on the screen. The height gives
+ * the size whatever the letter spacing, and the width catches a height that includes an underline or icon.
+ */
+private fun sourceStyle(source: Bitmap, block: TranslationBlock, row: IntArray): SourceStyle {
+    val (background, foreground) = sampleColors(source, block.lines.first())
+    val unit = textPaint(UNIT)
+    val glyphs = Rect()
+    val sizes = mutableListOf<Float>()
+    val widths = mutableListOf<Float>()
+    // How much taller than its outline text looks once drawn, which depends on its color.
+    var spread = 0f
+    val baselines = mutableListOf<Float>()
+    var weight = REGULAR
+    var left: Int? = null
+    block.lines.forEachIndexed { i, line ->
+        val text = block.lineTexts.getOrElse(i) { block.text }
+        unit.getTextBounds(text, 0, text.length, glyphs)
+        val ink = lineInk(source, line, background, foreground, row)
+        // Recognized boxes keep a small margin around the ink.
+        val top = ink?.top ?: (line.top + line.height / 12f)
+        val bottom = ink?.bottom ?: (line.bottom - line.height / 12f)
+        val byWidth = line.width * UNIT / glyphs.width().coerceAtLeast(1)
+        fun size(): Float {
+            val byHeight = (bottom - top - spread) * UNIT / glyphs.height().coerceAtLeast(1)
+            // A line of dashes or "一" is too thin to size by its height.
+            return if (glyphs.height() < UNIT * 0.4f) minOf(byWidth, line.height.toFloat())
+                else minOf(byWidth, byHeight).coerceAtLeast(byHeight * 0.8f)
+        }
+        var size = size()
+        if (i == 0 && ink != null) {
+            val regular = drawnInk(text, size, REGULAR, foreground)
+            val bold = drawnInk(text, size, BOLD, foreground)
+            spread = (regular.height - glyphs.height() * size / UNIT).coerceIn(-2f, 2f)
+            val drawnAt = size
+            size = size()
+            // Chinese, Japanese and Korean aren't letter-spaced, so a line wider than its recognized text and the
+            // box's margin has ink the recognition missed, such as kana misread as something simpler.
+            val drawn = glyphs.width() * size / UNIT
+            val missed = if (isDenseScript(text)) ((line.width - line.height / 8f) / drawn).coerceAtLeast(1f) else 1f
+            weight = inkWeight(ink.area * (drawnAt / size) * (drawnAt / size) / missed, regular.area, bold.area)
+            left = ink.left?.let { (it - glyphs.left * size / UNIT).roundToInt() }
+        }
+        sizes += size
+        widths += byWidth
+        baselines += (top + bottom - (glyphs.top + glyphs.bottom) * size / UNIT) / 2
+    }
+    return SourceStyle(
+        size = sizes.sorted()[sizes.size / 2].coerceAtLeast(1f),
+        baseline = baselines.first(),
+        background = background,
+        foreground = foreground,
+        pitch = if (baselines.size > 1) (baselines.last() - baselines.first()) / (baselines.size - 1) else null,
+        weight = weight,
+        left = left,
+        sizeByWidth = widths.sorted()[widths.size / 2],
+    )
+}
+
+/** Text is measured at this size and scaled, so hinting and rounding don't matter. */
+private const val UNIT = 100f
+
+private class LineInk(val top: Float, val bottom: Float, val left: Int?, val area: Float)
+
+/** Where [line] holds ink and how much of it, or null when the background is too uneven to tell. */
+private fun lineInk(source: Bitmap, line: PixelRegion, background: Int, foreground: Int, row: IntArray): LineInk? {
+    // The box can clip a bracket or descender by a pixel or two.
+    val slack = line.height / 8
+    val screen = PixelRegion(0, 0, source.width, source.height)
+    val box = line.intersection(screen) ?: return null
+    val outer = PixelRegion(line.left - slack, line.top - slack, line.right + slack, line.bottom + slack).intersection(screen) ?: return null
+    fun distance(color: Int) = abs(Color.red(color) - Color.red(background)) +
+        abs(Color.green(color) - Color.green(background)) + abs(Color.blue(color) - Color.blue(background))
+    val full = distance(foreground).toFloat()
+    if (full == 0f) return null
+    var left = outer.right
+    var area = 0f
+    fun hasInk(y: Int): Boolean {
+        source.getPixels(row, 0, source.width, outer.left, y, outer.width, 1)
+        var ink = false
+        for (x in 0 until outer.width) {
+            val coverage = (distance(row[x]) / full).coerceAtMost(1f)
+            area += coverage
+            if (coverage > INK_COVERAGE) {
+                ink = true
+                left = minOf(left, outer.left + x)
+            }
+        }
+        return ink
+    }
+    var top = -1
+    var bottom = -1
+    for (y in box.top until box.bottom) {
+        if (hasInk(y)) {
+            if (top < 0) top = y
+            bottom = y + 1
+        }
+    }
+    if (top < 0) return null
+    if (top == box.top) while (top > outer.top && hasInk(top - 1)) top--
+    if (bottom == box.bottom) while (bottom < outer.bottom && hasInk(bottom)) bottom++
+    // Ink past both edges is a photo or gradient, not a line of text.
+    if (top == outer.top && bottom == outer.bottom) return null
+    return LineInk(top.toFloat(), bottom.toFloat(), left.takeIf { it > outer.left }, area)
+}
+
+/** A pixel this much of the way from the background to the text color counts as ink, not antialiasing. */
+private const val INK_COVERAGE = 0.4f
+
+/** Tell regular, medium and bold text apart by the ink [area] it covers, next to the same text drawn both ways. */
+private fun inkWeight(area: Float, regular: Float, bold: Float): Int {
+    if (regular <= 0f) return REGULAR
+    val boldness = (area - regular) / (bold - regular).coerceAtLeast(regular * 0.05f)
+    return when {
+        boldness > 0.77f -> BOLD
+        boldness > 0.25f -> MEDIUM
+        else -> REGULAR
+    }
+}
+
+private class DrawnInk(val height: Int, val area: Float)
+
+/** Draw [text] and measure it as [lineInk] does. Android draws light and dark text with different edges, hence [color]. */
+private fun drawnInk(text: String, size: Float, weight: Int, color: Int): DrawnInk {
+    val paint = textPaint(size, weight).apply { this.color = color }
+    val bitmap = createBitmap(ceil(paint.measureText(text)).toInt() + 2, ceil(size * 1.5f).toInt(), Bitmap.Config.ALPHA_8)
+    val pixels = ByteArray(bitmap.byteCount)
+    try {
+        BitmapCanvas(bitmap).drawText(text, 1f, floor(size * 1.1f), paint)
+        bitmap.copyPixelsToBuffer(ByteBuffer.wrap(pixels))
+        var area = 0L
+        var top = -1
+        var bottom = 0
+        val stride = bitmap.rowBytes
+        for (y in 0 until bitmap.height) {
+            var most = 0
+            for (i in y * stride until (y + 1) * stride) {
+                val alpha = pixels[i].toInt() and 0xFF
+                area += alpha
+                if (alpha > most) most = alpha
+            }
+            if (most > INK_COVERAGE * 255) {
+                if (top < 0) top = y
+                bottom = y + 1
+            }
+        }
+        return DrawnInk(if (top < 0) 0 else bottom - top, area / 255f)
+    } finally {
+        pixels.fill(0)
+        bitmap.eraseColor(Color.TRANSPARENT)
+        bitmap.recycle()
+    }
+}
+
+/**
+ * The room a translation may use, and whether to centre it. It borrows only flat background: enough above and
+ * below for the font's ascent and descent, and width beside the text, keeping its leading edge (or a centred
+ * label's midpoint) fixed. Neighbours split the gap between them so two translations cannot claim the same pixels.
  */
 private fun labelSpace(
     source: Bitmap,
     block: TranslationBlock,
     blocks: List<TranslationBlock>,
     text: String,
-    centered: Boolean,
-    background: Int,
+    style: SourceStyle,
     row: IntArray,
-): PixelRegion {
+): Pair<PixelRegion, Boolean> {
     val box = block.bounds
-    if (block.lines.size != 1 || box.left < 0 || box.top < 0 ||
-        box.right > source.width || box.bottom > source.height) return box
+    if (box.left < 0 || box.top < 0 || box.right > source.width || box.bottom > source.height) return box to false
 
-    // OCR bounds hug the ink. Leave room for the font's ascent and descent, equally on both sides.
-    var padding = minOf(box.height / 5, box.top, source.height - box.bottom)
-    var left = 0
-    var right = source.width
+    val metrics = textPaint(style.size).fontMetrics
+    val lastBaseline = style.baseline + (style.pitch ?: 0f) * (block.lines.size - 1)
+    var top = floor(style.baseline + metrics.ascent).toInt().coerceIn(0, box.top)
+    var bottom = ceil(lastBaseline + metrics.descent).toInt().coerceIn(box.bottom, source.height)
+    var leftLimit = 0
+    var rightLimit = source.width
     for (other in blocks) {
         if (other === block) continue
         val b = other.bounds
-        val gap = maxOf(b.top - box.bottom, box.top - b.bottom)
-        if (gap >= padding + b.height / 5) continue
         when {
-            b.left >= box.right -> right = minOf(right, (box.right + b.left) / 2)
-            b.right <= box.left -> left = maxOf(left, (box.left + b.right + 1) / 2)
-            else -> padding = minOf(padding, gap.coerceAtLeast(0) / 2)
+            b.top >= box.bottom -> bottom = minOf(bottom, (box.bottom + b.top) / 2)
+            b.bottom <= box.top -> top = maxOf(top, (box.top + b.bottom + 1) / 2)
+            b.left >= box.right -> rightLimit = minOf(rightLimit, (box.right + b.left) / 2)
+            b.right <= box.left -> leftLimit = maxOf(leftLimit, (box.left + b.right + 1) / 2)
+            else -> {
+                top = box.top
+                bottom = box.bottom
+            }
         }
     }
     fun clear(y: Int): Boolean {
-        source.getPixels(row, 0, box.width, box.left, y, box.width, 1)
-        return (0 until box.width).all { sameColor(row[it], background, BACKGROUND_TOLERANCE) }
+        source.getPixels(row, 0, source.width, box.left, y, box.width, 1)
+        return (0 until box.width).all { sameColor(row[it], style.background, BACKGROUND_TOLERANCE) }
     }
-    for (d in 1..padding) {
-        if (!clear(box.top - d) || !clear(box.bottom + d - 1)) {
-            padding = d - 1
+    for (y in box.top - 1 downTo top) {
+        if (!clear(y)) {
+            top = y + 1
+            break
+        }
+    }
+    for (y in box.bottom until bottom) {
+        if (!clear(y)) {
+            bottom = y
             break
         }
     }
 
-    val rtl = TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(text, 0, text.length)
-    if (!centered) {
-        if (rtl) right = box.right else left = box.left
-    }
     // Read a row at a time, narrowing at the first non-background pixel. This catches
     // icons, rules and numbers too, even when they didn't produce a translation block.
-    val margin = box.height / 5
-    for (y in box.top - padding until box.bottom + padding) {
+    var left = 0
+    var right = source.width
+    for (y in top until bottom) {
         if (left == box.left && right == box.right) break
         source.getPixels(row, left, source.width, left, y, right - left, 1)
         for (x in box.left - 1 downTo left) {
-            if (!sameColor(row[x], background, BACKGROUND_TOLERANCE)) {
-                left = minOf(box.left, x + 1 + margin)
+            if (!sameColor(row[x], style.background, BACKGROUND_TOLERANCE)) {
+                left = x + 1
                 break
             }
         }
         for (x in box.right until right) {
-            if (!sameColor(row[x], background, BACKGROUND_TOLERANCE)) {
-                right = maxOf(box.right, x - margin)
+            if (!sameColor(row[x], style.background, BACKGROUND_TOLERANCE)) {
+                right = x
                 break
             }
         }
+    }
+
+    val height = block.lines.first().height
+    val centered = block.lines.size == 1 && (
+        // A label in the middle of its button, or a heading in the middle of the screen. A wide line that starts
+        // where other text does is only a full one.
+        (left > 0 && right < source.width && abs((box.left - left) - (right - box.right)) <= height / 4) ||
+            (abs(box.left + box.right - source.width) <= height / 2 && blocks.none {
+                it !== block && abs(it.bounds.left - box.left) <= height / 4 && abs(it.bounds.right - box.right) > height
+            })
+        )
+    // Stay inside the margins the screen's own text keeps, and off a button's edge or an icon.
+    val page = minOf(blocks.minOf { it.bounds.left }, source.width - blocks.maxOf { it.bounds.right }).coerceIn(0, source.width / 12)
+    fun margin(gap: Int) = maxOf(height / 5, minOf(gap / 3, height))
+    left = if (left == 0) page else left + margin(box.left - left)
+    right = if (right == source.width) right - page else right - margin(right - box.right)
+    left = maxOf(left, leftLimit).coerceAtMost(box.left)
+    right = minOf(right, rightLimit).coerceAtLeast(box.right)
+    if (block.lines.size > 1) {
+        // A paragraph's column ends less than a word past its longest line.
+        left = maxOf(left, box.left - 2 * height)
+        right = minOf(right, box.right + 2 * height)
     }
     if (centered) {
         val extra = minOf(box.left - left, right - box.right)
         left = box.left - extra
         right = box.right + extra
+    } else if (TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(text, 0, text.length)) {
+        right = box.right
+    } else {
+        // Letters start at different distances from the line's edge. Start from that edge so rows stay aligned.
+        left = style.left?.takeIf { abs(it - box.left) <= height / 4 }?.coerceIn(leftLimit.coerceAtMost(box.left), box.right - 1) ?: box.left
     }
-    return PixelRegion(left, box.top - padding, right, box.bottom + padding)
+    return PixelRegion(left, top, right, bottom) to centered
 }
 
 @Composable
@@ -319,11 +606,14 @@ internal fun TranslatedTextLayer(
     }
 }
 
-internal data class TranslatedLabel(val block: TranslationBlock, val background: Int, val layout: StaticLayout) {
+/** [top] is where the layout's first line starts, in image pixels like the block's bounds. */
+internal data class TranslatedLabel(
+    val block: TranslationBlock,
+    val background: Int,
+    val layout: StaticLayout,
+    val top: Int,
+) {
     val text get() = layout.text.toString()
-
-    /** Where the layout's first line starts, vertically centred in the paragraph's box. */
-    val top get() = block.bounds.top + (block.bounds.height - layout.height) / 2
 
     /**
      * Each drawn word's characters, image-pixel bounds and direction, clipped to the box like the drawing.
@@ -469,34 +759,74 @@ internal fun sampleColors(source: Bitmap, line: PixelRegion): Pair<Int, Int> {
     return background to foreground
 }
 
-/** StaticLayout handles script shaping, line breaks and the translated paragraph's direction. */
+/**
+ * Set the translation in the original's size, weight, line spacing and position. When it needs more room than
+ * the block's bounds, close up the lines first, then shrink the text. StaticLayout handles script shaping, line
+ * breaks and the translated paragraph's direction.
+ */
 internal fun fitTranslation(
     block: TranslationBlock,
     text: String,
-    foreground: Int,
+    style: SourceStyle,
     centered: Boolean = false,
-): StaticLayout {
+): TranslatedLabel {
     val box = block.bounds
-    fun layout(size: Int): StaticLayout {
-        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = size.toFloat()
-            color = foreground
-        }
+    fun layout(size: Float, spacing: Float): StaticLayout {
+        val paint = textPaint(size, style.weight).apply { color = style.foreground }
         return StaticLayout.Builder.obtain(text, 0, text.length, paint, box.width)
             .setAlignment(if (centered) Layout.Alignment.ALIGN_CENTER else Layout.Alignment.ALIGN_NORMAL)
             .setIncludePad(false)
+            .setLineSpacing(spacing, 1f)
             .build()
     }
-    var low = 1
-    var high = if (block.lines.size == 1) box.height else block.lines.maxOf { it.height }
-    while (low < high) {
-        val mid = (low + high + 1) / 2
-        val candidate = layout(mid)
-        if (candidate.height <= box.height && (0 until candidate.lineCount).all { candidate.getLineMax(it) <= box.width }) {
-            low = mid
-        } else {
-            high = mid - 1
-        }
+    val glyphs = Rect()
+    fun inkTop(layout: StaticLayout): Int {
+        layout.paint.getTextBounds(text, 0, layout.getLineEnd(0), glyphs)
+        return layout.getLineBaseline(0) + glyphs.top
     }
-    return layout(low)
+    fun inkBottom(layout: StaticLayout): Int {
+        val last = layout.lineCount - 1
+        layout.paint.getTextBounds(text, layout.getLineStart(last), layout.getLineEnd(last), glyphs)
+        return layout.getLineBaseline(last) + glyphs.bottom
+    }
+    // Only the ink has to fit: a font's ascent and descent can reach past a tight row or button.
+    fun fits(layout: StaticLayout) = inkBottom(layout) - inkTop(layout) <= box.height &&
+        (0 until layout.lineCount).all { layout.getLineMax(it) <= box.width }
+
+    // The original's extra space between lines, which is negative for a tightly set headline.
+    val extra = style.pitch?.let { it / style.size - textPaint(UNIT).fontSpacing / UNIT } ?: 0f
+    fun tight(size: Float) = layout(size, minOf(extra, 0f) * size)
+    fun largest(maxLines: Int): Float {
+        fun ok(size: Float) = tight(size).let { it.lineCount <= maxLines && fits(it) }
+        if (ok(style.size)) return style.size
+        var low = minOf(1f, style.size)
+        var high = style.size
+        while (high - low > 0.25f) {
+            val mid = (low + high) / 2
+            if (ok(mid)) low = mid else high = mid
+        }
+        return low
+    }
+    var size = largest(Int.MAX_VALUE)
+    if (block.lines.size == 1 && size < style.size) {
+        // Two lines squeezed into a label's row look crowded, so wrap only for clearly larger text.
+        val oneLine = largest(1)
+        if (oneLine >= size * 0.8f) size = oneLine
+    }
+    var result = tight(size)
+    if (extra > 0f && result.lineCount > 1) {
+        val room = (box.height - inkBottom(result) + inkTop(result)).toFloat() / (result.lineCount - 1)
+        // Each line's position is rounded, so leave a pixel for it.
+        result = layout(size, minOf(extra * size, room - 1f).coerceAtLeast(0f))
+    }
+
+    val top = if (block.lines.size == 1 && result.lineCount > 1) {
+        box.top + (box.height - inkBottom(result) - inkTop(result)) / 2
+    } else {
+        // Sit on the original baseline. Smaller text moves up to keep the middle of its capitals in place.
+        val capitals = if (block.lines.size == 1) (style.size - size) * 0.71f / 2 else 0f
+        (style.baseline - capitals).roundToInt() - result.getLineBaseline(0)
+    }
+    val highest = box.top - inkTop(result)
+    return TranslatedLabel(block, style.background, result, top.coerceIn(highest, maxOf(highest, box.bottom - inkBottom(result))))
 }
