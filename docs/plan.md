@@ -506,6 +506,8 @@ All GitHub Actions MUST be pinned to full 40-character commit SHAs with top-leve
      - Verifies reproducibility using `apksigcopier compare` against the unsigned APK from Job 1.
      - Generates SLSA v1.0 build provenance attestations via `actions/attest-build-provenance`.
      - Publishes signed APKs, `.sha256` checksums, and the public signing certificate fingerprint (`SHA-256`) to GitHub Releases for **Obtainium** and **AppVerifier**.
+4. **`dependency-report.yml` (Weekly Schedule, Manual):**
+   - Lists the pinned Gradle dependencies that have a newer stable release (`scripts/report-outdated-dependencies.py`) and keeps one GitHub issue up to date with the list. Dependabot covers only GitHub Actions, because it cannot update `gradle/verification-metadata.xml`. The workflow can write issues but not code.
 
 ---
 

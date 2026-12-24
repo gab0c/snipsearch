@@ -1,0 +1,41 @@
+name: Dependency report
+
+# Dependabot opens no Gradle pull requests here (see dependabot.yml), so this keeps one issue that
+# lists the pinned versions with a newer stable release. It can write issues, but not code.
+on:
+  schedule:
+    - cron: "41 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-report
+  cancel-in-progress: false
+
+jobs:
+  report:
+    name: Report outdated Gradle dependencies
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Look up the newest stable versions
+        run: |
+          set -euo pipefail
+          scripts/report-outdated-dependencies.py > "$RUNNER_TEMP/report.md"
+          cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: scripts/publish-dependency-report.sh "$RUNNER_TEMP/report.md"
