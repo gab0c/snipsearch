@@ -34,11 +34,19 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      # Written by the debug-apks job in ci.yml. The key must match the one there.
+      - name: Restore Gradle dependencies
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-debug-apks-${{ hashFiles('**/*.gradle.kts', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties') }}
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
-          cache-provider: basic
-          cache-read-only: true
+          cache-provider: external
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
@@ -55,8 +63,9 @@ jobs:
                   id: java/android/websettings-allow-content-access
 
       # CodeQL traces the compiler, so the build must start after init and must not reuse a daemon.
+      # It needs the compiled sources plus the merged manifests and resources, but not a packaged APK.
       - name: Build
-        run: ./gradlew --no-daemon assembleDebug
+        run: ./gradlew --no-daemon compileDebugSources processDebugResources mergeDebugAssets mergeDebugJniLibFolders
 
       - name: Analyze
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7

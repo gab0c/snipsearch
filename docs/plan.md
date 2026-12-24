@@ -491,15 +491,21 @@ tasks.withType<AbstractArchiveTask>().configureEach {
 All GitHub Actions MUST be pinned to full 40-character commit SHAs with top-level `permissions: contents: read`.
 
 1. **`ci.yml` (Every Push & Pull Request):**
-   - Verifies Gradle dependency checksums (`./gradlew --dependency-verification strict help`).
-   - Runs Android Lint security gate (`./gradlew lintRelease`).
-   - Runs JUnit / Robolectric unit & security regression tests (`./gradlew testDebugUnitTest`).
-   - Verifies 16KB ELF alignment on all packaged `.so` files with `scripts/check-elf-alignment.sh` (`readelf -lW`, every `LOAD` segment aligned to a multiple of 16384).
-   - Checks the built APKs against exact lists of permissions, exported components and native libraries, and for forbidden libraries, with `scripts/check-apk-policy.py`. It reads the merged manifest, so it also covers what dependencies add.
+   - Runs its Gradle work as parallel matrix jobs. Each has its own dependency cache, which only pushes to `main` write; build outputs are never cached.
+     - **Verify dependencies:** checks Gradle dependency checksums and signatures (`./gradlew --refresh-dependencies --dependency-verification strict help`).
+     - **Android Lint:** runs the lint security gate (`./gradlew lintRelease`).
+     - **Android Lint (release blockers):** runs `lintVitalRelease`, which **Release APKs** leaves out because it slows R8 down.
+     - **Unit tests:** runs JUnit / Robolectric unit & security regression tests (`./gradlew testDebugUnitTest`).
+     - **Release APKs** and **Debug APKs:** build the unsigned release APKs, and the debug and instrumentation APKs.
+   - The final job, `Verify, lint, test, assemble`, is the check that the `main` ruleset requires. It always runs and fails unless every Gradle job succeeded, because GitHub counts a skipped required check as passed. It then takes the APKs built in the same run and:
+     - Verifies 16KB ELF alignment on all packaged `.so` files with `scripts/check-elf-alignment.sh` (`readelf -lW`, every `LOAD` segment aligned to a multiple of 16384).
+     - Checks that the release and debug APKs contain no text-suite code with `scripts/check-release-isolation.sh`.
+     - Checks the APKs against exact lists of permissions, exported components and native libraries, and for forbidden libraries, with `scripts/check-apk-policy.py`. It reads the merged manifest, so it also covers what dependencies add.
+     - Runs the Python host tests.
    - Lints the workflows and shell scripts with actionlint, ShellCheck and zizmor.
    - Runs `actions/dependency-review-action` on PRs.
 2. **`codeql.yml` (Push to `main`, PRs, Weekly Schedule):**
-   - Runs GitHub CodeQL (`java-kotlin` security-extended suite), except the WebView content-access rule, which flags reads of WebViews that are already locked down. `CapturePrivacyRegressionTest` covers it instead.
+   - Runs GitHub CodeQL (`java-kotlin` security-extended suite), except the WebView content-access rule, which flags reads of WebViews that are already locked down. `CapturePrivacyRegressionTest` covers it instead. The build stops after compiling and merging manifests and resources, because CodeQL does not read the APK.
    - Runs the same suite on the workflows (`actions`) and the scripts (`python`).
 3. **`release.yml` (Tag Push `v*` — Protected `release` Environment):**
    - **Job 1 (`build-unsigned`):** Runs in a clean runner with zero secrets. Builds deterministic unsigned release APKs (`arm64-v8a`, `x86_64`, `universal`) and uploads them with their SHA-256 hashes.

@@ -13,10 +13,42 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
-    name: Verify, lint, test, assemble
+  # These jobs run side by side and share nothing but the commit, so some of them compile the same
+  # code. That costs runner minutes but no waiting time. `build` below collects their results.
+  gradle:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Revalidates cached metadata, so a stale cache cannot hide a dependency problem. Only this
+          # job does so every time: Maven Central rate-limits several refreshes at once (HTTP 429).
+          - id: dependencies
+            name: Verify dependencies
+            tasks: --refresh-dependencies help --info --stacktrace
+          - id: lint
+            name: Android Lint
+            tasks: lintRelease
+          # assembleRelease normally runs this, but there it slows R8 down. It cannot join the job
+          # above either: Gradle skips it when lintRelease is part of the same build.
+          - id: lint-vital
+            name: Android Lint (release blockers)
+            tasks: lintVitalRelease
+          - id: unit-tests
+            name: Unit tests
+            tasks: testDebugUnitTest
+          - id: release-apks
+            name: Release APKs
+            tasks: assembleRelease --exclude-task lintVitalRelease
+            jvmargs: -XX:TieredStopAtLevel=1
+            apks: true
+          - id: debug-apks
+            name: Debug APKs
+            tasks: assembleDebug assembleDebugAndroidTest
+            jvmargs: -XX:TieredStopAtLevel=1
+            apks: true
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -29,29 +61,94 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      # One cache per job, so each restores only the dependencies it uses. setup-gradle's own cache
+      # has a single key for all jobs. It holds downloads and what Gradle derives from them, never
+      # this project's build outputs. codeql.yml restores the debug-apks cache.
+      - name: Restore Gradle dependencies
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ matrix.id }}-${{ hashFiles('**/*.gradle.kts', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties') }}
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
-          cache-provider: basic
+          cache-provider: external
 
-      - name: Verify dependency checksums and signatures
-        # Revalidate cached metadata so a cached missing plugin cannot break every PR.
-        run: ./gradlew --refresh-dependencies --dependency-verification strict help --info --stacktrace
+      # The JVMs live for two minutes, too short for the optimizing compiler to pay off in Kotlin and
+      # R8. Lint is the exception and needs it. Set here because gradle.properties also applies to
+      # local and release builds.
+      - name: Tune the JVMs for short builds
+        env:
+          JVMARGS: ${{ matrix.jvmargs }}
+        run: |
+          {
+            echo "org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8 $JVMARGS"
+            echo "kotlin.daemon.jvmargs=-Xmx2g -XX:TieredStopAtLevel=1"
+          } >> ~/.gradle/gradle.properties
 
-      - name: Android Lint security gate
-        run: ./gradlew lintRelease
+      # A cache that recorded a plugin as missing would otherwise break this job on every PR.
+      - name: Refresh dependency metadata if the cached copy does not work
+        run: ./gradlew help || ./gradlew --refresh-dependencies help
 
-      - name: Unit and security regression tests
-        run: ./gradlew testDebugUnitTest
+      - name: Run Gradle
+        env:
+          TASKS: ${{ matrix.tasks }}
+        run: ./gradlew --dependency-verification strict $TASKS
 
-      - name: Assemble release APKs
-        run: ./gradlew assembleRelease
+      # Pull requests only read the cache.
+      - name: Save Gradle dependencies
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+      - name: Upload APKs for the checks below
+        if: matrix.apks
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-${{ matrix.id }}
+          path: app/build/outputs/apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+
+  # The main ruleset requires this job by name. GitHub counts a skipped required check as passed, so
+  # this job always runs and fails unless every job it needs succeeded.
+  build:
+    name: Verify, lint, test, assemble
+    needs: gradle
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Require every Gradle job to have succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: jq --exit-status 'all(.[]; .result == "success")' <<< "$NEEDS"
+
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Artifacts belong to this workflow run, so these are the APKs built from this commit.
+      - name: Download the release, debug and instrumentation APKs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ci-*-apks
+          path: app/build/outputs/apk
+          merge-multiple: true
 
       - name: Check 16 KB ELF alignment
         run: scripts/check-elf-alignment.sh app/build/outputs/apk/release/*.apk
-
-      - name: Assemble debug and instrumentation APKs
-        run: ./gradlew assembleDebug assembleDebugAndroidTest
 
       - name: Check text suite APK isolation
         run: scripts/check-release-isolation.sh --expect-test-apk app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk app/build/outputs/apk/release/*.apk app/build/outputs/apk/debug/*.apk
