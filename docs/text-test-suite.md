@@ -6,7 +6,7 @@ The SnipSearch Text Test Suite validates on-device OCR accuracy, bounding-box ti
 
 1. **Host CI Tier (no device or emulator required):**
    - Runs automatically in [ci.yml](../.github/workflows/ci.yml) and `./scripts/verify-local.sh`.
-   - `FixtureCatalogPipelineTest` renders all 14 synthetic fixtures deterministically via Robolectric Native Graphics (`@GraphicsMode(GraphicsMode.Mode.NATIVE)`) and verifies ground-truth invariants, oracle-perfect scoring, gestures, QR/barcode decoding, crop reuse, Assist correction, and RTL Assist fallback.
+   - `FixtureCatalogPipelineTest` renders all 21 synthetic fixtures deterministically via Robolectric Native Graphics (`@GraphicsMode(GraphicsMode.Mode.NATIVE)`) and verifies ground-truth invariants, oracle-perfect scoring, gestures, QR/barcode decoding, crop reuse, Assist correction, and RTL Assist fallback.
    - `GeometryOracleTest` runs `GeometryOracleVerifier` across 7 edge cases against an independent `ForegroundColorSpan` pixel reference (including wrapped multi-line URLs, opaque occlusion via `PorterDuff.Mode.CLEAR`, and a swapped-bounds negative self-test).
    - `TextDetectorCapTest` verifies `TextDetector`'s 96-region cap and `(centerY, centerX)` sort order across 95/96/97 synthetic blobs.
    - `WordBoundsRefinerMatrixTest` verifies horizontal/vertical ink refinement across light, dark, gradient, underlined, and chat-bubble crops plus flat/sub-threshold contrast fallbacks.
@@ -38,6 +38,13 @@ The SnipSearch Text Test Suite validates on-device OCR accuracy, bounding-box ti
 | 12 | `landscape_two_pane` | `LANDSCAPE_LARGE_SCREEN` | `2340×1080` | Tablet-width two-pane navigation & article split with 80px `ColumnGutter` & leak guards |
 | 13 | `occluded_cropped_scaled` | `OCCLUDED_CROPPED` | `1080×2340` | Opaque modal `PorterDuff.Mode.CLEAR` occlusion, 2 `CropCheck`s (exact & empty), letterboxed `1440×2340` 2x `CropViewport` |
 | 14 | `cyrillic_article` | `CYRILLIC_SCRIPT` | `1080×2340` | Russian article, Ukrainian line, all-caps heading, Latin brand inside Cyrillic, English navigation (Cyrillic recognizer re-read) |
+| 15 | `japanese_article` | `JAPANESE_SCRIPT` | `1080×2340` | Kana and kanji paragraphs, a kanji-only heading Tiny lacks characters for, `Wi-Fi` inside Japanese, English navigation |
+| 16 | `korean_feed` | `KOREAN_SCRIPT` | `1080×2340` | Dark feed, numbers inside Hangul, Latin brand, short button |
+| 17 | `arabic_article` | `ARABIC_SCRIPT` | `1080×2340` | Right-to-left reading order, a year and a Latin brand inside Arabic, `DRAG_RTL` and `DRAG_LTR` over right-to-left text |
+| 18 | `hebrew_chat` | `HEBREW_SCRIPT` | `1080×2340` | Dark chat, a time and a Latin brand inside Hebrew, `DRAG_RTL` and `DRAG_LTR` |
+| 19 | `hindi_news` | `DEVANAGARI_SCRIPT` | `1080×2340` | Conjuncts and vowel signs, a year and a Latin brand inside Hindi |
+| 20 | `thai_settings` | `THAI_SCRIPT` | `1080×2340` | Stacked vowels and tone marks, `Wi-Fi`, percentages and numbers inside Thai |
+| 21 | `mixed_scripts` | `MIXED_SCRIPT` | `1080×2340` | English comments with one line each of Japanese, Korean, Arabic, Hebrew, Hindi, Thai and Russian |
 
 ## Policy, Matching & Gates
 

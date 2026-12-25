@@ -254,4 +254,21 @@ class TextSegmentationTest {
         for (c in traditional + simplified) assertTrue("$c", c.toString() in dictionary)
         assertTrue(traditional.toSet().intersect(simplified.toSet()).isEmpty())
     }
+
+    @Test
+    fun recognizesScriptsWithOneLanguageAndTellsPersianFromArabic() {
+        val packs = setOf("en", "ar", "fa", "he", "hi", "th", "ko", "ja")
+        val texts = listOf("شهر بزرگ تهران پایتخت ایران است", "القاهرة عاصمة مصر", "שלום עולם", "नई दिल्ली भारत की राजधानी है", "การตั้งค่า", "설정", "Play all")
+        assertEquals(listOf("fa", "ar", "he", "hi", "th", "ko", "en"), SourceLanguageGuess.guessEach(texts, packs))
+        // A block with no telling letter goes with the screen.
+        assertEquals("fa", SourceLanguageGuess.guessEach(listOf("شهر بزرگ", "سلام"), packs)[1])
+        assertEquals("ar", SourceLanguageGuess.guessEach(listOf("القاهرة", "سلام"), packs)[1])
+        assertEquals(SourceLanguageGuess.UNKNOWN, SourceLanguageGuess.guessEach(listOf("שלום"), setOf("en", "ar")).single())
+    }
+
+    @Test
+    fun splitsSentencesAtArabicAndHindiMarks() {
+        assertEquals(listOf("كيف حالك؟", "أنا بخير."), SentenceSplitter.split("كيف حالك؟ أنا بخير.", "ar"))
+        assertEquals(listOf("यह दिल्ली है।", "यह बड़ा शहर है।"), SentenceSplitter.split("यह दिल्ली है। यह बड़ा शहर है।", "hi"))
+    }
 }
