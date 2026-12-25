@@ -1,8 +1,6 @@
 package com.snipsearch.ui.overlay
 
 import android.content.ActivityNotFoundException
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -44,7 +42,7 @@ internal fun EntityActionChipsRow(
     entities: List<DetectedEntity>,
     onExternalAction: () -> Unit,
     modifier: Modifier = Modifier,
-    onCopied: () -> Unit = {},
+    onCopied: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     LazyRow(
@@ -73,8 +71,7 @@ internal fun EntityActionChipsRow(
             item {
                 AssistChip(
                     onClick = {
-                        context.copyExtraction(selectedText)
-                        onCopied()
+                        onCopied(context.copyText(selectedText))
                     },
                     modifier = Modifier.heightIn(min = 48.dp),
                     label = { Text(stringResource(R.string.overlay_copy_text)) },
@@ -85,7 +82,7 @@ internal fun EntityActionChipsRow(
 }
 
 /** Returns true if another app was opened. Clipboard actions stay in the overlay. */
-private fun Context.actOn(entity: DetectedEntity, onCopied: () -> Unit): Boolean {
+private fun Context.actOn(entity: DetectedEntity, onCopied: (Boolean) -> Unit): Boolean {
     val intent = when (entity.kind) {
         EntityKind.URL -> {
             if (!EntityAndQrDetector.isWebUrl(entity.value)) return false
@@ -94,8 +91,7 @@ private fun Context.actOn(entity: DetectedEntity, onCopied: () -> Unit): Boolean
         EntityKind.EMAIL -> Intent(Intent.ACTION_SENDTO, Uri.fromParts("mailto", entity.value, null))
         EntityKind.PHONE -> Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", entity.value, null))
         EntityKind.COUPON, EntityKind.TRACKING, EntityKind.QR_CODE, EntityKind.BARCODE -> {
-            copyExtraction(entity.value)
-            onCopied()
+            onCopied(copyText(entity.value))
             return false
         }
     }
@@ -111,12 +107,6 @@ private fun Context.actOn(entity: DetectedEntity, onCopied: () -> Unit): Boolean
     }
 }
 
-private fun Context.copyExtraction(value: String) {
-    val clip = ClipData.newPlainText(getString(R.string.overlay_clip_label), value)
-    getSystemService(ClipboardManager::class.java)?.setPrimaryClip(clip)
-}
-
-
 private fun DetectedEntity.actionLabel(): Int = when (kind) {
     EntityKind.URL -> R.string.overlay_open_url
     EntityKind.EMAIL -> R.string.overlay_email
@@ -131,7 +121,7 @@ private fun DetectedEntity.actionLabel(): Int = when (kind) {
 internal fun EntityActionIcon(
     entity: DetectedEntity,
     onExternalAction: () -> Unit,
-    onCopied: () -> Unit = {},
+    onCopied: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val label = stringResource(entity.actionLabel(), entity.value)

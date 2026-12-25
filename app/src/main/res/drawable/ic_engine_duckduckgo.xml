@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Marks DuckDuckGo as a search engine choice. Drawn in the app, never downloaded. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#DE5833" android:pathData="M12,0.5 a11.5,11.5 0 1 1 0,23 a11.5,11.5 0 1 1 0,-23 Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M8.2,21.6 C7.6,17.6 6.9,13.6 6.9,10.2 C6.9,6.6 9,4.6 12,4.6 C15,4.6 16.7,6.6 16.7,9.6 C16.7,13 15.4,14 15.4,16.4 C15.4,18.4 15.9,20 16.4,21.4 C14,22.6 10.6,22.7 8.2,21.6 Z" />
+    <path android:fillColor="#FDC93A" android:pathData="M12.2,11.6 C14.4,10.6 17.6,10.4 19.6,11 C19.2,12.6 15.8,14.4 12.6,13.8 C11.6,13.5 11.5,12.2 12.2,11.6 Z" />
+    <path android:fillColor="#22405F" android:pathData="M10.4,8 a1.15,1.15 0 1 1 0,2.3 a1.15,1.15 0 1 1 0,-2.3 Z M14.6,7.6 a1,1 0 1 1 0,2 a1,1 0 1 1 0,-2 Z" />
+</vector>

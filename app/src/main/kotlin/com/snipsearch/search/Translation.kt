@@ -73,10 +73,19 @@ internal class TranslationProvider(
         ?: targets.first()
 }
 
+/** A translation service the overlay names, whether or not it can translate yet. */
+internal data class TranslationService(val id: String, @param:StringRes val name: Int, val remote: Boolean)
+
 internal object TranslationProviders {
     private val google = TranslationProvider("google", R.string.translate_google, remote = true) { context, scope ->
         GoogleTranslate(context, scope)
     }
+
+    /** Every service, in order of preference. On-device translation is here before any language is downloaded. */
+    val all: List<TranslationService> = listOf(
+        TranslationService(OnDeviceTranslation.PROVIDER_ID, OnDeviceTranslation.PROVIDER_NAME, remote = false),
+        TranslationService(google.id, google.name, google.remote),
+    )
 
     /**
      * The providers the overlay offers, in order of preference. On-device translation comes first when

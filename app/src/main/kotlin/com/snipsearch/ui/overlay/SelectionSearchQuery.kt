@@ -1,9 +1,5 @@
 package com.snipsearch.ui.overlay
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-
 /**
  * Turns a text selection into a search query. Words are whitespace-delimited, so a selection
  * keeps the punctuation attached to its first and last words ("Fuji.", "Hokusai),"). Search
@@ -94,9 +90,4 @@ internal object SelectionSearchQuery {
 /** Searches the normalized form of [selected]; a blank selection submits nothing. */
 internal fun searchSelection(selected: String, submit: (String) -> Unit) {
     SelectionSearchQuery.normalize(selected)?.let(submit)
-}
-
-/** Copies [selected] exactly as it was selected. */
-internal fun copySelection(context: Context, label: CharSequence, selected: String) {
-    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(label, selected))
 }

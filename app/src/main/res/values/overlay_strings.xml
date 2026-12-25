@@ -2,7 +2,9 @@
 <resources>
     <string name="overlay_close">Close</string>
     <string name="overlay_close_description">Close SnipSearch</string>
-    <string name="overlay_crop_failed">Couldn’t crop this screenshot</string>
+    <string name="overlay_crop_failed">Couldn’t crop the selected area to search it</string>
+    <string name="overlay_copy_image_failed">Couldn’t copy the selected image</string>
+    <string name="overlay_no_text">No text found. Circle an image to search it.</string>
     <string name="overlay_open_url">Open %1$s</string>
     <string name="overlay_email">Email %1$s</string>
     <string name="overlay_dial">Dial %1$s</string>
@@ -18,8 +20,12 @@
     <string name="overlay_copy_text">Copy text</string>
     <string name="overlay_copy_image">Copy image</string>
     <string name="overlay_clear_image_selection">Clear image selection</string>
+    <string name="overlay_copy_failed">Couldn’t copy to the clipboard</string>
     <string name="overlay_copied">Copied to clipboard</string>
-    <string name="overlay_search_text">Search</string>
+    <string name="overlay_copy_paragraph">Copy as paragraph</string>
+    <string name="overlay_copy_lines">Copy with line breaks</string>
+    <string name="overlay_search_with">Search with %1$s</string>
+    <string name="overlay_search_image_with">Search image with %1$s</string>
     <string name="overlay_screenshot_scanning">Captured screen, reading text</string>
     <plurals name="overlay_screenshot_ready">
         <item quantity="one">Captured screen, %d word recognized</item>
@@ -35,6 +41,13 @@
     <string name="overlay_crop_handle_top_right">Top-right crop handle</string>
     <string name="overlay_crop_handle_bottom_left">Bottom-left crop handle</string>
     <string name="overlay_crop_handle_bottom_right">Bottom-right crop handle</string>
+    <string name="overlay_crop_size">%1$d%% of the screen\'s width and %2$d%% of its height</string>
+    <string name="overlay_crop_position">%1$d%% from the left and %2$d%% from the top</string>
+    <string name="overlay_crop_at_left">At the left edge</string>
+    <string name="overlay_crop_at_top">At the top edge</string>
+    <string name="overlay_crop_at_right">At the right edge</string>
+    <string name="overlay_crop_at_bottom">At the bottom edge</string>
+    <string name="overlay_crop_smallest">Can\'t get any smaller</string>
     <string name="overlay_crop_move_left">Move left</string>
     <string name="overlay_crop_move_right">Move right</string>
     <string name="overlay_crop_move_up">Move up</string>
@@ -55,7 +68,6 @@
     <string name="overlay_results_action_expand">Expand search results</string>
     <string name="overlay_results_action_reduce">Reduce search results</string>
     <string name="overlay_results_action_close">Close search results</string>
-    <string name="visual_search_description">Search selected image</string>
     <string name="visual_cancel">Back to crop</string>
     <string name="visual_retry">Retry</string>
     <string name="visual_loading">Searching selected image</string>

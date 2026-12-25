@@ -1,5 +1,9 @@
 package com.snipsearch.ui.overlay
 
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.animateIntOffsetAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -19,12 +23,15 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.rememberTooltipState
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -36,17 +43,21 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.roundToIntSize
 import com.snipsearch.R
+import com.snipsearch.ui.theme.SLIDE_MILLIS
 import com.snipsearch.ui.theme.appear
 import com.snipsearch.ui.theme.easeSize
 import com.snipsearch.extraction.DetectedEntity
@@ -55,17 +66,49 @@ import kotlin.math.roundToInt
 
 /** Prefer below the selection, fall back above, then clamp to the safe viewport. */
 internal fun selectionToolbarPosition(anchor: Offset?, canvas: IntSize, toolbar: IntSize, gap: Float,
-    inset: Float, topInset: Float, bottomInset: Float): IntOffset {
-    if (anchor == null) return IntOffset(inset.roundToInt(), (topInset + inset).roundToInt())
+    inset: Float, topInset: Float, bottomInset: Float, leftInset: Float = 0f, rightInset: Float = 0f): IntOffset {
+    val minX = leftInset + inset
+    val maxX = (canvas.width - rightInset - toolbar.width - inset).coerceAtLeast(minX)
+    if (anchor == null) return IntOffset(minX.roundToInt(), (topInset + inset).roundToInt())
     val minY = topInset + inset
     val maxY = (canvas.height - bottomInset - toolbar.height - inset).coerceAtLeast(minY)
     val rightX = anchor.x + gap
     val leftX = anchor.x - gap - toolbar.width
-    val x = if (rightX + toolbar.width <= canvas.width - inset) rightX else leftX
+    val x = if (rightX <= maxX) rightX else leftX
     val y = if (anchor.y + gap + toolbar.height <= canvas.height - bottomInset - inset) anchor.y + gap
         else anchor.y - gap - toolbar.height
-    return IntOffset(x.coerceIn(inset, (canvas.width - toolbar.width - inset).coerceAtLeast(inset)).roundToInt(), y.coerceIn(minY, maxY).roundToInt())
+    return IntOffset(x.coerceIn(minX, maxX).roundToInt(), y.coerceIn(minY, maxY).roundToInt())
 }
+
+/**
+ * Android shows a preview of anything copied in the bottom left corner for a few seconds, above the
+ * overlay. After a copy the toolbar stays out of that corner, and doesn't come back until the
+ * selection changes, so it moves at most once.
+ */
+internal class ClipboardPreviewSpace {
+    /** Whether the preview may be on screen. */
+    var showing by mutableStateOf(false)
+    var copies by mutableIntStateOf(0)
+        private set
+    private var copied by mutableStateOf<Any?>(null)
+
+    fun copied(selection: Any?) {
+        copied = selection
+        showing = true
+        copies++
+    }
+
+    /** [position] for a bottom inset, or the one that clears the preview when that would be under it. */
+    fun place(selection: Any?, toolbar: IntSize, canvas: IntSize, preview: IntSize, bottomInset: Float, position: (Float) -> IntOffset): IntOffset {
+        val usual = position(bottomInset)
+        val kept = copied != null && copied == selection
+        val covered = usual.x < preview.width && usual.y + toolbar.height > canvas.height - preview.height
+        return if ((showing || kept) && covered) position(maxOf(bottomInset, preview.height.toFloat())) else usual
+    }
+}
+
+/** The size of Android's clipboard preview from the bottom left corner, with room for its action buttons. */
+internal val clipboardPreviewSize = DpSize(320.dp, 152.dp)
 
 /**
  * Centres an image selection's toolbar under [box], or above it when there is no room below, and
@@ -97,21 +140,37 @@ internal fun imageToolbarPosition(box: Rect, canvas: IntSize, toolbar: IntSize, 
 }
 
 @Composable
-internal fun SelectionIconButton(searchIcon: Boolean, label: String, onClick: () -> Unit) {
-    val color = MaterialTheme.colorScheme.onSurface
-    DescribedIconButton(label, onClick) {
-        Canvas(Modifier.size(24.dp)) {
-            val stroke = 2.dp.toPx()
-            if (searchIcon) {
-                drawCircle(color, size.width * 0.29f, Offset(size.width * 0.4f, size.height * 0.4f), style = Stroke(stroke))
-                drawLine(color, Offset(size.width * 0.62f, size.height * 0.62f), Offset(size.width * 0.9f, size.height * 0.9f), stroke)
-            } else {
-                drawRect(color, Offset(size.width * 0.32f, size.height * 0.25f), Size(size.width * 0.55f, size.height * 0.65f), style = Stroke(stroke))
-                drawLine(color, Offset(size.width * 0.12f, size.height * 0.7f), Offset(size.width * 0.12f, size.height * 0.08f), stroke)
-                drawLine(color, Offset(size.width * 0.12f, size.height * 0.08f), Offset(size.width * 0.65f, size.height * 0.08f), stroke)
-            }
-        }
+private fun CopyIcon() {
+    val color = LocalContentColor.current
+    Canvas(Modifier.size(24.dp)) {
+        val stroke = 2.dp.toPx()
+        drawRect(color, Offset(size.width * 0.32f, size.height * 0.25f), Size(size.width * 0.55f, size.height * 0.65f), style = Stroke(stroke))
+        drawLine(color, Offset(size.width * 0.12f, size.height * 0.7f), Offset(size.width * 0.12f, size.height * 0.08f), stroke)
+        drawLine(color, Offset(size.width * 0.12f, size.height * 0.08f), Offset(size.width * 0.65f, size.height * 0.08f), stroke)
     }
+}
+
+/** The other ways to copy selected text, offered while Copy is held. */
+internal class CopyChoices(val asParagraph: () -> Unit, val withLineBreaks: () -> Unit)
+
+/** Copies on a tap. With [choices], holding it and dragging up or down copies the text another way. */
+@Composable
+private fun CopyButton(label: String, onCopy: () -> Unit, choices: CopyChoices?) {
+    if (choices == null) {
+        DescribedIconButton(label, onCopy) { CopyIcon() }
+        return
+    }
+    val paragraph = stringResource(R.string.overlay_copy_paragraph)
+    val lines = stringResource(R.string.overlay_copy_lines)
+    HoldButton(
+        onClick = onCopy,
+        label = label,
+        arrangement = HoldArrangement.UP_DOWN,
+        choices = listOf(
+            HoldChoice(paragraph, paragraph, { Icon(painterResource(R.drawable.ic_copy_paragraph), null) }, choices.asParagraph),
+            HoldChoice(lines, lines, { Icon(painterResource(R.drawable.ic_copy_lines), null) }, choices.withLineBreaks),
+        ),
+    ) { CopyIcon() }
 }
 
 /** The tooltip consumes a hold; only a normal tap invokes the action. */
@@ -143,13 +202,15 @@ internal val primaryActionsWidth = 105.dp
 @Composable
 internal fun SelectionActionsBubble(
     entities: List<DetectedEntity>,
-    onSearch: () -> Unit,
+    engine: SearchEngine,
+    engines: List<SearchEngine>,
+    onSearch: (SearchEngine) -> Unit,
     onCopy: () -> Unit,
     onExternalAction: () -> Unit,
     modifier: Modifier = Modifier,
-    onCopied: () -> Unit = {},
-    searchLabel: String = stringResource(R.string.overlay_search_text),
-    copyLabel: String = stringResource(R.string.overlay_copy_text),
+    onCopied: (Boolean) -> Unit = {},
+    copyChoices: CopyChoices? = null,
+    image: Boolean = false,
 ) {
     Surface(
         modifier.appear().semantics { isTraversalGroup = true },
@@ -160,12 +221,12 @@ internal fun SelectionActionsBubble(
     ) {
         FlowRow(Modifier.easeSize()) {
             Row(Modifier.width(primaryActionsWidth), verticalAlignment = Alignment.CenterVertically) {
-                SelectionIconButton(true, searchLabel, onSearch)
+                SearchButton(engine, engines - engine, image, onSearch)
                 VerticalDivider(
                     Modifier.padding(horizontal = 4.dp).height(24.dp).width(1.dp),
                     color = MaterialTheme.colorScheme.outlineVariant,
                 )
-                SelectionIconButton(false, copyLabel, onCopy)
+                CopyButton(stringResource(if (image) R.string.overlay_copy_image else R.string.overlay_copy_text), onCopy, copyChoices)
             }
             entities.forEach { entity -> EntityActionIcon(entity, onExternalAction, onCopied) }
         }
@@ -181,10 +242,13 @@ internal fun ImageSelectionActions(
     region: PixelRegion,
     viewport: CropViewport,
     entities: List<DetectedEntity>,
-    onSearch: () -> Unit,
+    engine: SearchEngine,
+    engines: List<SearchEngine>,
+    onSearch: (SearchEngine) -> Unit,
     onCopy: () -> Unit,
     onExternalAction: () -> Unit,
-    onCopied: () -> Unit,
+    onCopied: (Boolean) -> Unit,
+    preview: ClipboardPreviewSpace,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
@@ -199,21 +263,28 @@ internal fun ImageSelectionActions(
     val leftInset = insets.getLeft(density, LayoutDirection.Ltr).toFloat()
     val rightInset = insets.getRight(density, LayoutDirection.Ltr).toFloat()
     val measured = if (size == IntSize.Zero) IntSize(with(density) { primaryActionsWidth.roundToPx() }, 0) else size
-    val position = imageToolbarPosition(
-        viewport.toCanvas(region), viewport.canvas, measured, gap, inset, topInset, bottomInset, leftInset, rightInset,
-    )
+    val target = preview.place(region, measured, viewport.canvas, with(density) { clipboardPreviewSize.toSize().roundToIntSize() }, bottomInset) {
+        imageToolbarPosition(viewport.toCanvas(region), viewport.canvas, measured, gap, inset, topInset, it, leftInset, rightInset)
+    }
+    val position by animateIntOffsetAsState(target, toolbarMove(preview), label = "imageToolbar")
     val maxWidth = with(density) { (viewport.canvas.width - leftInset - rightInset - 2 * inset).coerceAtLeast(0f).toDp() }
     SelectionActionsBubble(
         entities = entities,
+        engine = engine,
+        engines = engines,
         onSearch = onSearch,
         onCopy = onCopy,
         onExternalAction = onExternalAction,
         onCopied = onCopied,
-        searchLabel = stringResource(R.string.visual_search_description),
-        copyLabel = stringResource(R.string.overlay_copy_image),
+        image = true,
         modifier = modifier
             .absoluteOffset { position }
             .widthIn(max = maxWidth)
             .onSizeChanged { size = it },
     )
 }
+
+/** The toolbar slides away from the clipboard preview, and otherwise is simply where it belongs. */
+@Composable
+internal fun toolbarMove(preview: ClipboardPreviewSpace): AnimationSpec<IntOffset> =
+    if (preview.showing) tween(SLIDE_MILLIS) else snap()

@@ -83,20 +83,27 @@ internal class VisualSearchSession(
 
     val isOpen get() = phase != Phase.IDLE && phase != Phase.CLOSED
 
-    /** Called only by the explicit crop Search action. Ownership remains with the overlay. */
-    fun begin(lockedCrop: Bitmap) {
+    /**
+     * Called only by the explicit crop Search action. Ownership remains with the overlay. [engine]
+     * applies to this search and its retries; without one the engine chosen in Settings is used.
+     */
+    fun begin(lockedCrop: Bitmap, engine: SearchProviderConfig.BrowserFormVisualProvider? = null) {
         if (phase == Phase.CLOSED) return
         cancel()
         crop = lockedCrop
+        provider = engine ?: chosenProvider()
+        request()
+    }
+
+    private fun chosenProvider(): SearchProviderConfig.BrowserFormVisualProvider? {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val id = try {
             prefs.getString(KEY_PROVIDER_ID, DEFAULT_PROVIDER_ID) ?: DEFAULT_PROVIDER_ID
         } catch (_: ClassCastException) {
             DEFAULT_PROVIDER_ID
         }
-        provider = (BuiltInProviders.byId(id)?.config as? SearchProviderConfig.BrowserFormVisualProvider)
+        return (BuiltInProviders.byId(id)?.config as? SearchProviderConfig.BrowserFormVisualProvider)
             ?: (BuiltInProviders.byId(DEFAULT_PROVIDER_ID)?.config as? SearchProviderConfig.BrowserFormVisualProvider)
-        request()
     }
 
     fun retry() {

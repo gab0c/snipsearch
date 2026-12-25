@@ -66,6 +66,12 @@ internal class ScreenTranslation(
         else if (!provider.remote || store.confirmed(provider.id)) submit()
     }
 
+    /** Translates [lines] with [chosen], asking first when it is remote and was never confirmed. */
+    fun openWith(chosen: TranslationProvider, lines: List<TranslationBlock>) {
+        choose(chosen)
+        open(lines)
+    }
+
     /**
      * A language change cancels any request in flight. It translates again only for a local provider or
      * a remote one the user already confirmed; it never authorizes a remote provider by itself.
