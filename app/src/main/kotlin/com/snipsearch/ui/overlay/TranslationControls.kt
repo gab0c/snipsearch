@@ -1,6 +1,22 @@
 package com.snipsearch.ui.overlay
 
+import android.content.Intent
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.window.Dialog
+import com.snipsearch.search.languageName
+import com.snipsearch.ui.settings.TranslationLanguagesActivity
+import java.text.Collator
 import androidx.annotation.StringRes
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -28,7 +44,6 @@ import com.snipsearch.ui.theme.appear
 import com.snipsearch.ui.theme.easeSize
 import com.snipsearch.ui.theme.SLIDE_MILLIS
 import com.snipsearch.search.GoogleTranslate
-import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
@@ -65,6 +80,7 @@ internal fun TranslateButton(provider: Int, services: List<TranslateService>, on
 /** One service the held Translate button offers. */
 internal class TranslateService(@param:StringRes val name: Int, @param:DrawableRes val icon: Int, val pick: () -> Unit)
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TranslationControls(state: ScreenTranslation) {
     val challenge = state.verification
@@ -73,8 +89,7 @@ internal fun TranslationControls(state: ScreenTranslation) {
         return
     }
     val translated = state.success
-    val error = state.message
-    val providerName = stringResource(state.name)
+    val scroll = rememberScrollState()
     // Dragging the bar, or a tap away from the translated text, uncovers what is beneath it. A drag
     // follows the finger; the other moves slide.
     var dragging by remember { mutableStateOf(false) }
@@ -85,7 +100,9 @@ internal fun TranslationControls(state: ScreenTranslation) {
     Surface(
         Modifier.safeDrawingPadding().padding(16.dp)
             .layout { measurable, constraints ->
-                val bar = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+                val bar = measurable.measure(constraints.copy(
+                    minWidth = 0, minHeight = 0, maxHeight = (constraints.maxHeight - 52.dp.roundToPx()).coerceAtLeast(0),
+                ))
                 // At the top the bar also clears the 48 dp Close button and a 4 dp gap.
                 val room = (constraints.maxHeight - bar.height - 52.dp.roundToPx()).coerceAtLeast(0)
                 travel = room.toFloat()
@@ -99,7 +116,8 @@ internal fun TranslationControls(state: ScreenTranslation) {
             }
             .widthIn(max = 460.dp).fillMaxWidth()
             // The whole bar drags. Its buttons still take taps.
-            .pointerInput(state) {
+            .pointerInput(state, scroll.maxValue) {
+                if (scroll.maxValue > 0) return@pointerInput
                 detectVerticalDragGestures(
                     onDragStart = { dragging = true },
                     onDragEnd = { dragging = false },
@@ -113,51 +131,116 @@ internal fun TranslationControls(state: ScreenTranslation) {
         shape = RoundedCornerShape(32.dp), shadowElevation = 8.dp,
     ) {
         Column(
-            Modifier.easeSize().padding(start = 8.dp, top = 2.dp, end = 8.dp, bottom = 8.dp),
+            Modifier.easeSize().verticalScroll(scroll, enabled = scroll.maxValue > 0).padding(start = 8.dp, top = 2.dp, end = 8.dp, bottom = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             DragHandle(state::moveControls)
             if (state.providers.size > 1) ProviderChoice(state)
-            if (translated == null && !state.loading) {
-                Text(
-                    if (error != null) stringResource(error)
-                    else if (state.remote) stringResource(R.string.translate_disclosure, providerName)
-                    else stringResource(R.string.translate_local),
-                    Modifier.padding(horizontal = 16.dp, vertical = 8.dp).appear().semantics { liveRegion = LiveRegionMode.Polite },
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (!state.blocks.isNullOrEmpty()) {
-                    // With Detect, name the language found: on a mixed screen, the one most blocks were translated from.
+            if (!state.loading) TranslationStatus(state)
+            if (!state.blocks.isNullOrEmpty() && !state.clearing) {
+                BoxWithConstraints {
+                    val counts = translated?.sources.orEmpty()
+                    val source: @Composable (Modifier) -> Unit = { modifier ->
+                        LanguageChoice(state.source, state.provider.sources, true, counts, modifier) {
+                            state.languages(it, state.target)
+                        }
+                    }
+                    val target: @Composable (Modifier) -> Unit = { modifier ->
+                        LanguageChoice(state.target, state.provider.targets, false, emptyMap(), modifier) { state.languages(state.source, it) }
+                    }
                     val detected = translated?.detectedSource?.takeIf { state.source == "auto" }
-                    LanguageChoice(state.source, detected, listOf("auto") + state.provider.sources, true) {
-                        state.languages(it, state.target)
+                    val sourceLabel = when {
+                        detected != null && counts.size > 1 -> stringResource(R.string.translate_more, languageName(detected), counts.size - 1)
+                        detected != null -> languageName(detected)
+                        state.source == "auto" -> stringResource(R.string.translate_detect)
+                        else -> languageName(state.source)
                     }
-                    Text("→", style = MaterialTheme.typography.titleLarge)
-                    LanguageChoice(state.target, null, state.provider.targets, false) {
-                        state.languages(state.source, it)
-                    }
-                }
-                if (translated != null || state.loading || state.blocks.isNullOrEmpty()) {
-                    val exit = stringResource(R.string.translate_exit)
-                    FilledIconButton(onClick = state::close, modifier = Modifier.size(48.dp)) {
-                        if (state.loading) {
-                            val loading = stringResource(R.string.translate_busy)
-                            CircularProgressIndicator(
-                                Modifier.size(24.dp).appear().semantics { contentDescription = "$loading $exit" },
-                                color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp,
-                            )
-                        } else Icon(painterResource(R.drawable.ic_translate), exit, Modifier.appear())
+                    val longest = maxOf(sourceLabel.length, languageName(state.target).length)
+                    val minimum = if (longest > 12) 390.dp else 270.dp
+                    val stacked = maxWidth < minimum * LocalDensity.current.fontScale
+                    if (stacked) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            source(Modifier.fillMaxWidth())
+                            target(Modifier.fillMaxWidth())
+                            if (translated != null || state.loading) Box(Modifier.align(Alignment.CenterHorizontally)) { OriginalButton(state) }
+                        }
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            source(Modifier.weight(1f))
+                            Text(if (LocalLayoutDirection.current == LayoutDirection.Rtl) "←" else "→", style = MaterialTheme.typography.titleLarge)
+                            target(Modifier.weight(1f))
+                            if (translated != null || state.loading) OriginalButton(state)
+                        }
                     }
                 }
             }
-            if (translated == null && !state.loading && !state.blocks.isNullOrEmpty()) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (translated == null && !state.loading) {
+                FlowRow(horizontalArrangement = Arrangement.Center, verticalArrangement = Arrangement.Center) {
                     TextButton(onClick = state::close) { Text(stringResource(R.string.translate_exit)) }
-                    Button(onClick = state::submit) { Text(stringResource(R.string.translate_submit)) }
+                    if (!state.blocks.isNullOrEmpty()) {
+                        if (state.message == R.string.privacy_clear_failed) {
+                            Button(onClick = state::retryClear) { Text(stringResource(R.string.privacy_clear_session)) }
+                        } else {
+                            Button(onClick = state::submit, enabled = !state.clearing) {
+                                Text(stringResource(if (state.message == null || state.needsConsent) R.string.translate_submit else R.string.translate_retry))
+                            }
+                        }
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun OriginalButton(state: ScreenTranslation) {
+    FilledIconButton(onClick = state::close, modifier = Modifier.size(48.dp)) {
+        if (state.loading) {
+            Box(contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(Modifier.size(30.dp), color = MaterialTheme.colorScheme.onPrimary, strokeWidth = 2.dp)
+                Icon(painterResource(R.drawable.ic_cancel_translation), stringResource(R.string.translate_cancel), Modifier.size(18.dp))
+            }
+        } else Icon(painterResource(R.drawable.ic_arrow_back), stringResource(R.string.translate_exit))
+    }
+}
+
+@Composable
+private fun TranslationStatus(state: ScreenTranslation) {
+    val context = LocalContext.current
+    val result = state.success
+    val error = state.message
+    fun downloads(tag: String? = null) {
+        context.startActivity(
+            Intent(context, TranslationLanguagesActivity::class.java)
+                .putExtra(TranslationLanguagesActivity.EXTRA_LANGUAGE, tag)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+        )
+    }
+    val notice = Modifier.padding(horizontal = 16.dp, vertical = 6.dp).semantics { liveRegion = LiveRegionMode.Polite }
+    if (state.needsConsent && !state.blocks.isNullOrEmpty()) {
+        Text(stringResource(R.string.translate_disclosure, stringResource(state.name)), notice, style = MaterialTheme.typography.bodyMedium)
+    }
+    if (error != null) Text(stringResource(error), notice, style = MaterialTheme.typography.bodyMedium)
+    if ((state.needsConsent && !state.blocks.isNullOrEmpty()) || error == R.string.translate_offline) {
+        val local = state.providers.firstOrNull { !it.remote }
+        if (local != null) {
+            TextButton(onClick = { state.choose(local) }) { Text(stringResource(R.string.translate_use_local)) }
+        }
+        TextButton(onClick = { downloads() }) { Text(stringResource(R.string.translate_downloads)) }
+    }
+    if (result == null) return
+    val unchanged = result.texts == state.blocks?.map { it.text }
+    val message = when {
+        result.unidentified -> stringResource(R.string.translate_unknown)
+        !unchanged || result.missing.isNotEmpty() -> null
+        result.sources.isEmpty() && state.source == "auto" && result.texts.any { it.any(Char::isLetter) } ->
+            stringResource(R.string.translate_already, languageName(state.target))
+        else -> stringResource(R.string.translate_unchanged)
+    }
+    if (message != null) Text(message, notice, style = MaterialTheme.typography.bodyMedium)
+    for (tag in result.missing) {
+        TextButton(onClick = { downloads(tag) }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+            Text(stringResource(R.string.translate_missing, languageName(tag)))
         }
     }
 }
@@ -190,7 +273,7 @@ private fun ProviderChoice(state: ScreenTranslation) {
     val description = stringResource(R.string.translate_provider, name)
     Box {
         TextButton(
-            onClick = { expanded = true }, contentPadding = PaddingValues(horizontal = 12.dp),
+            onClick = { expanded = true }, enabled = !state.clearing, contentPadding = PaddingValues(horizontal = 12.dp),
             modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = description },
         ) {
             Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -211,36 +294,71 @@ private fun ProviderChoice(state: ScreenTranslation) {
 }
 
 @Composable
-private fun RowScope.LanguageChoice(
-    code: String, detected: String?, options: List<String>, from: Boolean, select: (String) -> Unit,
+private fun LanguageChoice(
+    code: String, options: List<String>, from: Boolean, counts: Map<String, Int>, modifier: Modifier, select: (String) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
     val auto = stringResource(R.string.translate_detect)
-    fun name(tag: String) = if (tag == "auto") auto else Locale.forLanguageTag(tag).displayName
-    val label = name(detected ?: code)
+    val detected = counts.maxByOrNull { it.value }?.key?.takeIf { code == "auto" }
+    val name = if (code == "auto" && detected == null) auto else languageName(detected ?: code)
+    val label = if (detected != null && counts.size > 1) stringResource(R.string.translate_more, name, counts.size - 1) else name
     val description = when {
         detected != null -> stringResource(R.string.translate_source_detected, label)
         else -> stringResource(if (from) R.string.translate_source else R.string.translate_target, label)
     }
-    Box(Modifier.weight(1f)) {
-        FilledTonalButton(
-            onClick = { expanded = true }, contentPadding = PaddingValues(horizontal = 8.dp),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { contentDescription = description },
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                // Marks a guessed language apart from one the user picked.
-                if (detected != null) Text(stringResource(R.string.translate_detected), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+    FilledTonalButton(
+        onClick = { expanded = true }, contentPadding = PaddingValues(horizontal = 8.dp),
+        modifier = modifier.heightIn(min = 48.dp).semantics { contentDescription = description },
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(label)
+            if (detected != null) Text(stringResource(R.string.translate_detected), style = MaterialTheme.typography.labelSmall)
+        }
+    }
+    if (expanded) {
+        Dialog(onDismissRequest = { expanded = false }) {
+            Surface(shape = MaterialTheme.shapes.extraLarge) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    var query by remember { mutableStateOf("") }
+                    val sorted = remember(options, counts) {
+                        val byName = compareBy(Collator.getInstance()) { tag: String -> languageName(tag) }
+                        options.sortedWith(compareByDescending<String> { counts[it] ?: 0 }.then(byName))
+                    }
+                    val filtered = sorted.filter { languageName(it).contains(query.trim(), ignoreCase = true) }
+                    val selectedIndex = sorted.indexOf(code).coerceAtLeast(0)
+                    val list = rememberLazyListState(selectedIndex)
+                    OutlinedTextField(
+                        value = query, onValueChange = { query = it }, singleLine = true,
+                        label = { Text(stringResource(R.string.translate_find)) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (from) LanguageOption(auto, code == "auto", null) { expanded = false; select("auto") }
+                    LaunchedEffect(query) {
+                        list.scrollToItem(if (query.isBlank()) selectedIndex else 0)
+                    }
+                    if (filtered.isEmpty()) Text(stringResource(R.string.translate_no_match), Modifier.padding(12.dp))
+                    LazyColumn(state = list) {
+                        items(filtered, key = { it }) { tag ->
+                            LanguageOption(languageName(tag), tag == code, counts[tag]) { expanded = false; select(tag) }
+                        }
+                    }
+                }
             }
         }
-        DropdownMenu(expanded, { expanded = false }, modifier = Modifier.heightIn(max = 380.dp)) {
-            for (tag in options) {
-                DropdownMenuItem(
-                    text = { Text(name(tag)) },
-                    onClick = { expanded = false; select(tag) },
-                )
-            }
+    }
+}
+
+@Composable
+private fun LanguageOption(name: String, current: Boolean, count: Int?, pick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { selected = current }.clickable(onClick = pick).padding(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(name)
+            if (count != null) Text(pluralStringResource(R.plurals.translate_blocks, count, count), style = MaterialTheme.typography.labelSmall)
         }
+        if (current) Icon(painterResource(R.drawable.ic_check), null)
     }
 }
 

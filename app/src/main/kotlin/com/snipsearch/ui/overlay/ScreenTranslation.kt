@@ -55,6 +55,8 @@ internal class ScreenTranslation(
     /** Where the language bar sits between the top (0) and the bottom (1). It stays there until the translation closes. */
     var controlsPosition by mutableFloatStateOf(1f)
         private set
+    val needsConsent get() = remote && !store.confirmed(provider.id)
+    val clearing get() = result == TranslationResult.Clearing
     val success get() = result as? TranslationResult.Success
     val isOpen get() = blocks != null
     val verification get() = (translator as? GoogleTranslate)?.takeIf { result == TranslationResult.Challenge }
@@ -107,9 +109,15 @@ internal class ScreenTranslation(
         controlsPosition = if (controlsPosition < 0.5f) 1f else 0f
     }
 
+    fun retryClear() {
+        if (result != TranslationResult.ClearFailed) return
+        val client = translator as? GoogleTranslate ?: return
+        client.clearSession { if (translator === client) finish(it) }
+    }
+
     fun submit() {
         val paragraphs = blocks ?: return
-        if (loading || paragraphs.isEmpty()) return
+        if (loading || clearing || paragraphs.isEmpty()) return
         val request = TranslationRequest(paragraphs.map { it.text }, source, target)
         val problem = when {
             source == target -> R.string.translate_same
@@ -140,7 +148,13 @@ internal class ScreenTranslation(
     private fun finish(reply: TranslationResult) {
         loading = false
         result = reply
-        message = if (reply == TranslationResult.Failed) R.string.translate_failed else null
+        message = when (reply) {
+            TranslationResult.Failed -> R.string.translate_failed
+            TranslationResult.Clearing -> R.string.privacy_clearing
+            TranslationResult.Cleared -> R.string.privacy_cleared
+            TranslationResult.ClearFailed -> R.string.privacy_clear_failed
+            else -> null
+        }
     }
 
     private fun reset() {

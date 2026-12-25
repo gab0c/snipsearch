@@ -36,8 +36,17 @@ class GoogleTranslateTest {
         val a = reply(1, """[null,null,null,null,null,[["Hola."],["¿Cómo estás?"]]]""")
         val b = reply(2, """["Inglés",null,"(masculine)"]""")
         assertEquals(
-            TranslationResult.Success(listOf("Hola. ¿Cómo estás?", "Inglés"), "en"),
+            TranslationResult.Success(listOf("Hola. ¿Cómo estás?", "Inglés"), mapOf("en" to 2)),
             parseGoogleTranslation(")]}'\n\n[$b,$a]", request),
+        )
+        val mixed = parseGoogleTranslation(")]}'\n[$b,$a]", request.copy(target = "en"))
+        assertEquals(TranslationResult.Success(request.texts), mixed)
+        val foreign = reply(2, """["English"]""").also {
+            it.put(2, it.getString(2).replace("\"en\"", "\"fr\""))
+        }
+        assertEquals(
+            TranslationResult.Success(request.texts, mapOf("fr" to 1)),
+            parseGoogleTranslation(")]}'\n[$foreign,$a]", request.copy(target = "en")),
         )
         for (rows in listOf("[$a]", "[$b,$a,$a]", "[$b,null]", "[]", "junk")) {
             assertEquals(TranslationResult.Failed, parseGoogleTranslation(")]}'\n$rows", request))
@@ -95,7 +104,7 @@ class GoogleTranslateTest {
         assertEquals(listOf(TranslationResult.Challenge), results)
         val web = requireNotNull(client.challenge)
         client.clearSession()
-        assertEquals(listOf(TranslationResult.Challenge, TranslationResult.Failed), results)
+        assertEquals(listOf(TranslationResult.Challenge, TranslationResult.Clearing, TranslationResult.Cleared), results)
         assertNull(client.challenge)
         assertTrue(shadowOf(web).wasDestroyCalled())
 
@@ -105,6 +114,38 @@ class GoogleTranslateTest {
         assertEquals(listOf(TranslationResult.Failed), results)
         client.clearSession()
         assertEquals(listOf(TranslationResult.Failed), results)
+        client.close()
+        scope.cancel()
+    }
+
+    @Test fun doubleClearWhileClearingIsIgnored() {
+        var holdRemove = false
+        var finishRemove: (() -> Unit)? = null
+        var removals = 0
+        val client = GoogleTranslate(
+            RuntimeEnvironment.getApplication(), scope,
+            CookieSessionManager(object : CookieSessionManager.Backend {
+                override fun remove(done: () -> Unit) {
+                    if (holdRemove) {
+                        removals++
+                        finishRemove = done
+                    } else done()
+                }
+                override fun seed(origin: String, done: (Boolean) -> Unit) = done(true)
+                override fun clearStorage() = Unit
+            }, { false }, { 60000 }, { 0 }, {}),
+            online = { true },
+            send = { _, _ -> TranslationResponse(429, "<html>check</html>", null) },
+        )
+        val results = mutableListOf<TranslationResult>()
+        client.submit(request) { results += it }
+        holdRemove = true
+        client.clearSession()
+        client.clearSession()
+        assertEquals(1, removals)
+        assertEquals(listOf(TranslationResult.Challenge, TranslationResult.Clearing), results)
+        finishRemove?.invoke()
+        assertEquals(listOf(TranslationResult.Challenge, TranslationResult.Clearing, TranslationResult.Cleared), results)
         client.close()
         scope.cancel()
     }

@@ -373,7 +373,7 @@ internal fun OverlayScreen(
                         val blocks = translation.blocks.orEmpty()
                         val labels = remember(source, blocks, reply.texts) { translatedLabels(source, blocks, reply.texts) }
                         TranslatedTextLayer(
-                            viewport, labels, remember(reply.texts) { reply.texts.joinToString("\n") },
+                            viewport, labels, blocks, reply.texts,
                             Modifier.graphicsLayer { alpha = translated },
                         )
                         // The translated words are selectable like the original text: Search and Copy act on them.

@@ -27,6 +27,7 @@ internal fun parseGoogleTranslation(body: String, request: TranslationRequest): 
         val rows = JSONArray(body.substring(4).trim())
         val texts = MutableList(request.texts.size) { "" }
         val languages = mutableMapOf<String, Int>()
+        var unidentified = false
         for (i in 0 until rows.length()) {
             val row = rows.getJSONArray(i)
             if (row.optString(0) != "wrb.fr" || row.optString(1) != "MkEWBc") continue
@@ -40,13 +41,22 @@ internal fun parseGoogleTranslation(body: String, request: TranslationRequest): 
             }
             if (text.isBlank() || text.length > 8192) return TranslationResult.Failed
             texts[index] = text
-            val code = result.optString(3)
-            if (code.matches(Regex("[a-z]{2,3}(-[A-Z]{2})?"))) {
-                languages[code] = languages.getOrDefault(code, 0) + request.texts[index].length
+            if (request.source != "auto") continue
+            val code = when (val source = result.optString(3)) {
+                "iw" -> "he"
+                "in" -> "id"
+                "zh" -> "zh-CN"
+                else -> source
+            }
+            when {
+                request.texts[index].none(Char::isLetter) -> Unit
+                code == request.target -> texts[index] = request.texts[index]
+                !code.matches(Regex("[a-z]{2,3}(-[A-Z]{2})?")) || code == "und" -> unidentified = true
+                else -> languages.merge(code, 1, Int::plus)
             }
         }
         if (texts.any(String::isEmpty)) TranslationResult.Failed
-        else TranslationResult.Success(texts, languages.maxByOrNull { it.value }?.key)
+        else TranslationResult.Success(texts, languages, unidentified = unidentified)
     } catch (_: Exception) {
         TranslationResult.Failed
     }

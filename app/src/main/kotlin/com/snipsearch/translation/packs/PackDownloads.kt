@@ -12,6 +12,7 @@ import java.util.concurrent.Executor
 /** What Settings shows for one language. */
 internal sealed interface PackState {
     data object Available : PackState
+    data object Queued : PackState
     data class Downloading(val received: Long, val total: Long) : PackState
     data object Installed : PackState
     data class Failed(val reason: Reason) : PackState
@@ -58,8 +59,8 @@ internal class PackDownloads(
     fun download(language: String) {
         val directions = languages[language] ?: return
         val generation = synchronized(this) {
-            if (active[language] is PackState.Downloading) return
-            active[language] = PackState.Downloading(0, size(language))
+            if (active[language] is PackState.Downloading || active[language] == PackState.Queued) return
+            active[language] = PackState.Queued
             next(language)
         }
         notifyChanged()
@@ -69,7 +70,7 @@ internal class PackDownloads(
     /** Stops a download; files already received are discarded. */
     fun cancel(language: String) {
         synchronized(this) {
-            if (active[language] !is PackState.Downloading) return
+            if (active[language] !is PackState.Downloading && active[language] != PackState.Queued) return
             next(language)
             active.remove(language)
         }
@@ -94,6 +95,7 @@ internal class PackDownloads(
         if (isCancelled()) return
         val missing = directions.filter { it.pair !in store.pairs }
         val total = missing.sumOf { it.size }
+        report(language, generation, PackState.Downloading(0, total))
         val staged = ArrayList<Pair<CatalogDirection, File>>()
         val outcome: PackState = try {
             if (freeSpace() < total + SPARE_BYTES) throw NoSpace()
@@ -112,16 +114,24 @@ internal class PackDownloads(
                     done += file.size
                 }
             }
-            // Only once every direction of the language is in: a download that stops partway installs nothing.
-            val committed = ArrayList<String>()
-            try {
-                for ((direction, staging) in staged) {
-                    store.commit(direction, staging)
-                    committed += direction.pair
+            val installs = staged.map { (direction, staging) -> store.prepare(direction, staging) }
+            // Publish the whole language or accept a cancellation, never both. Wait for any
+            // in-flight model verification before taking the lock used by the main thread.
+            synchronized(store) {
+                synchronized(this) {
+                    if (isCancelled()) return
+                    var committed = 0
+                    try {
+                        for (install in installs) {
+                            install()
+                            committed++
+                        }
+                    } catch (e: IOException) {
+                        missing.take(committed).forEach { store.delete(it.pair) }
+                        throw e
+                    }
+                    active.remove(language)
                 }
-            } catch (e: IOException) {
-                committed.forEach(store::delete)
-                throw e
             }
             Log.i(TAG, "installed ${missing.joinToString { it.pair }}")
             PackState.Installed
@@ -135,12 +145,10 @@ internal class PackDownloads(
         } finally {
             staged.forEach { (_, staging) -> staging.deleteRecursively() }
         }
-        synchronized(this) {
-            if (generations[language] != generation) return
-            if (outcome is PackState.Installed) active.remove(language) else active[language] = outcome
-        }
-        if (outcome is PackState.Installed && missing.isNotEmpty()) installedChanged()
-        notifyChanged()
+        if (outcome is PackState.Installed) {
+            if (missing.isNotEmpty()) installedChanged()
+            notifyChanged()
+        } else report(language, generation, outcome)
     }
 
     private fun reason(e: IOException) = when (e) {
