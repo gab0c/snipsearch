@@ -20,7 +20,7 @@ The SnipSearch Text Test Suite validates on-device OCR accuracy, bounding-box ti
    - Runs inside `androidTest` via `com.snipsearch.textsuite.TextSuiteInstrumentation`, sharing fixture/scoring code from `app/src/textSuiteShared/kotlin` (never compiled into `main`, `debug`, or `release`).
    - Renders synthetic scenes strictly in RAM via `TextLayoutRecorder`, invokes production `OcrCoordinator` + `SessionOcrRunner` + `OcrTiming`, evaluates gestures via production `resolveOverlayTextOptions` / `selectableWordCanvasRects` / `classifyGestureIntent`, and streams integrity-verified JSON/PNG status events to [run-text-suite.py](../scripts/run-text-suite.py).
 
-## 14-Fixture Coverage Matrix
+## 21-Fixture Coverage Matrix
 
 | Order | Fixture ID | Category | Dimensions | Primary Verification Scope |
 | :---: | :--- | :--- | :---: | :--- |
@@ -112,20 +112,20 @@ python3 scripts/run-text-suite.py update-baseline \
 
 ## Committed Pixel 7 Pro Calibration Summary
 
-Baseline file: [pixel-7-pro-arm64.json](benchmarks/text-suite/baselines/pixel-7-pro-arm64.json) (`Pixel 7 Pro`, `arm64-v8a`, Android API 37), promoted when `cyrillic_article` joined the catalog. The previous 13-fixture baseline could not be compared with a 14-fixture run, so it was removed and the median of three runs was promoted.
+Baseline file: [pixel-7-pro-arm64.json](benchmarks/text-suite/baselines/pixel-7-pro-arm64.json) (`Pixel 7 Pro`, `arm64-v8a`, Android API 37), promoted when the seven new script fixtures (`japanese_article`, `korean_feed`, `arabic_article`, `hebrew_chat`, `hindi_news`, `thai_settings`, `mixed_scripts`) joined the catalog. The previous 14-fixture baseline could not be compared with a 21-fixture run, so it was replaced by the median of three clean runs (`sumWarmMedianMs`).
 
-Three awake, non-throttled `standard` runs of the same build produced identical accuracy:
+Three awake, non-throttled `standard` runs of the same build produced identical accuracy across all 21 fixtures (and identical outputs to the previous baseline on all 14 existing fixtures):
 
 | Metric | Run 1 | Run 2 (Promoted) | Run 3 | 3-Run Spread | 4th `--compare` Verify |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| Macro Exact Word F1 | `95.58%` | `95.58%` | `95.58%` | `0.00%` | `95.58%` |
-| Macro Char Accuracy | `98.49%` | `98.49%` | `98.49%` | `0.00%` | `98.49%` |
-| Median Ink IoU / Target IoU | `0.683` / `0.873` | `0.683` / `0.873` | `0.683` / `0.873` | `0.000` | `0.683` / `0.873` |
+| Macro Exact Word F1 | `96.10%` | `96.10%` | `96.10%` | `0.00%` | `96.10%` |
+| Macro Char Accuracy | `98.56%` | `98.56%` | `98.56%` | `0.00%` | `98.56%` |
+| Median Ink IoU / Target IoU | `0.710` / `0.862` | `0.710` / `0.862` | `0.710` / `0.862` | `0.000` | `0.710` / `0.862` |
 | Negative-Control FPs | `0` | `0` | `0` | `0` | `0` |
-| Process-Cold Median (ms) | `731.6ms` | `800.4ms` | `734.7ms` | `8.6%` | `761.5ms` (`PASS`) |
-| Summed Warm Median (ms) | `20839.8ms` | `22700.3ms` | `24962.8ms` | `18.2%` | `22792.9ms` (`PASS`) |
+| Process-Cold Median (ms) | `891.9ms` | `758.2ms` | `758.1ms` | `17.7%` | `745.8ms` (`PASS`) |
+| Summed Warm Median (ms) | `41423.6ms` | `41401.3ms` | `40494.0ms` | `2.2%` | `36786.8ms` (`PASS`) |
 
-Latency was noisier than at the first calibration. The largest single-fixture warm-median spread was on `nontext_icons_negative` (`1045.8`–`2152.3ms`), which never reaches recognition. The 4th verify run of the same build failed one fixture gate (`commerce_receipt_entities`, `1883.7ms` against a `1669.8ms` limit), with no change in code or output. Read a single fixture failure with that in mind, and confirm latency claims with `compare-ab --pairs 3`.
+While the 3-run warm-sum spread was tight (`2.2%`), individual fixtures remained noisy across identical runs. The largest single-fixture warm-median spread across the three calibration runs was on `multilingual_typography` (`1359.6`–`2296.4ms`), followed by `nontext_icons_negative` (`1083.4`–`1603.8ms`), which never reaches recognition. An initial `--compare` verify run at 33 °C was faster overall (`39825.0ms`) with identical accuracy but tripped one fixture gate by 5.0 ms (`chat_messaging_dark`, `1629.9ms` against a `1624.9ms` limit over Run 2's `1354.1ms`); a clean cool-phone `--compare` verify run (28.1 °C, Thermal Status 0) passed all 21 fixtures (`745.8ms` cold, `36786.8ms` warm). Read a single-fixture latency failure with that noise in mind, and confirm latency claims with paired comparisons.
 
 ## Security & Privacy Guardrails
 
