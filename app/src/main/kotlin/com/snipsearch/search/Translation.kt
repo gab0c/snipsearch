@@ -78,9 +78,12 @@ internal object TranslationProviders {
         GoogleTranslate(context, scope)
     }
 
+    /** The providers that receive screen text, and so need the user's agreement. */
+    val remote: List<TranslationProvider> = listOf(google)
+
     /**
      * The providers the overlay offers, in order of preference. On-device translation comes first when
      * language packs are installed, because screen text never leaves the phone.
      */
-    fun available(context: Context): List<TranslationProvider> = listOfNotNull(OnDeviceTranslation.provider(context), google)
+    fun available(context: Context): List<TranslationProvider> = listOfNotNull(OnDeviceTranslation.provider(context)) + remote
 }

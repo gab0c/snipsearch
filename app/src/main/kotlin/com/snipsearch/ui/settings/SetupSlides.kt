@@ -98,10 +98,11 @@ internal fun SetupSlideContent(
     roleHeld: Boolean,
     guide: OpenGuide,
     onOpenAssistantSettings: () -> Unit,
+    onPractice: () -> Unit,
     active: Boolean = true,
-) {
+) = Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.TopCenter) {
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 16.dp),
+        Modifier.widthIn(max = ReadingWidth).fillMaxWidth().padding(horizontal = 24.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Text(
@@ -114,7 +115,7 @@ internal fun SetupSlideContent(
             SetupSlide.Role -> RoleSlide(roleHeld, onOpenAssistantSettings, active)
             SetupSlide.ScreenData -> ScreenDataSlide(onOpenAssistantSettings, active)
             SetupSlide.Tile -> TileSlide(active)
-            SetupSlide.Open -> OpenSlide(guide, active)
+            SetupSlide.Open -> OpenSlide(guide, active, onPractice.takeIf { roleHeld })
         }
     }
 }
@@ -184,11 +185,16 @@ private fun ColumnScope.TileSlide(active: Boolean) {
 }
 
 @Composable
-private fun ColumnScope.OpenSlide(guide: OpenGuide, active: Boolean) {
+private fun ColumnScope.OpenSlide(guide: OpenGuide, active: Boolean, onPractice: (() -> Unit)?) {
     OpenGestureIllustration(guide.trigger, active, Modifier.align(Alignment.CenterHorizontally))
     if (guide.trigger != SetupTrigger.Tile) Bullet(guide.trigger.instruction)
     Bullet(R.string.setup_open_tile)
     guide.hint?.let { Text(stringResource(it), style = MaterialTheme.typography.bodySmall) }
+    if (onPractice != null) {
+        OutlinedButton(onPractice, Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)) {
+            Text(stringResource(R.string.practice_offer))
+        }
+    }
 }
 
 /**
@@ -382,7 +388,7 @@ private fun Bullet(@StringRes text: Int) {
 }
 
 @Composable
-private fun rememberReducedMotion(): Boolean {
+internal fun rememberReducedMotion(): Boolean {
     val context = LocalContext.current
     return remember(context) {
         Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f

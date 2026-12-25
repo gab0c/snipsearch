@@ -10,16 +10,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -35,7 +30,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -59,7 +53,7 @@ class TranslationLanguagesActivity : ComponentActivity() {
         val downloads = OnDeviceTranslation.downloads(this)
         setContent {
             SnipTheme {
-                Surface(Modifier.fillMaxSize()) {
+                SettingsPage(stringResource(R.string.packs_title), onBack = ::finish) {
                     LanguagePacksScreen(downloads)
                 }
             }
@@ -91,14 +85,9 @@ private fun LanguagePacksScreen(downloads: PackDownloads) {
     }
     val languages = remember { packLanguages() }
     Column(
-        Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
+        Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text(
-            stringResource(R.string.packs_title),
-            Modifier.semantics { heading() },
-            style = MaterialTheme.typography.headlineMedium,
-        )
         Text(stringResource(R.string.packs_intro))
         Text(stringResource(R.string.packs_privacy), style = MaterialTheme.typography.bodySmall)
         version.let { _ ->
