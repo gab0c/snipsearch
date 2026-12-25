@@ -425,8 +425,8 @@ private fun ChoiceName(name: String, lines: Int) = Text(
     overflow = TextOverflow.Ellipsis,
 )
 
-/** How far past a choice's edge a finger still picks it. */
-private val REACH = 28.dp
+/** How far past a choice's edge a finger still picks it: about as far as a fingertip lands from its mark. */
+private val REACH = 8.dp
 private val GAP = 12.dp
 /** Half a wide fingertip, and a little more. */
 private val FINGER = 40.dp

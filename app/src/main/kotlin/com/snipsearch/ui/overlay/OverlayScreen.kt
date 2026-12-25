@@ -77,6 +77,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalDensity
@@ -214,6 +215,7 @@ internal fun OverlayScreen(
     // The image selection a stroke waiting for OCR took down, to bring back if it means nothing.
     var suspendedImage by remember(screenshot) { mutableStateOf<PixelRegion?>(null) }
     val copyScope = rememberCoroutineScope()
+    val overlayView = LocalView.current
     LaunchedEffect(Unit) { CopiedImageStore.expireIfDue() }
     val clipLabel = stringResource(R.string.overlay_clip_label)
     val search = rememberTextSearchSession(onHandoff = onDismiss)
@@ -471,7 +473,7 @@ internal fun OverlayScreen(
                             imageSelection = null
                             suspendedImage = null
                         },
-                        imageSelected = region != null,
+                        imageRegion = region,
                         onClearImage = {
                             imageSelection = null
                             suspendedImage = null
@@ -525,7 +527,7 @@ internal fun OverlayScreen(
                                 } else {
                                     // Atomic: the copy owns the pixels and scrubs them even if the overlay closes.
                                     copyScope.launch(start = CoroutineStart.ATOMIC) {
-                                        when (copyImageToClipboard(appContext, pixels, clipLabel, { !visual.isClosed }) { CopiedImageStore.copies.get() == copy }) {
+                                        when (copyImageToClipboard(appContext, pixels, clipLabel, { overlayView.hasWindowFocus() }) { CopiedImageStore.copies.get() == copy }) {
                                             ImageCopy.COPIED -> {
                                                 preview.copied(region)
                                                 reportCopied(true)
@@ -618,7 +620,7 @@ internal fun BoxScope.TextSelection(
     onCopied: (Boolean) -> Unit,
     onSuggestCrop: ((PixelRegion) -> Unit)? = null,
     onTextSelected: () -> Unit = {},
-    imageSelected: Boolean = false,
+    imageRegion: PixelRegion? = null,
     onClearImage: () -> Unit = {},
     onQueued: (tap: Boolean) -> Unit = {},
     onUnclear: () -> Unit = {},
@@ -672,7 +674,7 @@ internal fun BoxScope.TextSelection(
     val words = resolvedOptions?.words.orEmpty()
     // The clock is recognized too, but the live status bar covers it.
     val anyVisible = words.any { viewport.toCanvas(it.bounds.mapBetween(screen, viewport.imageBounds)).bottom > uncoveredTop }
-    LaunchedEffect(resolvedOptions, imageSelected) { if (resolvedOptions != null) onNoText(!anyVisible) }
+    LaunchedEffect(resolvedOptions, imageRegion != null) { if (resolvedOptions != null) onNoText(!anyVisible) }
 
     val screenshotDescription = when {
         pending -> stringResource(R.string.overlay_screenshot_scanning)
@@ -728,7 +730,7 @@ internal fun BoxScope.TextSelection(
             pending = pending,
             onActiveHandle = { activeHandle = it },
             onSuggestCrop = onSuggestCrop,
-            imageSelected = imageSelected,
+            imageSelected = imageRegion != null,
             onClearImage = onClearImage,
             onQueued = onQueued,
             onUnclear = onUnclear,
@@ -742,7 +744,10 @@ internal fun BoxScope.TextSelection(
         viewport,
         onDismiss,
         Modifier.fillMaxSize().semantics { traversalIndex = 3f },
-        onCopied = onCopied,
+        onCopied = { copied ->
+            if (copied) preview.copied(selection ?: imageRegion)
+            onCopied(copied)
+        },
     )
     // Translation uses only visible OCR lines. Assist-only fallback bounds can be displaced.
     if (translation != null && !search.isOpen && ocrComplete && ocrLines.isNotEmpty() && anyVisible) {

@@ -8,6 +8,9 @@ import kotlin.math.abs
 private class CopyRow(
     val text: String,
     val block: Int,
+    /** Where [text] starts and ends in the block. */
+    val start: Int,
+    val end: Int,
     val bounds: PixelRegion,
     val firstWord: Int,
     val rtl: Boolean,
@@ -33,7 +36,12 @@ internal fun copyAsParagraph(blocks: List<AssistTextBlock>, words: List<Selectab
             when {
                 last == null -> append(row.text)
                 // A block of several rows, such as a translated paragraph, knows its own breaks.
-                last.block == row.block || wraps(paragraph, row) -> joinRow(row.text, hyphenation)
+                last.block == row.block -> {
+                    val between = blocks[row.block].text.substring(last.end, maxOf(last.end, row.start))
+                    val breaks = between.count { it == '\n' }
+                    if (breaks == 0) joinRow(row.text, hyphenation) else append(if (breaks > 1) "\n\n" else "\n").append(row.text)
+                }
+                wraps(paragraph, row) -> joinRow(row.text, hyphenation)
                 else -> {
                     val height = maxOf(last.bounds.height, row.bounds.height)
                     val gap = row.bounds.top - last.bounds.bottom
@@ -54,16 +62,21 @@ private fun copyRows(blocks: List<AssistTextBlock>, words: List<SelectableWord>,
     while (next < chosen.size) {
         val first = chosen[next]
         val end = rowEnd(words, first)
-        val last = chosen.subList(next, chosen.size).takeWhile { it <= end }.last()
+        // A word left out of the selection ends the row's text there.
+        var last = first
+        while (++next < chosen.size && chosen[next] == last + 1 && last < end) last++
         val whole = words.subList(rowStart(words, first), end + 1)
+        val from = words[first].characters.first
+        val to = words[last].characters.last + 1
         rows += CopyRow(
-            blocks[words[first].block].text.substring(words[first].characters.first, words[last].characters.last + 1),
+            blocks[words[first].block].text.substring(from, to),
             words[first].block,
+            from,
+            to,
             PixelRegion(whole.minOf { it.bounds.left }, whole.minOf { it.bounds.top }, whole.maxOf { it.bounds.right }, whole.maxOf { it.bounds.bottom }),
             whole.first().bounds.width,
             whole.first().rtl,
         )
-        next += chosen.subList(next, chosen.size).count { it <= last }
     }
     return rows
 }

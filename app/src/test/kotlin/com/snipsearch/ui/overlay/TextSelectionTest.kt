@@ -133,6 +133,11 @@ class TextSelectionTest {
         fun word(left: Int, row: Int) = SelectableWord(0, 0..3, PixelRegion(left, row * 30, left + 100, row * 30 + 20), false)
         val words = listOf(word(0, 0), word(240, 0), word(0, 1), word(240, 1), word(240, 2), word(0, 3)).mapIndexed { i, w -> w.copy(block = i) }
         assertEquals(listOf(0, 2, 5), selectedWords(words, 0..5))
+        // The rows around a short selection show the column too.
+        assertEquals(listOf(0, 2), selectedWords(words, 0..2))
+        // Across three columns the middle one is part of it.
+        val table = List(6) { word(it % 3 * 240, it / 3).copy(block = it) }
+        assertEquals((0..5).toList(), selectedWords(table, 0..5))
         // From one column into the other, everything between is meant.
         assertEquals((0..3).toList(), selectedWords(words, 0..3))
         // One label beside a time is a row, not a column.

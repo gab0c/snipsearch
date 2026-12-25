@@ -96,11 +96,13 @@ internal fun rememberCropBoxGestures(
             try {
                 // Every step is measured from the original box, so the pointer keeps its offset.
                 update(target.apply(initial, movement / viewport.scale, viewport.visible, minExtent))
-                drag(dragStart.id) { change ->
+                val finished = drag(dragStart.id) { change ->
                     movement += change.positionChange()
                     change.consume()
                     update(target.apply(initial, movement / viewport.scale, viewport.visible, minExtent))
                 }
+                // The system took the gesture over, so the drag never happened.
+                if (!finished) update(initial)
             } finally {
                 dragging(false)
             }

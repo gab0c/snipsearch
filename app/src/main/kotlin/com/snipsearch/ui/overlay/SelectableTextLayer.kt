@@ -120,9 +120,15 @@ internal fun selectedText(
     words: List<SelectableWord>,
     selection: IntRange?,
 ): String {
-    return selectedWords(words, selection).map { words[it] }.groupBy { it.block }.entries.joinToString("\n") {
-        (index, inBlock) ->
-        blocks[index].text.substring(inBlock.first().characters.first, inBlock.last().characters.last + 1)
+    // Each run of neighbouring words keeps the text between them; a word left out ends the run.
+    val runs = mutableListOf<MutableList<Int>>()
+    for (index in selectedWords(words, selection)) {
+        val run = runs.lastOrNull()
+        if (run != null && run.last() == index - 1 && words[run.last()].block == words[index].block) run += index
+        else runs += mutableListOf(index)
+    }
+    return runs.joinToString("\n") { run ->
+        blocks[words[run.first()].block].text.substring(words[run.first()].characters.first, words[run.last()].characters.last + 1)
     }
 }
 
@@ -283,7 +289,11 @@ internal fun SelectableTextLayer(
                 try {
                     do {
                         val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                        if (change.isConsumed) break
+                        if (change.isConsumed) {
+                            // The system took the gesture over, so the drag never happened.
+                            if (moved) update(previous)
+                            break
+                        }
                         if (change.position != change.previousPosition) {
                             val liveWords = wordsState
                             val liveRects = rectsState
@@ -299,7 +309,9 @@ internal fun SelectableTextLayer(
                                 val target = change.position + grip
                                 end = reach.wordAt(target, fixed, end, COLUMN_MARGIN_DP.dp.toPx())
                                 if (end in liveWords.indices) {
-                                    lens = TextLens(Offset(target.x, liveRects[end].center.y), change.position)
+                                    // Past a row's end the lens stays on its last word, not on the gap beyond.
+                                    val word = liveRects[end]
+                                    lens = TextLens(Offset(target.x.coerceIn(word.left, word.right), word.center.y), change.position)
                                     updateHandle(if (end < fixed) SelectionHandle.START else SelectionHandle.END)
                                     update(minOf(fixed, end)..maxOf(fixed, end))
                                 }

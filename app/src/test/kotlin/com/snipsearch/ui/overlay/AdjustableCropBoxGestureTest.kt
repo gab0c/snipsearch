@@ -21,6 +21,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.ComposeView
@@ -296,7 +298,9 @@ class AdjustableCropBoxGestureTest {
                         frames()
                     }
                 }
-                assertNotNull("choices open", host.open)
+                val open = requireNotNull(host.open) { "choices open" }
+                // The layer may not recompose here, so place the choices for it: a row above the button.
+                open.rects = List(3) { i -> Rect(button + Offset((i - 1) * 90 * d - 40 * d, -130 * d), Size(80 * d, 70 * d)) }
                 val target = to()
                 for (i in 1..6) send(MotionEvent.ACTION_MOVE, button + (target - button) * (i / 6f))
                 send(MotionEvent.ACTION_UP, target)

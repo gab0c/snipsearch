@@ -34,21 +34,29 @@ private fun isBeside(a: Rect, b: Rect) =
 
 /**
  * The words [selection] covers. Text is recognized from top to bottom across the whole screen, so a
- * range down one column also spans the rows of the column beside it. Those are left out when neither
- * end of the selection is in their column. It takes two rows side by side to make a column, so a
- * label beside a single time or price stays, and so does a row with nothing beside it.
+ * range down one column also spans the rows of the column beside it. Those are left out when both
+ * ends of the selection are in one column and the rows are in another. It takes two rows beside this
+ * column, in the selection or just around it, to make another: a label next to a single time or
+ * price stays, and so does a row with nothing beside it.
  */
 internal fun selectedWords(words: List<SelectableWord>, selection: IntRange?): List<Int> {
     if (selection == null || selection.isEmpty() || selection.first !in words.indices || selection.last !in words.indices) return emptyList()
     val rows = TextRows(words, words.map { it.bounds.run { Rect(left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat()) } })
-    val ends = listOf(rows.bounds[rows.of[selection.first]], rows.bounds[rows.of[selection.last]])
-    val (inside, outside) = (rows.of[selection.first]..rows.of[selection.last]).partition { row -> ends.any { sharesColumn(it, rows.bounds[row]) } }
-    val beside = outside.filter { row -> inside.any { isBeside(rows.bounds[it], rows.bounds[row]) } }
-    if (beside.size < 2) return selection.toList()
-    // The rest of that column goes too, where it runs on past the end of a shorter one.
-    val dropped = outside.filterTo(HashSet()) { row -> beside.any { sharesColumn(rows.bounds[it], rows.bounds[row]) } }
-    return if (dropped.isEmpty()) selection.toList() else selection.filter { rows.of[it] !in dropped }
+    val from = rows.of[selection.first]
+    val to = rows.of[selection.last]
+    val ends = listOf(rows.bounds[from], rows.bounds[to])
+    if (!sharesColumn(ends[0], ends[1])) return selection.toList()
+    val near = rows.bounds.subList(maxOf(0, from - NEARBY_ROWS), minOf(rows.bounds.size, to + NEARBY_ROWS + 1))
+    val (inside, outside) = near.partition { row -> ends.any { sharesColumn(it, row) } }
+    val beside = outside.filter { row -> inside.any { isBeside(it, row) } }
+    return selection.filter { index ->
+        val row = rows.bounds[rows.of[index]]
+        ends.any { sharesColumn(it, row) } || beside.count { sharesColumn(it, row) } < 2
+    }
 }
+
+/** How many rows around a selection show whether the rows beside it form a column. */
+private const val NEARBY_ROWS = 4
 
 /**
  * The text a dragged handle can reach. A handle that strays into the gap between columns, or past a
