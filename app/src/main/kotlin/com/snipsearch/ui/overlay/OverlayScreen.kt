@@ -566,8 +566,8 @@ internal fun OverlayScreen(
         if (visual.isOpen) {
             VisualSearchPane(
                 visual,
-                // Back to crop, or swiping the reduced sheet away, returns to the whole screen
-                // with the same area selected: adjust it, select another area, or select text.
+                // The back arrow, a Back press or swiping the reduced sheet away returns to the whole
+                // screen with the same area selected: adjust it, select another area, or select text.
                 onBack = {
                     visual.cancel()
                     locked?.let { committed ->

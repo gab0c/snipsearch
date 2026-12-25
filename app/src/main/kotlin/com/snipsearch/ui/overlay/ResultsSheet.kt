@@ -1,5 +1,8 @@
 package com.snipsearch.ui.overlay
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.TimeInterpolator
 import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.ColorStateList
@@ -15,11 +18,13 @@ import android.view.ViewGroup
 import android.view.ViewConfiguration
 import android.view.WindowInsets as ViewInsets
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.animation.AccelerateInterpolator
 import android.view.animation.DecelerateInterpolator
 import android.widget.Button
 import android.widget.ImageButton
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -56,6 +61,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.viewinterop.AndroidView
 import com.snipsearch.R
+import com.snipsearch.search.UploadFailureReason
 import com.snipsearch.ui.theme.FADE_MILLIS
 import com.snipsearch.ui.theme.SLIDE_MILLIS
 import kotlinx.coroutines.Dispatchers
@@ -65,15 +71,32 @@ import kotlin.math.max
 
 internal enum class ResultsPaneMode { FULL, REDUCED }
 
+/** What the next Back press does: one level at a time. */
+internal enum class BackLevel { PAGE, RESULTS, OVERLAY }
+
+/** Why the sheet shows no results, and what the user can do about it besides going back. */
+internal class SheetProblem(val message: String, val actions: List<SheetAction>)
+
+internal class SheetAction(@param:StringRes val label: Int, val enabled: Boolean = true, val run: () -> Unit)
+
 /** What a [ResultsSheet] needs from the text or image search it shows. */
 internal interface ResultsSheetSession {
     val isOpen: Boolean
+    /** True when the sheet shows [problem] instead of results. */
     val failed: Boolean
+    fun problem(context: Context): SheetProblem
     val loading: Boolean get() = false
-    /** A still-blank WebView must not receive taps intended for the loading surface. */
+    /**
+     * Nothing has been drawn yet. A still-blank WebView must not receive taps intended for the
+     * loading surface, and going back stops the search at once.
+     */
     val waitingForPage: Boolean get() = false
-    /** The search or results page that Open in browser hands off, if any. */
+    /** The search or results page the browser button hands off, if any. */
     val target: String?
+    /** Says what the browser button opens or sends. */
+    @get:StringRes val browserLabel: Int
+    /** The browser button starts a new search instead of opening a page. */
+    val browserSearchesAgain: Boolean get() = false
     fun openInBrowser(context: Context, onOpened: () -> Unit) {
         val url = target ?: return
         if (BrowserLinkLauncher.openSearch(context, Uri.parse(url))) onOpened()
@@ -82,10 +105,11 @@ internal interface ResultsSheetSession {
     fun clearSession(onComplete: (Boolean) -> Unit)
     fun noteInteraction()
     fun canScrollPageUp(): Boolean
+    fun canGoBack(): Boolean = false
     fun goBack(): Boolean = false
     /** Shows the session's content in [parent], or [fallback] when it has none. */
     fun renderInto(parent: ViewGroup, fallback: View)
-    /** Ends the search, as swiping the reduced sheet down does. */
+    /** Ends the search and returns to the selection or crop. */
     fun close()
 }
 
@@ -93,19 +117,52 @@ internal interface ResultsSheetSession {
 internal class ResultsSheet(
     context: Context,
     private val session: ResultsSheetSession,
-    private val onDismiss: () -> Unit,
+    /** The size to open at. A window too short for a useful reduced sheet always opens expanded. */
     initialMode: ResultsPaneMode = ResultsPaneMode.REDUCED,
-    /** Names the back arrow, which ends the search and returns to the selection or crop. */
-    @StringRes backLabel: Int = R.string.overlay_back_to_selection,
-    /** Ends the overlay once Open in browser has handed the search off. */
-    private val onHandoff: () -> Unit = onDismiss,
+    /** Names every way back from the results: the arrow, the button on a problem and the dismiss action. */
+    @param:StringRes private val backLabel: Int = R.string.overlay_back_to_selection,
+    /** Ends the overlay once the browser has taken the search. */
+    private val onHandoff: () -> Unit,
 ) : FrameLayout(context) {
-    constructor(context: Context, session: TextSearchSession, onDismiss: () -> Unit) :
-        this(context, session.asSheetSession(), onDismiss)
+    constructor(context: Context, session: TextSearchSession, onHandoff: () -> Unit) :
+        this(context, session.asSheetSession(), onHandoff = onHandoff)
 
-    /** System Back navigates the expanded page. The header arrow always ends the search. */
-    fun goBack(): Boolean = mode == ResultsPaneMode.FULL && !dismissed && session.isOpen &&
-        !session.failed && session.goBack()
+    /** What Back does now, at either size: the page's own history first, then the results. */
+    fun backLevel(): BackLevel = when {
+        closing || !session.isOpen -> BackLevel.OVERLAY
+        !session.failed && session.canGoBack() -> BackLevel.PAGE
+        else -> BackLevel.RESULTS
+    }
+
+    /** Goes back one level. False when the sheet is already gone, so Back belongs to the overlay. */
+    fun goBack(): Boolean {
+        if (closing || !session.isOpen) return false
+        if (session.failed || !session.goBack()) closeResults()
+        return true
+    }
+
+    /** Sinks the sheet a little with a back swipe that will close it. */
+    fun previewClose(progress: Float) {
+        if (closing || animation?.isRunning == true) return
+        sheet.translationY = offsetFor(mode) + dp(BACK_PREVIEW_DP) * progress.coerceIn(0f, 1f)
+    }
+
+    fun cancelClosePreview() = settle(mode)
+
+    /**
+     * Ends the search and uncovers the selection or crop. The page leaves with the sheet; a search
+     * that has drawn nothing yet stops at once instead.
+     */
+    fun closeResults() {
+        if (closing) return
+        closing = true
+        animation?.cancel()
+        if (height == 0 || !isAttachedToWindow || !ValueAnimator.areAnimatorsEnabled() || session.waitingForPage) {
+            session.close()
+            return
+        }
+        slideTo(height.toFloat(), AccelerateInterpolator()) { session.close() }
+    }
 
     private val density = resources.displayMetrics.density
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
@@ -122,18 +179,33 @@ internal class ResultsSheet(
     private val grip = View(context)
     private val clear = headerIcon(R.drawable.ic_clear_session, R.string.privacy_clear_session) {
         session.clearSession { success ->
-            Toast.makeText(context, if (success) R.string.privacy_cleared else R.string.privacy_clear_failed, Toast.LENGTH_SHORT).show()
+            val result = when {
+                success -> R.string.privacy_cleared
+                // The results that could offer another try are gone.
+                !session.isOpen -> R.string.overlay_clear_failed
+                else -> R.string.privacy_clear_failed
+            }
+            Toast.makeText(context, result, if (success) Toast.LENGTH_SHORT else Toast.LENGTH_LONG).show()
         }
     }
-    private val back = headerIcon(R.drawable.ic_arrow_back, backLabel) { session.close() }
+    private val back = headerIcon(R.drawable.ic_arrow_back, backLabel) { closeResults() }
     private val body = FrameLayout(context)
-    private val failure = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    /** Over the page, so results never shift when it goes. The status announcement speaks for it. */
+    private val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+        isIndeterminate = true
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        visibility = View.GONE
+    }
+    private val failure = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(0, 0, 0, dp(24))
+    }
     private val failureScroll = ScrollView(context).apply {
         isFillViewport = true
         addView(failure, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
     private val message = TextView(context).apply {
-        setText(R.string.overlay_search_unavailable)
+        textSize = 16f
         setPadding(dp(16), dp(16), dp(16), dp(8))
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
     }
@@ -141,9 +213,11 @@ internal class ResultsSheet(
     private val arrow = requireNotNull(context.getDrawable(R.drawable.ic_north_east)).mutate().apply {
         setBounds(0, 0, dp(20), dp(20))
     }
+    private val searchAgain = requireNotNull(context.getDrawable(R.drawable.ic_search)).mutate().apply {
+        setBounds(0, 0, dp(20), dp(20))
+    }
+    private var browserIcon: Drawable = globe
     private val browser = Button(context, null, android.R.attr.borderlessButtonStyle).apply {
-        contentDescription = context.getString(R.string.overlay_open_browser)
-        tooltipText = contentDescription
         isFocusable = true
         setPadding(dp(12), 0, dp(12), 0)
         setOnClickListener { openBrowser() }
@@ -151,17 +225,51 @@ internal class ResultsSheet(
 
     fun setBrowserIcon(icon: Drawable) {
         icon.setBounds(0, 0, dp(24), dp(24))
-        browser.setCompoundDrawablesRelative(icon, null, arrow, null)
+        browserIcon = icon
+        showBrowserIcons()
     }
 
-    private val backToSelection = Button(context, null, android.R.attr.borderlessButtonStyle).apply {
+    /** An arrow leaves for a page; a magnifier searches again there. */
+    private fun showBrowserIcons() =
+        browser.setCompoundDrawablesRelative(browserIcon, null, if (session.browserSearchesAgain) searchAgain else arrow, null)
+
+    private var shownActions = emptyList<Int>()
+
+    /** Fills the failure pane: the session's actions, then the browser if it can take over, then the way back. */
+    private fun showProblem(link: Int, background: Int) {
+        val problem = session.problem(context)
+        if (message.text.toString() != problem.message) message.text = problem.message
+        val actions = problem.actions +
+            listOfNotNull(session.target?.let { SheetAction(session.browserLabel) { openBrowser() } }) +
+            SheetAction(backLabel) { closeResults() }
+        val labels = actions.map { it.label }
+        // Kept when nothing changed, so a screen reader does not lose its place.
+        if (labels != shownActions) {
+            shownActions = labels
+            failure.removeAllViews()
+            failure.addView(message)
+            labels.forEach { failure.addView(actionButton(it), LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                marginStart = dp(16); marginEnd = dp(16); topMargin = dp(4)
+            }) }
+        }
+        actions.forEachIndexed { index, action ->
+            val button = failure.getChildAt(index + 1) as Button
+            button.setTextColor(link)
+            button.background = buttonBackground(background, link)
+            button.isEnabled = action.enabled
+            button.alpha = if (action.enabled) 1f else .4f
+            button.setOnClickListener { if (!closing) action.run() }
+        }
+    }
+
+    private fun actionButton(@StringRes label: Int) = Button(context, null, android.R.attr.borderlessButtonStyle).apply {
         isAllCaps = false
-        setText(R.string.overlay_back_to_selection)
+        setText(label)
         minWidth = dp(48)
         minHeight = dp(48)
-        setPadding(dp(16), dp(8), dp(16), dp(8))
-        setOnClickListener { session.close() }
+        setPadding(dp(20), dp(8), dp(20), dp(8))
     }
+
     /** The visible sheet owns this live region even while the WebView is loading. */
     private val statusAnnouncement = TextView(context).apply {
         setTextColor(android.graphics.Color.TRANSPARENT)
@@ -188,7 +296,8 @@ internal class ResultsSheet(
     /** The finger landed on the navigation handle's strip, where swipes belong to the system. */
     private var fromHandle = false
     private var gestureActive = false
-    private var dismissed = false
+    /** The results are on their way out: nothing on the sheet reacts any more. */
+    private var closing = false
     private var generation = 0
 
     init {
@@ -213,16 +322,14 @@ internal class ResultsSheet(
                 info.addAction(
                     AccessibilityNodeInfo.AccessibilityAction(
                         AccessibilityNodeInfo.ACTION_DISMISS,
-                        context.getString(R.string.overlay_results_action_close),
+                        context.getString(backLabel),
                     ),
                 )
             }
 
             override fun performAccessibilityAction(host: View, action: Int, args: android.os.Bundle?): Boolean {
                 if (action == AccessibilityNodeInfo.ACTION_DISMISS) {
-                    dismissed = true
-                    session.close()
-                    onDismiss()
+                    closeResults()
                     return true
                 }
                 return super.performAccessibilityAction(host, action, args)
@@ -249,9 +356,10 @@ internal class ResultsSheet(
         })
         sheet.addView(header, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         sheet.addView(statusAnnouncement, LinearLayout.LayoutParams(1, 1))
-        sheet.addView(body, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
-        failure.addView(message)
-        failure.addView(backToSelection)
+        val content = FrameLayout(context)
+        content.addView(body, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        content.addView(progress, LayoutParams(LayoutParams.MATCH_PARENT, dp(PROGRESS_DP), Gravity.TOP))
+        sheet.addView(content, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         updateContent(0xff202124.toInt(), 0xffffffff.toInt(), 0xff9ccbff.toInt())
     }
 
@@ -287,12 +395,20 @@ internal class ResultsSheet(
         val showBrowser = session.target != null
         if (showBrowser && browser.visibility != View.VISIBLE) browser.fadeIn()
         browser.visibility = if (showBrowser) View.VISIBLE else View.GONE
+        val browserLabel = context.getString(session.browserLabel)
+        if (browser.contentDescription != browserLabel) {
+            browser.contentDescription = browserLabel
+            browser.tooltipText = browserLabel
+        }
+        showBrowserIcons()
         message.setTextColor(foreground)
         globe.setTint(link)
         arrow.setTint(link)
+        searchAgain.setTint(link)
         browser.background = buttonBackground(background, link)
         clear.background = buttonBackground(background, link)
-        backToSelection.setTextColor(link)
+        progress.indeterminateTintList = ColorStateList.valueOf(link)
+        if (session.isOpen && session.failed) showProblem(link, background)
         clear.imageTintList = ColorStateList.valueOf(link)
         back.background = buttonBackground(background, link)
         back.imageTintList = ColorStateList.valueOf(link)
@@ -301,14 +417,18 @@ internal class ResultsSheet(
         val previous = body.getChildAt(0)
         session.renderInto(body, failureScroll)
         if (previous !== failureScroll && failureScroll.parent === body) failureScroll.fadeIn()
+        fitFailureToVisibleSheet()
         val loading = session.loading
+        val showProgress = loading && session.isOpen && !session.failed
+        if (showProgress && progress.visibility != View.VISIBLE) progress.fadeIn()
+        progress.visibility = if (showProgress) View.VISIBLE else View.GONE
         val nextStatus = when {
             !session.isOpen || session.failed -> ""
             loading -> context.getString(R.string.overlay_results_loading)
             wasLoading -> context.getString(R.string.overlay_results_loaded)
             else -> statusAnnouncement.text.toString()
         }
-        wasLoading = loading && session.isOpen && !session.failed
+        wasLoading = showProgress
         if (statusAnnouncement.text.toString() != nextStatus) {
             statusAnnouncement.text = nextStatus
         }
@@ -317,12 +437,19 @@ internal class ResultsSheet(
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         gestureActive = false
+        // A window that folds, unfolds or loses height to the keyboard keeps the same page.
+        val tooShort = !reducedIsUseful(h) && (oldh == 0 || reducedIsUseful(oldh))
         // Translate the already measured page once. IME resizes and loading updates must
         // never replay the entrance or recreate the WebView.
         if (!entered && w > 0 && h > 0) {
             entered = true
             sheet.translationY = h.toFloat()
-            settle(mode)
+            settle(if (tooShort) ResultsPaneMode.FULL else mode)
+        } else if (closing) {
+            if (oldh > 0) sheet.translationY *= h.toFloat() / oldh
+        } else if (tooShort && mode == ResultsPaneMode.REDUCED) {
+            if (oldh > 0) sheet.translationY *= h.toFloat() / oldh
+            settle(ResultsPaneMode.FULL)
         } else if (animation?.isRunning == true && oldh > 0) {
             // Insets can settle during the very first frames. Keep travelling from the
             // same fraction of the viewport instead of snapping to the destination.
@@ -331,26 +458,53 @@ internal class ResultsSheet(
             animation?.cancel()
             sheet.translationY = offsetFor(mode)
         }
+        fitFailureToVisibleSheet()
     }
 
-    private fun offsetFor(target: ResultsPaneMode) = if (target == ResultsPaneMode.FULL) 0f else height * .4f
+    /** Whether the part of the page a reduced sheet shows in [height] is tall enough to read. */
+    private fun reducedIsUseful(height: Int): Boolean {
+        val readable = dp(USEFUL_PAGE_DP) * resources.configuration.fontScale.coerceIn(1f, 1.5f)
+        return height * REDUCED_FRACTION - header.measuredHeight >= readable
+    }
+
+    /** The rest of a reduced sheet is below the screen, so a problem's buttons must scroll above it. */
+    private fun fitFailureToVisibleSheet() {
+        val hidden = if (failureScroll.parent === body) offsetFor(mode).toInt() else 0
+        if (body.paddingBottom != hidden) body.setPadding(0, 0, 0, hidden)
+    }
+
+    private fun offsetFor(target: ResultsPaneMode) = if (target == ResultsPaneMode.FULL) 0f else height * (1f - REDUCED_FRACTION)
 
     internal fun settle(target: ResultsPaneMode, animate: Boolean = true) {
+        if (closing) return
         animation?.cancel()
         mode = target
+        fitFailureToVisibleSheet()
         header.stateDescription = modeStateDescription()
         val destination = offsetFor(target)
         if (!animate || height == 0 || !ValueAnimator.areAnimatorsEnabled() || sheet.translationY == destination) {
             sheet.translationY = destination
             return
         }
+        slideTo(destination, DecelerateInterpolator())
+    }
+
+    private fun slideTo(destination: Float, easing: TimeInterpolator, onArrived: () -> Unit = {}) {
         animation = ValueAnimator.ofFloat(sheet.translationY / height, destination / height).apply {
             duration = SLIDE_MILLIS.toLong()
-            interpolator = DecelerateInterpolator()
+            interpolator = easing
             addUpdateListener { sheet.translationY = height * (it.animatedValue as Float) }
+            addListener(object : AnimatorListenerAdapter() {
+                private var cancelled = false
+                override fun onAnimationCancel(animation: Animator) { cancelled = true }
+                override fun onAnimationEnd(animation: Animator) { if (!cancelled) onArrived() }
+            })
             start()
         }
     }
+
+    /** Whether the page, or a problem too long for the sheet, has more above. */
+    private fun canScrollUp() = if (session.failed) failureScroll.canScrollVertically(-1) else session.canScrollPageUp()
 
     override fun requestDisallowInterceptTouchEvent(disallowIntercept: Boolean) {
         // WebView must not claim swipes that belong to the reduced sheet or top-of-page pull.
@@ -364,16 +518,16 @@ internal class ResultsSheet(
                 // A tap on a moving sheet must neither strand it halfway nor activate a
                 // link or the frozen screen as the page slides under the finger.
                 if (animation?.isRunning == true) {
-                    return event.y >= minOf(sheet.translationY, offsetFor(mode))
+                    return event.y >= if (closing) sheet.translationY else minOf(sheet.translationY, offsetFor(mode))
                 }
-                if (event.y < sheet.translationY || dismissed) return false
+                if (event.y < sheet.translationY || closing) return false
                 session.noteInteraction()
                 generation++
                 tracker?.recycle()
                 tracker = VelocityTracker.obtain()
                 startX = event.x; startY = event.y; startOffset = sheet.translationY; startMode = mode
                 fromTab = event.y - sheet.translationY < header.height
-                startedAtTop = !session.canScrollPageUp()
+                startedAtTop = !canScrollUp()
                 fromHandle = isOnNavigationHandle(event.y)
                 dragging = false; moved = false; pageOwnsGesture = false; gestureActive = true
             }
@@ -385,7 +539,7 @@ internal class ResultsSheet(
         if (tap) {
             val tapGeneration = generation
             // UP reaches the page at its original coordinates before translation changes.
-            post { if (!dismissed && session.isOpen && generation == tapGeneration) settle(ResultsPaneMode.FULL) }
+            post { if (!closing && session.isOpen && generation == tapGeneration) settle(ResultsPaneMode.FULL) }
         }
         if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
             gestureActive = false
@@ -408,8 +562,14 @@ internal class ResultsSheet(
         // The system takes a Home or Recents swipe only after its first moves arrive here.
         // Hold both the sheet and the page still until then; taps still reach the page.
         if (fromHandle) return true
-        val canDrag = fromTab || startMode == ResultsPaneMode.REDUCED ||
-            (startedAtTop && dy > slop && abs(dy) > abs(dx) && !session.canScrollPageUp())
+        val canDrag = when {
+            fromTab -> true
+            // Carousels, maps and other sideways gestures belong to the page at either size.
+            abs(dx) >= abs(dy) -> false
+            startMode == ResultsPaneMode.FULL -> startedAtTop && dy > 0 && !canScrollUp()
+            // A problem taller than the reduced sheet scrolls to its buttons before the sheet moves.
+            else -> !session.failed || !failureScroll.canScrollVertically(if (dy < 0) 1 else -1)
+        }
         if (!canDrag) { pageOwnsGesture = true; return false }
         dragging = true
         moveTo(event.y)
@@ -449,11 +609,7 @@ internal class ResultsSheet(
         val down = distance > threshold || (distance > slop && velocity > flingSpeed)
         val up = distance < -threshold || (distance < -slop && velocity < -flingSpeed)
         when {
-            startMode == ResultsPaneMode.REDUCED && down -> {
-                dismissed = true
-                session.close()
-                onDismiss()
-            }
+            startMode == ResultsPaneMode.REDUCED && down -> closeResults()
             startMode == ResultsPaneMode.REDUCED && up -> settle(ResultsPaneMode.FULL)
             startMode == ResultsPaneMode.FULL && down -> settle(ResultsPaneMode.REDUCED)
             else -> settle(startMode)
@@ -461,8 +617,9 @@ internal class ResultsSheet(
     }
 
     private fun openBrowser() {
+        if (closing) return
         session.openInBrowser(context) {
-            dismissed = true
+            closing = true
             session.close()
             onHandoff()
         }
@@ -471,6 +628,7 @@ internal class ResultsSheet(
     override fun onDetachedFromWindow() {
         animation?.cancel()
         browser.animate().cancel()
+        progress.animate().cancel()
         failureScroll.animate().cancel()
         tracker?.recycle(); tracker = null
         gestureActive = false
@@ -478,6 +636,18 @@ internal class ResultsSheet(
         super.onDetachedFromWindow()
     }
 }
+
+/** How much of the window a reduced sheet covers. */
+private const val REDUCED_FRACTION = .6f
+
+/** A reduced sheet that shows less of the page than this, at normal text size, opens expanded. */
+private const val USEFUL_PAGE_DP = 240
+
+/** How far a full back swipe sinks a sheet it will close. */
+private const val BACK_PREVIEW_DP = 72
+
+/** Android's thin indeterminate line, with its own 3 dp of space above and below. */
+private const val PROGRESS_DP = 10
 
 /** A committed page can already be interactive. Keep it visible throughout navigation. */
 internal const val PAGE_START_ALPHA = .65f
@@ -500,10 +670,22 @@ private fun TextSearchSession.asSheetSession(): ResultsSheetSession {
         override val loading get() = text.loading
         override val waitingForPage get() = text.waitingForPage
         override val target get() = text.target
+        // Only the original search: the page the user moved to can carry session identifiers.
+        override val browserLabel get() = R.string.overlay_open_original_search
+        override fun problem(context: Context): SheetProblem {
+            val message = when (text.failure) {
+                UploadFailureReason.OFFLINE -> context.getString(R.string.overlay_search_offline)
+                UploadFailureReason.UNREACHABLE -> context.getString(R.string.overlay_search_unreachable, text.engineName)
+                UploadFailureReason.TIMEOUT -> context.getString(R.string.overlay_search_timeout, text.engineName)
+                else -> context.getString(R.string.overlay_search_unavailable)
+            }
+            return SheetProblem(message, listOf(SheetAction(R.string.overlay_retry) { text.retry() }))
+        }
         override val canClearSession get() = text.canClearSession
         override fun clearSession(onComplete: (Boolean) -> Unit) = text.clearSession(onComplete)
         override fun noteInteraction() = text.noteInteraction()
         override fun canScrollPageUp() = text.canScrollPageUp()
+        override fun canGoBack() = text.canGoBack()
         override fun goBack() = text.goBack()
         override fun renderInto(parent: ViewGroup, fallback: View) = text.renderInto(parent, fallback)
         override fun close() = text.close()

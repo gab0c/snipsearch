@@ -67,7 +67,6 @@ class OverlayAccessibilityTest {
         qrLinkChipExposesCopyCustomActionAndBarcodeCopiesOnTap()
         cropBoxAndCornerHandlesExposeLabelsRolesTargetsAndNudgeActions()
         cropNodesStayOverTheirCornersInRightToLeftLayoutsAndSpeakAtTheEdge()
-        visualSearchStatusUsesPoliteLiveRegionAndMinimumRetryTarget()
         resultsSheetHeaderFailureAndLoadingSemanticsAndLargeFontLayout()
         sessionNoticeUsesPoliteLiveRegion()
     }
@@ -243,28 +242,18 @@ class OverlayAccessibilityTest {
         }
     }
 
-    private fun visualSearchStatusUsesPoliteLiveRegionAndMinimumRetryTarget() = withMountedCompose({
-        VisualSearchStatus(message = "Visual search failed", onRetry = {})
-    }) { activity, nodes ->
-        val minPx = (48f * activity.resources.displayMetrics.density).toInt()
-        val message = nodes.single { it.texts.contains("Visual search failed") }
-        assertEquals(LiveRegionMode.Polite, message.config.getOrNull(SemanticsProperties.LiveRegion))
-        val retry = nodes.single { it.texts.contains(activity.getString(R.string.visual_retry)) }
-        assertEquals(Role.Button, retry.config.getOrNull(SemanticsProperties.Role))
-        assertTrue(retry.boundsInRoot.width >= minPx - 1 && retry.boundsInRoot.height >= minPx - 1)
-    }
-
     private fun resultsSheetHeaderFailureAndLoadingSemanticsAndLargeFontLayout() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         var loadingState = true
         var failedState = false
         var closed = false
-        var dismissed = false
         val session = object : ResultsSheetSession {
             override val isOpen get() = !closed
             override val failed get() = failedState
             override val loading get() = loadingState
             override val target get() = "https://example.org/?q=test"
+            override val browserLabel get() = R.string.overlay_open_browser
+            override fun problem(context: android.content.Context) = SheetProblem("Synthetic problem", listOf(SheetAction(R.string.overlay_retry) {}))
             override val canClearSession get() = true
             override fun clearSession(onComplete: (Boolean) -> Unit) = onComplete(true)
             override fun noteInteraction() = Unit
@@ -278,7 +267,7 @@ class OverlayAccessibilityTest {
             }
             override fun close() { closed = true }
         }
-        val sheet = ResultsSheet(activity, session, onDismiss = { dismissed = true })
+        val sheet = ResultsSheet(activity, session, onHandoff = {})
         val column = sheet.getChildAt(0) as ViewGroup
         assertEquals(activity.getString(R.string.overlay_results_pane_title), column.accessibilityPaneTitle)
         val header = column.getChildAt(0) as ViewGroup
@@ -302,7 +291,7 @@ class OverlayAccessibilityTest {
         })
         assertTrue(reducedInfo.actionList.any {
             it.id == AccessibilityNodeInfo.ACTION_DISMISS &&
-                it.label == activity.getString(R.string.overlay_results_action_close)
+                it.label == activity.getString(R.string.overlay_back_to_selection)
         })
 
         sheet.settle(ResultsPaneMode.FULL, animate = false)
@@ -326,9 +315,12 @@ class OverlayAccessibilityTest {
         failedState = true
         sheet.updateContent(0xff202124.toInt(), 0xffffffff.toInt(), 0xff9ccbff.toInt())
         val failureMessages = arrayListOf<View>()
-        sheet.findViewsWithText(failureMessages, activity.getString(R.string.overlay_search_unavailable), View.FIND_VIEWS_WITH_TEXT)
+        sheet.findViewsWithText(failureMessages, "Synthetic problem", View.FIND_VIEWS_WITH_TEXT)
         val failureMessage = failureMessages.single()
         assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, failureMessage.accessibilityLiveRegion)
+        val retry = arrayListOf<View>().also { sheet.findViewsWithText(it, activity.getString(R.string.overlay_retry), View.FIND_VIEWS_WITH_TEXT) }.single() as Button
+        val minPx = (48f * activity.resources.displayMetrics.density).toInt()
+        assertTrue(retry.minWidth >= minPx && retry.minHeight >= minPx)
 
         // Verify Back to crop does not collide with Clear Session at font scale 2.0 on a narrow 360 dp viewport.
         val largeConfig = Configuration(activity.resources.configuration).apply { fontScale = 2.0f }
@@ -351,7 +343,6 @@ class OverlayAccessibilityTest {
         // ACTION_DISMISS closes the sheet for TalkBack users.
         assertTrue(header.performAccessibilityAction(AccessibilityNodeInfo.ACTION_DISMISS, null))
         assertTrue(closed)
-        assertTrue(dismissed)
     }
 
     private fun sessionNoticeUsesPoliteLiveRegion() {
