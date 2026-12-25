@@ -108,6 +108,7 @@ internal class PaddleOcrEngine private constructor(
         } ?: return emptyList()
         val detMs = (System.nanoTime() - detStartNanos) / 1_000_000L
         onDetected(regions.size, detMs)
+        if (regions.isEmpty()) releaseUnusedReaders()
         if (regions.isEmpty() || isCancelled()) return emptyList()
 
         val recBundle = awaitRecognizer(isCancelled) ?: return emptyList()
@@ -122,11 +123,13 @@ internal class PaddleOcrEngine private constructor(
         if (readers.isNotEmpty() && !isCancelled()) {
             val reread = rereadScripts(recBundle, pixels, regions, scaleX, scaleY, results, scripts, isCancelled)
             if (!isCancelled()) rereadCyrillic(pixels, regions, scaleX, scaleY, results, reread, isCancelled)
-            // Each takes 75 MB or more. The next scan is most likely of the same screen or language.
-            readers.values.forEach { it.releaseUnlessUsed() }
+            releaseUnusedReaders()
         }
         return if (isCancelled()) emptyList() else RightToLeftLine.normalizePersian(results.filterNotNull())
     }
+
+    /** Each open recognizer takes 75 MB or more, and the next scan is most likely of the same screen or language. */
+    private fun releaseUnusedReaders() = readers.values.forEach { it.releaseUnlessUsed() }
 
     /** One recognition worker's image view and scratch buffers. */
     private class Worker(val image: CropImage, val scratch: DirectFloatScratch, val refineScratch: WordBoundsScratch)
