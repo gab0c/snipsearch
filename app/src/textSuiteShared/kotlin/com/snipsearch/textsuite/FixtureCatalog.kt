@@ -602,6 +602,7 @@ internal object FixtureCatalog {
         r.drawBarcode(116, 1344, 560, 140, "TRK98241077", BarcodeFormat.CODE_128, TextLayoutRecorder.EntityKindForCode.BARCODE)
 
         r.addExpectedEntities(
+            DetectedEntity(EntityKind.DATE_TIME, "2026-11-28"),
             DetectedEntity(EntityKind.URL, "https://shop.example.org/orders/4821"),
             DetectedEntity(EntityKind.EMAIL, "support@example.org"),
             DetectedEntity(EntityKind.PHONE, "+14155550199"),

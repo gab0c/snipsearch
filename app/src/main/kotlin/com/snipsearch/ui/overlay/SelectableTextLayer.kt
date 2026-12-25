@@ -275,7 +275,7 @@ internal fun SelectableTextLayer(
             )
             if (handle != null && previous != null) {
                 queue.clear()
-                updateHandle(handle)
+                var endpoint: SelectionHandle = handle
                 val start = handle == SelectionHandle.START
                 val fixed = if (start) previous.last else previous.first
                 var end = if (start) previous.first else previous.last
@@ -309,7 +309,7 @@ internal fun SelectableTextLayer(
                                     // Past a row's end the lens stays on its last word, not on the gap beyond.
                                     val word = liveRects[end]
                                     lens = TextLens(Offset(target.x.coerceIn(word.left, word.right), word.center.y), change.position)
-                                    updateHandle(if (end < fixed) SelectionHandle.START else SelectionHandle.END)
+                                    endpoint = if (end < fixed) SelectionHandle.START else SelectionHandle.END
                                     update(minOf(fixed, end)..maxOf(fixed, end))
                                 }
                             }
@@ -318,9 +318,8 @@ internal fun SelectableTextLayer(
                         if (!change.pressed) finished = true
                     } while (change.pressed)
                 } finally {
-                    if (moved && !finished) {
-                        // Something else took the gesture over, so the drag never happened.
-                        updateHandle(handle)
+                    // Publish the toolbar anchor only once the gesture commits.
+                    if (finished) updateHandle(endpoint) else if (moved) {
                         update(previous)
                     }
                     lens = null

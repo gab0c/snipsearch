@@ -22,6 +22,7 @@ class EntityAndQrDetectorTest {
                 DetectedEntity(EntityKind.PHONE, "+14155552671"),
                 DetectedEntity(EntityKind.COUPON, "SAVE-20"),
                 DetectedEntity(EntityKind.TRACKING, "1234567890"),
+                DetectedEntity(EntityKind.DATE_TIME, "2026-11-19"),
             ),
             EntityAndQrDetector.extract(text),
         )
@@ -33,6 +34,49 @@ class EntityAndQrDetectorTest {
             "javascript:alert(1)", "intent://example.org", "file:///private",
             "https://trusted.example@attacker.example/", "https://", "https://example.org/\n",
         ).forEach { assertFalse(it, EntityAndQrDetector.isWebUrl(it)) }
+    }
+
+    @Test
+    fun linksKeepTheirSpellingAndOnlyInferHttpsForWholeKnownDomains() {
+        val text = "HTTPS://EXAMPLE.org/Path www.example.ca, example.com/a?b=2. notes.md v1.2.3 " +
+            "sample.com.exe ftp://example.com user@example.com https://good.org@evil.com"
+        val links = EntityAndQrDetector.extract(text).filter { it.kind == EntityKind.URL }
+        assertEquals(listOf("HTTPS://EXAMPLE.org/Path", "www.example.ca", "example.com/a?b=2"), links.map { it.value })
+        assertEquals(listOf("https://EXAMPLE.org/Path", "https://www.example.ca", "https://example.com/a?b=2"),
+            links.map { EntityAndQrDetector.webUrl(it.value) })
+    }
+
+    @Test
+    fun identifiersAreNotPhoneNumbersButLabeledContactsStillDial() {
+        val text = "Order #1234567890, Reference number: 123-456-7890, Tracking 4567891234, Ref. 7771234567, " +
+            "Phone: +1 (415) 555-0199, 212-555-0123"
+        assertEquals(listOf("+14155550199", "2125550123"),
+            EntityAndQrDetector.extract(text).filter { it.kind == EntityKind.PHONE }.map { it.value })
+    }
+
+    @Test
+    fun findsDistinctStreetAddressesFlightsAndValidCalendarDrafts() {
+        val text = "123 Main St, 221B Baker Street; AC 123 BA249 ZZ123; 2028-02-29 at 9:30 pm, 2027-02-29, 25:75"
+        assertEquals(listOf(
+            DetectedEntity(EntityKind.ADDRESS, "123 Main St"),
+            DetectedEntity(EntityKind.ADDRESS, "221B Baker Street"),
+            DetectedEntity(EntityKind.FLIGHT, "AC 123"),
+            DetectedEntity(EntityKind.FLIGHT, "BA249"),
+            DetectedEntity(EntityKind.DATE_TIME, "2028-02-29 at 9:30 pm"),
+        ), EntityAndQrDetector.extract(text))
+    }
+
+    @Test
+    fun calendarUsesLocalTimeButAllDayDatesUseUtcMidnight() {
+        val zone = java.time.ZoneId.of("America/Toronto")
+        val today = java.time.LocalDate.of(2027, 1, 2)
+        val midnight = java.time.Instant.parse("2027-01-02T00:00:00Z").toEpochMilli()
+        assertEquals(CalendarSelection(midnight, midnight + 86400000, true), CalendarSelection.parse("2027-01-02", zone))
+        val noon = java.time.Instant.parse("2027-01-02T17:00:00Z").toEpochMilli()
+        val expected = CalendarSelection(noon, noon + 3600000, false)
+        assertEquals(expected, CalendarSelection.parse("January 2, 2027 at 12 PM", zone))
+        assertEquals(expected, CalendarSelection.parse("12:00", zone, today))
+        assertNull(CalendarSelection.parse("13 pm", zone))
     }
 
     @Test
