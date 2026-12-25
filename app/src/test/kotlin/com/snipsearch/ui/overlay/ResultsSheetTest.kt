@@ -1,6 +1,7 @@
 package com.snipsearch.ui.overlay
 
 import android.app.Activity
+import android.graphics.Insets
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
@@ -8,6 +9,7 @@ import android.os.Looper
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.webkit.WebView
 import android.widget.Button
 import com.snipsearch.R
@@ -17,8 +19,10 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 import org.robolectric.annotation.ConscryptMode
 import org.robolectric.annotation.LooperMode
+import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
@@ -38,10 +42,10 @@ class ResultsSheetTest {
         }
         override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
             // The JVM WebView provider has no native frame; supply it for real ViewGroup hit tests.
-            org.robolectric.util.ReflectionHelpers.setField(this, "mLeft", left)
-            org.robolectric.util.ReflectionHelpers.setField(this, "mTop", top)
-            org.robolectric.util.ReflectionHelpers.setField(this, "mRight", right)
-            org.robolectric.util.ReflectionHelpers.setField(this, "mBottom", bottom)
+            ReflectionHelpers.setField(this, "mLeft", left)
+            ReflectionHelpers.setField(this, "mTop", top)
+            ReflectionHelpers.setField(this, "mRight", right)
+            ReflectionHelpers.setField(this, "mBottom", bottom)
         }
         override fun canScrollVertically(direction: Int) = direction < 0 && above
         override fun loadUrl(url: String) { loads++; super.loadUrl(url) }
@@ -374,6 +378,50 @@ class ResultsSheetTest {
         scrolled.idle()
         assertEquals(ResultsPaneMode.FULL, scrolled.sheet.mode)
         assertEquals(listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP), scrolled.page.touches.map { it.first })
+    }
+
+    @Test
+    @Config(qualifiers = "w1000dp-h1000dp-mdpi")
+    fun swipesFromTheNavigationHandleMoveNeitherTheSheetNorThePage() {
+        val f = Fixture()
+        val strip = 100
+        // The window's own insets, which the view reads through getRootWindowInsets().
+        ReflectionHelpers.setField(
+            ReflectionHelpers.callInstanceMethod<Any>(f.sheet, "getViewRootImpl"), "mLastWindowInsets",
+            WindowInsets.Builder().setInsets(WindowInsets.Type.mandatorySystemGestures(), Insets.of(0, 0, 0, strip)).build(),
+        )
+        val stripTop = f.sheet.rootView.height - strip - IntArray(2).also(f.sheet::getLocationInWindow)[1]
+        for (mode in listOf(ResultsPaneMode.REDUCED, ResultsPaneMode.FULL)) {
+            f.sheet.settle(mode, animate = false)
+            val offset = f.sheet.sheetOffset
+            for (end in listOf(MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_UP)) {
+                f.page.touches.clear()
+                f.touch(MotionEvent.ACTION_DOWN, stripTop + 50f)
+                f.touch(MotionEvent.ACTION_MOVE, stripTop - 100f)
+                f.touch(MotionEvent.ACTION_MOVE, stripTop - 200f)
+                assertEquals(offset, f.sheet.sheetOffset, .01f)
+                f.touch(end, stripTop - 200f)
+                f.idle()
+                assertEquals(offset, f.sheet.sheetOffset, .01f)
+                assertEquals(mode, f.sheet.mode)
+                assertEquals(listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_CANCEL), f.page.touches.map { it.first })
+            }
+        }
+        // Just above the strip the reduced sheet still follows the finger, and a tap on it still lands.
+        f.sheet.settle(ResultsPaneMode.REDUCED, animate = false)
+        f.touch(MotionEvent.ACTION_DOWN, stripTop - 10f)
+        f.touch(MotionEvent.ACTION_MOVE, stripTop - 110f)
+        assertEquals(300f, f.sheet.sheetOffset, .01f)
+        f.touch(MotionEvent.ACTION_CANCEL, stripTop - 110f)
+        f.idle()
+        f.page.touches.clear()
+        f.touch(MotionEvent.ACTION_DOWN, stripTop + 50f)
+        f.touch(MotionEvent.ACTION_UP, stripTop + 50f)
+        f.idle()
+        assertEquals(listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP), f.page.touches.map { it.first })
+        assertEquals(ResultsPaneMode.FULL, f.sheet.mode)
+        assertEquals(0, f.dismissals)
+        f.session.close()
     }
 
     @Test fun fullUpwardSwipeScrollsPageAndTabCanReduceRegardlessOfPageScroll() {
