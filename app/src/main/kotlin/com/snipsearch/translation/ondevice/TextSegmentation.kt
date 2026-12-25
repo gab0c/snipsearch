@@ -348,7 +348,7 @@ internal object SourceLanguageGuess {
     // of them: it still tells them from the languages that lack it.
     private val FUNCTION_WORDS = mapOf(
         "en" to setOf("the", "and", "of", "to", "is", "in", "you", "your", "for", "with", "this", "that", "are", "on",
-            "not", "it", "be", "as", "at", "by", "from", "or", "have", "was", "will", "can", "a",
+            "not", "it", "be", "as", "at", "by", "from", "or", "have", "was", "will", "can", "a", "no", "i", "do",
             // Common interface labels around a comment in another language.
             "reply", "replies", "comments", "share", "settings", "search", "follow", "following", "posted"),
         "de" to setOf("der", "die", "das", "und", "ist", "nicht", "mit", "sie", "ein", "eine", "zu", "auf", "für", "den",

@@ -207,7 +207,10 @@ class OnDeviceScreenTranslatorTest {
     fun returnsTheTextUnchangedWhenSourceAndTargetMatch() {
         val (translator, packs) = translator("de-en")
         translator.translate("auto", "en", "The settings are not available for this account")
-        assertEquals(TranslationResult.Success(listOf("The settings are not available for this account")), results.single())
+        assertEquals(TranslationResult.Success(listOf("The settings are not available for this account")), results.removeLast())
+        assertTrue(packs.opened.isEmpty())
+        translator.translate("auto", "en", "No results", "I agree")
+        assertEquals(TranslationResult.Success(listOf("No results", "I agree")), results.removeLast())
         assertTrue(packs.opened.isEmpty())
     }
 

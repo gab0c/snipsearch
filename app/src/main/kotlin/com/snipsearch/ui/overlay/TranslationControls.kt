@@ -82,7 +82,7 @@ internal class TranslateService(@param:StringRes val name: Int, @param:DrawableR
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun TranslationControls(state: ScreenTranslation, onOpenDownloads: () -> Unit = {}) {
+internal fun TranslationControls(state: ScreenTranslation) {
     val challenge = state.verification
     if (challenge != null) {
         VerificationPanel(challenge, state::submit, state::close)
@@ -136,7 +136,7 @@ internal fun TranslationControls(state: ScreenTranslation, onOpenDownloads: () -
         ) {
             DragHandle(state::moveControls)
             if (state.providers.size > 1) ProviderChoice(state)
-            if (!state.loading) TranslationStatus(state, onOpenDownloads)
+            if (!state.loading) TranslationStatus(state)
             if (!state.blocks.isNullOrEmpty() && !state.clearing) {
                 BoxWithConstraints {
                     val counts = translated?.sources.orEmpty()
@@ -205,16 +205,16 @@ private fun OriginalButton(state: ScreenTranslation) {
 }
 
 @Composable
-private fun TranslationStatus(state: ScreenTranslation, onOpenDownloads: () -> Unit) {
+private fun TranslationStatus(state: ScreenTranslation) {
     val context = LocalContext.current
     val result = state.success
     val error = state.message
     fun downloads(tag: String? = null) {
         context.startActivity(
             Intent(context, TranslationLanguagesActivity::class.java)
-                .putExtra(TranslationLanguagesActivity.EXTRA_LANGUAGE, tag).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                .putExtra(TranslationLanguagesActivity.EXTRA_LANGUAGE, tag)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
         )
-        onOpenDownloads()
     }
     val notice = Modifier.padding(horizontal = 16.dp, vertical = 6.dp).semantics { liveRegion = LiveRegionMode.Polite }
     if (state.needsConsent && !state.blocks.isNullOrEmpty()) {

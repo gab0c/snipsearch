@@ -155,7 +155,10 @@ private fun LanguagePacksScreen(downloads: PackDownloads, focus: String?) {
             val used = states.filterValues { it == PackState.Installed }.keys.sumOf { downloads.size(it.code) }
             Text(stringResource(R.string.packs_storage, Formatter.formatShortFileSize(context, used)), style = MaterialTheme.typography.titleSmall)
             for ((language, state) in states) {
-                LanguageRow(language, state, downloads, focus == language.tag)
+                LanguageRow(language, state, downloads, focus == language.tag) {
+                    states = states + (language to PackState.Queued)
+                    downloads.download(language.code)
+                }
             }
         }
         SnackbarHost(messages, Modifier.align(Alignment.BottomCenter))
@@ -185,7 +188,13 @@ private fun Modifier.highlightLanguage(focus: Boolean): Modifier {
 }
 
 @Composable
-private fun LanguageRow(language: PackLanguage, state: PackState, downloads: PackDownloads, focus: Boolean) {
+private fun LanguageRow(
+    language: PackLanguage,
+    state: PackState,
+    downloads: PackDownloads,
+    focus: Boolean,
+    onStartDownload: () -> Unit,
+) {
     val context = LocalContext.current
     val size = remember(language) { Formatter.formatShortFileSize(context, downloads.size(language.code)) }
     var confirm by remember(state) { mutableStateOf(false) }
@@ -197,7 +206,7 @@ private fun LanguageRow(language: PackLanguage, state: PackState, downloads: Pac
             confirmButton = {
                 TextButton(onClick = {
                     confirm = false
-                    if (delete) downloads.delete(language.code) else downloads.download(language.code)
+                    if (delete) downloads.delete(language.code) else onStartDownload()
                 }) { Text(stringResource(if (delete) R.string.packs_delete else R.string.packs_download)) }
             },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text(stringResource(R.string.packs_cancel)) } },
@@ -234,7 +243,7 @@ private fun LanguageRow(language: PackLanguage, state: PackState, downloads: Pac
                     val metered = try {
                         cm != null && cm.activeNetwork != null && cm.isActiveNetworkMetered
                     } catch (_: SecurityException) { false }
-                    if (metered) confirm = true else downloads.download(language.code)
+                    if (metered) confirm = true else onStartDownload()
                 }, modifier = size48) {
                     if (state is PackState.Failed) ActionLabel(R.string.packs_retry, R.string.packs_retry_language, language.name)
                     else ActionLabel(R.string.packs_download, R.string.packs_download_language, language.name)
