@@ -33,6 +33,13 @@ internal object FixtureCatalog {
         FixtureEntry("landscape_two_pane", isNegativeControl = false, build = ::buildLandscapeTwoPane),
         FixtureEntry("occluded_cropped_scaled", isNegativeControl = false, build = ::buildOccludedCroppedScaled),
         FixtureEntry("cyrillic_article", isNegativeControl = false, build = ::buildCyrillicArticle),
+        FixtureEntry("japanese_article", isNegativeControl = false, build = ScriptFixtures::buildJapaneseArticle),
+        FixtureEntry("korean_feed", isNegativeControl = false, build = ScriptFixtures::buildKoreanFeed),
+        FixtureEntry("arabic_article", isNegativeControl = false, build = ScriptFixtures::buildArabicArticle),
+        FixtureEntry("hebrew_chat", isNegativeControl = false, build = ScriptFixtures::buildHebrewChat),
+        FixtureEntry("hindi_news", isNegativeControl = false, build = ScriptFixtures::buildHindiNews),
+        FixtureEntry("thai_settings", isNegativeControl = false, build = ScriptFixtures::buildThaiSettings),
+        FixtureEntry("mixed_scripts", isNegativeControl = false, build = ScriptFixtures::buildMixedScripts),
     )
 
     fun allIds(): List<String> = entries.map { it.id }
@@ -50,7 +57,7 @@ internal object FixtureCatalog {
         return spec.lines.first { it.id == word.lineId }.bounds
     }
 
-    private fun dragLineLtr(
+    internal fun dragLineLtr(
         id: String,
         spec: TextFixtureSpec,
         regionId: String,
@@ -78,7 +85,7 @@ internal object FixtureCatalog {
         )
     }
 
-    private fun dragLineRtl(
+    internal fun dragLineRtl(
         id: String,
         spec: TextFixtureSpec,
         regionId: String,
@@ -102,7 +109,7 @@ internal object FixtureCatalog {
         )
     }
 
-    private fun tapWord(
+    internal fun tapWord(
         id: String,
         spec: TextFixtureSpec,
         regionId: String,

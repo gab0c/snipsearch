@@ -38,6 +38,31 @@ internal class CtcBeamDecoder(private val alphabet: List<String>) {
         }
     }
 
+    /** Every character read, before words are formed and filtered, with the steps each spans. */
+    fun glyphs(tokens: LongBuffer, confidence: FloatBuffer, steps: Int): List<LineGlyph> {
+        val glyphs = ArrayList<LineGlyph>()
+        var step = 0
+        var spaced = false
+        while (step < steps) {
+            val token = tokenAt(tokens[step])
+            var end = step + 1
+            while (end < steps && tokenAt(tokens[end]) == token) end++
+            if (token > 0) {
+                val symbol = alphabet[token - 1]
+                if (symbol.isBlank()) {
+                    spaced = true
+                } else {
+                    var sum = 0f
+                    for (at in step until end) sum += confidence[at].takeIf { it.isFinite() } ?: 0f
+                    glyphs += LineGlyph(symbol, step, end, sum / (end - step), spaced)
+                    spaced = false
+                }
+            }
+            step = end
+        }
+        return glyphs
+    }
+
     private fun argmax(scores: FloatArray): Int {
         var winner = 0
         for (i in 1 until classes) if (scores[i] > scores[winner]) winner = i
@@ -103,6 +128,14 @@ internal class CtcBeamDecoder(private val alphabet: List<String>) {
 private fun meanConfidence(sum: Double, count: Int) = if (count == 0) 0f else (sum / count).toFloat()
 
 internal data class DecodedWord(val text: String, val firstStep: Int, val endStep: Int, val confidence: Float = 1f)
+
+/**
+ * A right-to-left recognizer's words as they appear, from left to right. One that reads a [mirrored] line gives
+ * them in reading order, over steps counted from the line's right end.
+ */
+internal fun List<DecodedWord>.asAppears(mirrored: Boolean, steps: Int): List<DecodedWord> = if (!mirrored) this else {
+    asReversed().map { it.copy(text = it.text.reversed().map(RightToLeftLine::mirror).joinToString(""), firstStep = steps - it.endStep, endStep = steps - it.firstStep) }
+}
 
 /** Icons often decode as one glyph or a short mixed symbol run (for example chevron/X/toggle). */
 internal fun DecodedWord.isConfident(): Boolean {

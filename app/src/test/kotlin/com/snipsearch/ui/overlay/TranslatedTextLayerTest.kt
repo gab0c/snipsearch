@@ -458,6 +458,30 @@ class TranslatedTextLayerTest {
     }
 
     @Test
+    fun aRightToLeftLineThatEndsShortEndsItsParagraph() {
+        val blocks = translationBlocks(
+            listOf(
+                row("هذه الجملة الأولى طويلة وتصل إلى الهامش", 100, 100, 920, 140),
+                row("وهنا تنتهي الفقرة الأولى مبكرا", 400, 152, 920, 192),
+                row("هذه فقرة ثانية طويلة وتصل إلى الهامش", 100, 204, 920, 244),
+            ),
+        )
+        assertEquals(
+            listOf("هذه الجملة الأولى طويلة وتصل إلى الهامش وهنا تنتهي الفقرة الأولى مبكرا", "هذه فقرة ثانية طويلة وتصل إلى الهامش"),
+            blocks.map { it.text },
+        )
+    }
+
+    @Test
+    fun wrappedJapaneseAndThaiLinesJoinWithoutASpace() {
+        fun joined(first: String, second: String) =
+            translationBlocks(listOf(row(first, 100, 100, 920, 140), row(second, 100, 152, 860, 192))).single().text
+        assertEquals("音節文字のことである。漢字をもとにして作られた。", joined("音節文字のことである。漢字をもと", "にして作られた。"))
+        assertEquals("เมืองหลวงของประเทศไทย", joined("เมืองหลวงของ", "ประเทศไทย"))
+        assertEquals("새로운 지하철 노선이 개통됩니다", joined("새로운 지하철 노선이", "개통됩니다"))
+    }
+
+    @Test
     fun samplesRowInkOnlyWhenItIsClear() {
         val white = Color.rgb(241, 241, 241)
         val grey = Color.rgb(170, 170, 170)
