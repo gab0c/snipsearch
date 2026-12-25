@@ -61,7 +61,7 @@
     <string name="about_licenses">Licenses and credits</string>
     <string name="about_app_license">Apache License 2.0</string>
     <string name="about_ocr">Text recognition models</string>
-    <string name="about_ocr_credit">PP-OCRv6 and PP-OCRv5 by PaddleOCR, Apache License 2.0</string>
+    <string name="about_ocr_credit">PP-OCRv6, PP-OCRv5 and fine-tuned models based on PaddleOCR, Apache License 2.0</string>
     <string name="about_translation">Translation models</string>
     <string name="about_translation_credit">Firefox Translations by Mozilla, Mozilla Public License 2.0</string>
     <string name="about_onnx" translatable="false">ONNX Runtime</string>
