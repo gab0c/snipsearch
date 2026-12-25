@@ -48,22 +48,22 @@ internal fun copyAsParagraph(blocks: List<AssistTextBlock>, words: List<Selectab
 }
 
 private fun copyRows(blocks: List<AssistTextBlock>, words: List<SelectableWord>, selection: IntRange?): List<CopyRow> {
-    if (selection == null || selection.isEmpty() || selection.first !in words.indices || selection.last !in words.indices) return emptyList()
     val rows = mutableListOf<CopyRow>()
-    var index = selection.first
-    while (index <= selection.last) {
-        val end = rowEnd(words, index)
-        val start = rowStart(words, index)
-        val last = minOf(end, selection.last)
-        val whole = words.subList(start, end + 1)
+    val chosen = selectedWords(words, selection)
+    var next = 0
+    while (next < chosen.size) {
+        val first = chosen[next]
+        val end = rowEnd(words, first)
+        val last = chosen.subList(next, chosen.size).takeWhile { it <= end }.last()
+        val whole = words.subList(rowStart(words, first), end + 1)
         rows += CopyRow(
-            blocks[words[index].block].text.substring(words[index].characters.first, words[last].characters.last + 1),
-            words[index].block,
+            blocks[words[first].block].text.substring(words[first].characters.first, words[last].characters.last + 1),
+            words[first].block,
             PixelRegion(whole.minOf { it.bounds.left }, whole.minOf { it.bounds.top }, whole.maxOf { it.bounds.right }, whole.maxOf { it.bounds.bottom }),
             whole.first().bounds.width,
             whole.first().rtl,
         )
-        index = last + 1
+        next += chosen.subList(next, chosen.size).count { it <= last }
     }
     return rows
 }

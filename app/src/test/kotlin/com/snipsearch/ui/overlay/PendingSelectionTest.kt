@@ -23,6 +23,7 @@ class PendingSelectionTest {
         queue.queue(drag, 1f, GestureIntent.Ambiguous)
         queue.clear()
         assertEquals(null, queue.take())
+        queue.queue(tap, 1f, GestureIntent.ClearSelection, clears = true)
+        assertEquals(PendingStroke(listOf(tap.first()), 1f, clears = true), queue.take())
     }
-
 }

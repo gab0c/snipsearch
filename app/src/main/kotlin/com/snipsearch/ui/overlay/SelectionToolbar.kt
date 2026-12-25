@@ -1,5 +1,9 @@
 package com.snipsearch.ui.overlay
 
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.animateIntOffsetAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -27,6 +31,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -45,11 +50,14 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.roundToIntSize
 import com.snipsearch.R
+import com.snipsearch.ui.theme.SLIDE_MILLIS
 import com.snipsearch.ui.theme.appear
 import com.snipsearch.ui.theme.easeSize
 import com.snipsearch.extraction.DetectedEntity
@@ -58,17 +66,49 @@ import kotlin.math.roundToInt
 
 /** Prefer below the selection, fall back above, then clamp to the safe viewport. */
 internal fun selectionToolbarPosition(anchor: Offset?, canvas: IntSize, toolbar: IntSize, gap: Float,
-    inset: Float, topInset: Float, bottomInset: Float): IntOffset {
-    if (anchor == null) return IntOffset(inset.roundToInt(), (topInset + inset).roundToInt())
+    inset: Float, topInset: Float, bottomInset: Float, leftInset: Float = 0f, rightInset: Float = 0f): IntOffset {
+    val minX = leftInset + inset
+    val maxX = (canvas.width - rightInset - toolbar.width - inset).coerceAtLeast(minX)
+    if (anchor == null) return IntOffset(minX.roundToInt(), (topInset + inset).roundToInt())
     val minY = topInset + inset
     val maxY = (canvas.height - bottomInset - toolbar.height - inset).coerceAtLeast(minY)
     val rightX = anchor.x + gap
     val leftX = anchor.x - gap - toolbar.width
-    val x = if (rightX + toolbar.width <= canvas.width - inset) rightX else leftX
+    val x = if (rightX <= maxX) rightX else leftX
     val y = if (anchor.y + gap + toolbar.height <= canvas.height - bottomInset - inset) anchor.y + gap
         else anchor.y - gap - toolbar.height
-    return IntOffset(x.coerceIn(inset, (canvas.width - toolbar.width - inset).coerceAtLeast(inset)).roundToInt(), y.coerceIn(minY, maxY).roundToInt())
+    return IntOffset(x.coerceIn(minX, maxX).roundToInt(), y.coerceIn(minY, maxY).roundToInt())
 }
+
+/**
+ * Android shows a preview of anything copied in the bottom left corner for a few seconds, above the
+ * overlay. After a copy the toolbar stays out of that corner, and doesn't come back until the
+ * selection changes, so it moves at most once.
+ */
+internal class ClipboardPreviewSpace {
+    /** Whether the preview may be on screen. */
+    var showing by mutableStateOf(false)
+    var copies by mutableIntStateOf(0)
+        private set
+    private var copied by mutableStateOf<Any?>(null)
+
+    fun copied(selection: Any?) {
+        copied = selection
+        showing = true
+        copies++
+    }
+
+    /** [position] for a bottom inset, or the one that clears the preview when that would be under it. */
+    fun place(selection: Any?, toolbar: IntSize, canvas: IntSize, preview: IntSize, bottomInset: Float, position: (Float) -> IntOffset): IntOffset {
+        val usual = position(bottomInset)
+        val kept = copied != null && copied == selection
+        val covered = usual.x < preview.width && usual.y + toolbar.height > canvas.height - preview.height
+        return if ((showing || kept) && covered) position(maxOf(bottomInset, preview.height.toFloat())) else usual
+    }
+}
+
+/** The size of Android's clipboard preview from the bottom left corner, with room for its action buttons. */
+internal val clipboardPreviewSize = DpSize(320.dp, 152.dp)
 
 /**
  * Centres an image selection's toolbar under [box], or above it when there is no room below, and
@@ -208,6 +248,7 @@ internal fun ImageSelectionActions(
     onCopy: () -> Unit,
     onExternalAction: () -> Unit,
     onCopied: (Boolean) -> Unit,
+    preview: ClipboardPreviewSpace,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
@@ -222,9 +263,10 @@ internal fun ImageSelectionActions(
     val leftInset = insets.getLeft(density, LayoutDirection.Ltr).toFloat()
     val rightInset = insets.getRight(density, LayoutDirection.Ltr).toFloat()
     val measured = if (size == IntSize.Zero) IntSize(with(density) { primaryActionsWidth.roundToPx() }, 0) else size
-    val position = imageToolbarPosition(
-        viewport.toCanvas(region), viewport.canvas, measured, gap, inset, topInset, bottomInset, leftInset, rightInset,
-    )
+    val target = preview.place(region, measured, viewport.canvas, with(density) { clipboardPreviewSize.toSize().roundToIntSize() }, bottomInset) {
+        imageToolbarPosition(viewport.toCanvas(region), viewport.canvas, measured, gap, inset, topInset, it, leftInset, rightInset)
+    }
+    val position by animateIntOffsetAsState(target, toolbarMove(preview), label = "imageToolbar")
     val maxWidth = with(density) { (viewport.canvas.width - leftInset - rightInset - 2 * inset).coerceAtLeast(0f).toDp() }
     SelectionActionsBubble(
         entities = entities,
@@ -241,3 +283,8 @@ internal fun ImageSelectionActions(
             .onSizeChanged { size = it },
     )
 }
+
+/** The toolbar slides away from the clipboard preview, and otherwise is simply where it belongs. */
+@Composable
+internal fun toolbarMove(preview: ClipboardPreviewSpace): AnimationSpec<IntOffset> =
+    if (preview.showing) tween(SLIDE_MILLIS) else snap()

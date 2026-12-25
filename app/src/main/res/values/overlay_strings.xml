@@ -2,7 +2,9 @@
 <resources>
     <string name="overlay_close">Close</string>
     <string name="overlay_close_description">Close SnipSearch</string>
-    <string name="overlay_crop_failed">Couldn’t crop this screenshot</string>
+    <string name="overlay_crop_failed">Couldn’t crop the selected area to search it</string>
+    <string name="overlay_copy_image_failed">Couldn’t copy the selected image</string>
+    <string name="overlay_no_text">No text found. Circle an image to search it.</string>
     <string name="overlay_open_url">Open %1$s</string>
     <string name="overlay_email">Email %1$s</string>
     <string name="overlay_dial">Dial %1$s</string>
@@ -39,6 +41,13 @@
     <string name="overlay_crop_handle_top_right">Top-right crop handle</string>
     <string name="overlay_crop_handle_bottom_left">Bottom-left crop handle</string>
     <string name="overlay_crop_handle_bottom_right">Bottom-right crop handle</string>
+    <string name="overlay_crop_size">%1$d%% of the screen\'s width and %2$d%% of its height</string>
+    <string name="overlay_crop_position">%1$d%% from the left and %2$d%% from the top</string>
+    <string name="overlay_crop_at_left">At the left edge</string>
+    <string name="overlay_crop_at_top">At the top edge</string>
+    <string name="overlay_crop_at_right">At the right edge</string>
+    <string name="overlay_crop_at_bottom">At the bottom edge</string>
+    <string name="overlay_crop_smallest">Can\'t get any smaller</string>
     <string name="overlay_crop_move_left">Move left</string>
     <string name="overlay_crop_move_right">Move right</string>
     <string name="overlay_crop_move_up">Move up</string>

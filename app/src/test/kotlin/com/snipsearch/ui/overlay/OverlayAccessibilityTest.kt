@@ -17,8 +17,10 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -28,6 +30,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import com.snipsearch.R
 import com.snipsearch.extraction.DetectedEntity
 import com.snipsearch.extraction.EntityKind
@@ -63,6 +66,7 @@ class OverlayAccessibilityTest {
         selectionToolbarLabelsRolesAndCopyConfirmation()
         qrLinkChipExposesCopyCustomActionAndBarcodeCopiesOnTap()
         cropBoxAndCornerHandlesExposeLabelsRolesTargetsAndNudgeActions()
+        cropNodesStayOverTheirCornersInRightToLeftLayoutsAndSpeakAtTheEdge()
         visualSearchStatusUsesPoliteLiveRegionAndMinimumRetryTarget()
         resultsSheetHeaderFailureAndLoadingSemanticsAndLargeFontLayout()
         sessionNoticeUsesPoliteLiveRegion()
@@ -84,6 +88,7 @@ class OverlayAccessibilityTest {
 
     private fun selectionToolbarLabelsRolesAndCopyConfirmation() {
         var copiedCount = 0
+        var searched: SearchEngine? = null
         val entities = listOf(
             DetectedEntity(EntityKind.URL, "https://example.org/docs"),
             DetectedEntity(EntityKind.COUPON, "SAVE20"),
@@ -93,7 +98,7 @@ class OverlayAccessibilityTest {
                 entities = entities,
                 engine = SearchEngine.DUCKDUCKGO,
                 engines = SearchEngine.text,
-                onSearch = {},
+                onSearch = { searched = it },
                 onCopy = { copiedCount++ },
                 onExternalAction = {},
                 onCopied = { if (it) copiedCount++ },
@@ -112,6 +117,14 @@ class OverlayAccessibilityTest {
                 assertTrue("$label width ${button.boundsInRoot.width}", button.boundsInRoot.width >= minPx - 1)
                 assertTrue("$label height ${button.boundsInRoot.height}", button.boundsInRoot.height >= minPx - 1)
             }
+            // The other engines are actions on Search, for screen readers that can't hold and drag.
+            val search = nodes.single { it.description == activity.getString(R.string.overlay_search_with, "DuckDuckGo") }
+            assertEquals(
+                listOf("Google", "Brave Search", "Startpage").map { activity.getString(R.string.overlay_search_with, it) },
+                search.config[SemanticsActions.CustomActions].map { it.label },
+            )
+            assertTrue(search.config[SemanticsActions.CustomActions][2].action())
+            assertEquals(SearchEngine.STARTPAGE, searched)
             val coupon = nodes.single { it.description == activity.getString(R.string.overlay_copy_coupon, "SAVE20") }
             assertTrue(requireNotNull(coupon.config[SemanticsActions.OnClick].action).invoke())
             assertEquals(1, copiedCount)
@@ -150,8 +163,6 @@ class OverlayAccessibilityTest {
             assertEquals(url, clipboard?.primaryClip?.getItemAt(0)?.text?.toString())
             assertEquals(1, copiedCallbacks)
 
-            // A clip counts as written when its timestamp moves on.
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(5))
             val barcodeNode = nodes.single { it.description == activity.getString(R.string.overlay_code_barcode_description, barcode) }
             assertEquals(Role.Button, barcodeNode.config.getOrNull(SemanticsProperties.Role))
             assertTrue(barcodeNode.boundsInRoot.width >= minPx - 1 && barcodeNode.boundsInRoot.height >= minPx - 1)
@@ -203,6 +214,32 @@ class OverlayAccessibilityTest {
                 .single { it.label == activity.getString(R.string.overlay_clear_image_selection) }
             assertTrue(clear.action())
             assertTrue("Clearing ends the image selection", cleared)
+        }
+    }
+
+    private fun cropNodesStayOverTheirCornersInRightToLeftLayoutsAndSpeakAtTheEdge() {
+        val viewport = CropViewport(IntSize(1000, 2000), IntSize(1000, 2000))
+        val spoken = mutableListOf<String>()
+        var changes = 0
+        withMountedCompose({
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                AdjustableCropBox(PixelRegion(0, 400, 300, 900), viewport, { changes++ }, Modifier.fillMaxSize(), onAnnounce = spoken::add)
+            }
+        }) { activity, nodes ->
+            val box = nodes.single { it.description == activity.getString(R.string.overlay_crop_box_description) }
+            assertEquals(150f, box.boundsInRoot.center.x, 2f)
+            val right = nodes.single { it.description == activity.getString(R.string.overlay_crop_handle_bottom_right) }
+            assertEquals(300f, right.boundsInRoot.center.x, 2f)
+            assertEquals(900f, right.boundsInRoot.center.y, 2f)
+            val atLeft = activity.getString(R.string.overlay_crop_at_left)
+            assertEquals(
+                listOf(activity.getString(R.string.overlay_crop_size, 30, 25), activity.getString(R.string.overlay_crop_position, 0, 20), atLeft).joinToString(". "),
+                box.config.getOrNull(SemanticsProperties.StateDescription),
+            )
+            val moveLeft = box.config[SemanticsActions.CustomActions].single { it.label == activity.getString(R.string.overlay_crop_move_left) }
+            assertTrue(moveLeft.action())
+            assertEquals(listOf(atLeft), spoken)
+            assertEquals(0, changes)
         }
     }
 

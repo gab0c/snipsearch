@@ -81,6 +81,7 @@ internal class VisualSearchSession(
     val clearFailed: Boolean get() = cookies.clearFailed
     fun clearSession(onComplete: (Boolean) -> Unit = {}) { if (isOpen) cookies.clearSession(onComplete) }
 
+    val isClosed get() = phase == Phase.CLOSED
     val isOpen get() = phase != Phase.IDLE && phase != Phase.CLOSED
 
     /**
