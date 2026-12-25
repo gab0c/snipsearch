@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS
 import android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -101,6 +102,7 @@ class TileCaptureActivity : ComponentActivity() {
         }
         // This theme draws black system bars; let the card's backdrop run under them instead.
         val bars = SystemBarStyle.dark(Color.TRANSPARENT)
+        window.addFlags(FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
         enableEdgeToEdge(bars, bars)
         val roleHeld = isAssistantRoleHeld()
         setContent {

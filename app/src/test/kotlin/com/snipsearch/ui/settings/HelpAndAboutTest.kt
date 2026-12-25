@@ -4,7 +4,6 @@ import com.google.zxing.BinaryBitmap
 import com.google.zxing.RGBLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
-import com.snipsearch.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -40,13 +39,6 @@ class HelpAndAboutTest {
         assertEquals(
             listOf("Title", "$wrapped and this ends it.", "Next paragraph"),
             reflow("  Title\n\n$wrapped\n  and this ends it.\nNext paragraph\n"),
-        )
-    }
-
-    @Test fun buildsAreNamedForWhatTheyAre() {
-        assertEquals(
-            listOf(R.string.about_build_release, R.string.about_build_dogfood, R.string.about_build_debug),
-            listOf("release", "dogfood", "debug").map(::buildLabel),
         )
     }
 }

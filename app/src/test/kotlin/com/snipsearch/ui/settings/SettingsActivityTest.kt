@@ -162,11 +162,14 @@ class SettingsActivityTest {
         } finally { controller.pause().stop().destroy() }
     }
 
-    @Test fun holdingTheTileOpensSettingsWithoutANewExportedComponent() {
+    @Test fun holdingTheTileOpensSettingsEvenBeforeSetupWasShown() {
         val app = RuntimeEnvironment.getApplication()
         val hold = Intent(TileService.ACTION_QS_TILE_PREFERENCES).setPackage(app.packageName)
         val target = app.packageManager.resolveActivity(hold, 0)!!.activityInfo
         assertEquals(SettingsActivity::class.java.name, target.name)
+        val controller = Robolectric.buildActivity(SettingsActivity::class.java, hold).create()
+        try { assertNull(shadowOf(controller.get()).nextStartedActivity) }
+        finally { controller.destroy() }
     }
 
     @Test fun theTileRowOffersTheTileUntilItIsInQuickSettings() {

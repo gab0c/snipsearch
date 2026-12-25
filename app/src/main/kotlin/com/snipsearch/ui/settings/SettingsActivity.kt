@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
+import android.service.quicksettings.TileService
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -69,8 +70,11 @@ class SettingsActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val store = ProviderSelectionStore(this)
-        // Setup opens by itself once. A user who skips it finds it again on the card below.
-        if (savedInstanceState == null && !SetupStore(this).setupShown) openPage(SetupActivity::class.java)
+        // Setup opens by itself once. A user who skips it finds it again on the card below. Someone
+        // holding the tile asked for these settings.
+        if (savedInstanceState == null && intent.action != TileService.ACTION_QS_TILE_PREFERENCES &&
+            !SetupStore(this).setupShown
+        ) openPage(SetupActivity::class.java)
         refresh()
         setContent {
             SnipTheme {

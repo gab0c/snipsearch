@@ -40,6 +40,7 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.common.BitMatrix
 import com.google.zxing.qrcode.QRCodeWriter
 import com.snipsearch.R
+import com.snipsearch.storage.SetupStore
 import com.snipsearch.ui.theme.SnipTheme
 
 /**
@@ -49,6 +50,7 @@ import com.snipsearch.ui.theme.SnipTheme
 class PracticeActivity : ComponentActivity() {
     private var roleHeld by mutableStateOf(false)
     private var guide by mutableStateOf(OpenGuide(SetupTrigger.Tile))
+    private var tileAdded by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -61,6 +63,15 @@ class PracticeActivity : ComponentActivity() {
                         if (roleHeld) {
                             Text(stringResource(R.string.practice_open))
                             Text(stringResource(guide.trigger.instruction), style = MaterialTheme.typography.titleMedium)
+                            // Nothing says whether that shortcut is on, so name the way to turn it on and the tile.
+                            val tile = when {
+                                !tileAdded -> R.string.setup_tile_manual
+                                guide.trigger != SetupTrigger.Tile -> R.string.setup_open_tile
+                                else -> null
+                            }
+                            for (other in listOfNotNull(tile, guide.hint)) {
+                                Text(stringResource(other), style = MaterialTheme.typography.bodySmall)
+                            }
                         } else {
                             Text(stringResource(R.string.practice_open_first))
                             Button(
@@ -83,6 +94,7 @@ class PracticeActivity : ComponentActivity() {
     private fun refresh() {
         roleHeld = isAssistantRoleHeld()
         guide = readOpenGuide()
+        tileAdded = SetupStore(this).tileAdded
     }
 
     override fun onResume() {

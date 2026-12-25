@@ -74,8 +74,8 @@
     <string name="settings_consent_withdraw_label">Ask again before sending screen text to %1$s</string>
     <string name="settings_cookies_strict">Cleared every time SnipSearch closes</string>
     <plurals name="settings_cookies_keep">
-        <item quantity="one">Kept between searches, up to %d minute unused</item>
-        <item quantity="other">Kept between searches, up to %d minutes unused</item>
+        <item quantity="one">Cleared before the next search if unused for %d minute</item>
+        <item quantity="other">Cleared before the next search if unused for %d minutes</item>
     </plurals>
     <string name="settings_help_summary">Gestures, translation, and what is sent and when</string>
     <string name="settings_practice_summary">Try the gestures on a sample page</string>
