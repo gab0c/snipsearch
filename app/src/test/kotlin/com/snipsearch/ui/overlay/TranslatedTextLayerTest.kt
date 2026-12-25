@@ -528,6 +528,20 @@ class TranslatedTextLayerTest {
     }
 
     @Test
+    fun lowContrastInkFallsBackToBlackOrWhite() {
+        val bitmap = Bitmap.createBitmap(120, 40, Bitmap.Config.ARGB_8888)
+        for ((paper, ink, expected) in listOf(
+            Triple(Color.WHITE, Color.rgb(140, 140, 140), Color.BLACK),
+            Triple(Color.BLACK, Color.rgb(95, 95, 95), Color.WHITE),
+        )) {
+            bitmap.eraseColor(paper)
+            bitmap.setPixel(0, 20, ink)
+            assertEquals(paper to expected, sampleColors(bitmap, PixelRegion(0, 0, 120, 40)))
+        }
+        bitmap.recycle()
+    }
+
+    @Test
     fun samplesInkAndBackdropFromLightAndDarkCapturesAtTheScreenEdge() {
         val bitmap = Bitmap.createBitmap(120, 40, Bitmap.Config.ARGB_8888)
         for ((paper, ink) in listOf(Color.WHITE to Color.BLUE, Color.BLACK to Color.LTGRAY)) {

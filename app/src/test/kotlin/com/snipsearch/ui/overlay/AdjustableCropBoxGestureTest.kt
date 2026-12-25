@@ -322,7 +322,7 @@ class AdjustableCropBoxGestureTest {
             val activity = controller.get()
             val translator = object : ScreenTranslator {
                 override fun submit(request: TranslationRequest, callback: (TranslationResult) -> Unit) =
-                    callback(TranslationResult.Success(request.texts, null))
+                    callback(TranslationResult.Success(request.texts))
                 override fun close() = Unit
             }
             val provider = TranslationProvider("fake", R.string.translate_screen, false, listOf("en"), listOf("de")) { _, _ -> translator }

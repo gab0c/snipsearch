@@ -14,6 +14,16 @@ internal val TRANSLATION_LANGUAGES = listOf(
     "ru", "sk", "sl", "es", "sv", "th", "tr", "uk", "vi",
 )
 
+/** Name the writing system rather than a country for the two Chinese choices. */
+internal fun languageName(tag: String, locale: Locale = Locale.getDefault()): String {
+    val displayTag = when (tag) {
+        "zh-CN" -> "zh-Hans"
+        "zh-TW" -> "zh-Hant"
+        else -> tag
+    }
+    return Locale.forLanguageTag(displayTag).getDisplayName(locale)
+}
+
 /** The offered language closest to [locale], or English when the system language is not offered. */
 internal fun systemTranslationTarget(locale: Locale = Locale.getDefault()): String {
     val tag = when (val language = locale.language) {
@@ -40,10 +50,20 @@ internal data class TranslationRequest(val texts: List<String>, val source: Stri
 }
 
 internal sealed interface TranslationResult {
-    data class Success(val texts: List<String>, val detectedSource: String?) : TranslationResult {
+    data class Success(
+        val texts: List<String>,
+        /** Non-target languages by block count, including those without an installed model. */
+        val sources: Map<String, Int> = emptyMap(),
+        val missing: Set<String> = emptySet(),
+        val unidentified: Boolean = false,
+    ) : TranslationResult {
+        val detectedSource get() = sources.maxByOrNull { it.value }?.key
         override fun toString() = "Success(${texts.size} blocks)"
     }
     data object Failed : TranslationResult
+    data object Clearing : TranslationResult
+    data object Cleared : TranslationResult
+    data object ClearFailed : TranslationResult
     /** The provider needs the user to complete an interactive check before a retry. */
     data object Challenge : TranslationResult
 }

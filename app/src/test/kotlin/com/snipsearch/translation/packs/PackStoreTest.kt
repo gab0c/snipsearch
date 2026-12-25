@@ -25,7 +25,7 @@ class PackStoreTest {
         val staging = stage(direction)
         direction.files.forEach { File(staging, it.name).writeBytes(bytes(direction.pair, it.name)) }
         corrupt?.let { File(staging, it).writeBytes(bytes("xx-yy", it)) }
-        commit(direction, staging)
+        prepare(direction, staging).invoke()
     }
 
     private fun bytesOf(buffer: java.nio.ByteBuffer) = ByteArray(buffer.remaining()).also { buffer.duplicate().get(it) }

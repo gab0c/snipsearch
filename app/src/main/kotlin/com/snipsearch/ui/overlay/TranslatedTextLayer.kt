@@ -14,6 +14,15 @@ import android.text.StaticLayout
 import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.absoluteOffset
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.AbsoluteAlignment
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.traversalIndex
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -574,10 +583,32 @@ private fun labelSpace(
 internal fun TranslatedTextLayer(
     viewport: CropViewport,
     labels: List<TranslatedLabel>,
-    description: String,
+    blocks: List<TranslationBlock>,
+    texts: List<String>,
     modifier: Modifier = Modifier,
 ) {
-    Canvas(modifier.fillMaxSize().semantics { contentDescription = description }) {
+    Box(modifier.fillMaxSize().semantics { isTraversalGroup = true }, contentAlignment = AbsoluteAlignment.TopLeft) {
+        DrawTranslations(viewport, labels)
+        // Keep the original reading order and include paragraphs that needed no translation.
+        val density = LocalDensity.current
+        blocks.forEachIndexed { index, block ->
+            val text = texts.getOrNull(index) ?: return@forEachIndexed
+            val bounds = viewport.toCanvas(block.bounds)
+            Spacer(
+                Modifier.absoluteOffset { IntOffset(bounds.left.roundToInt(), bounds.top.roundToInt()) }
+                    .size(with(density) { bounds.width.toDp() }, with(density) { bounds.height.toDp() })
+                    .semantics {
+                        contentDescription = text
+                        traversalIndex = index.toFloat()
+                    },
+            )
+        }
+    }
+}
+
+@Composable
+private fun DrawTranslations(viewport: CropViewport, labels: List<TranslatedLabel>) {
+    Canvas(Modifier.fillMaxSize()) {
         drawContext.canvas.nativeCanvas.withSave {
             translate(viewport.offset.x, viewport.offset.y)
             scale(viewport.scale, viewport.scale)
@@ -744,7 +775,7 @@ internal fun sampleColors(source: Bitmap, line: PixelRegion): Pair<Int, Int> {
     edges.fill(0)
     val light = Color.luminance(background)
     var foreground = if (light > 0.18f) Color.BLACK else Color.WHITE
-    var bestContrast = 3f
+    var bestContrast = 4.5f
     for (row in 1..3) {
         for (i in 0 until 32) {
             val ink = sample(i, box.top + row * box.height / 4)
