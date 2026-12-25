@@ -16,8 +16,10 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import com.snipsearch.search.languageName
 import java.text.Collator
 import kotlinx.coroutines.delay
@@ -109,6 +111,7 @@ private val PackState.pending get() = this == PackState.Queued || this is PackSt
 @Composable
 private fun LanguagePacksScreen(downloads: PackDownloads, focus: String?) {
     val context = LocalContext.current
+    val resources by rememberUpdatedState(LocalResources.current)
     val messages = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     // Freeze groups on entry. Progress, labels and storage update in place under the user's finger.
@@ -134,7 +137,7 @@ private fun LanguagePacksScreen(downloads: PackDownloads, focus: String?) {
                     is PackState.Failed -> R.string.packs_error
                     else -> R.string.packs_cancelled
                 }
-                scope.launch { messages.showSnackbar(context.getString(notice, language.name)) }
+                scope.launch { messages.showSnackbar(resources.getString(notice, language.name)) }
             }
             states = next
         }
