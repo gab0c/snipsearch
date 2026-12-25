@@ -581,7 +581,7 @@ internal fun OverlayScreen(
             )
         }
         if (search.isOpen) TextSearchPane(search, onDismiss, Modifier.align(Alignment.BottomCenter))
-        if (translation != null && translation.isOpen && !search.isOpen) TranslationControls(translation)
+        if (translation != null && translation.isOpen && !search.isOpen) TranslationControls(translation, onOpenDownloads = onDismiss)
         if (!searchResultsVisible) {
             CloseButton(
                 onClose,

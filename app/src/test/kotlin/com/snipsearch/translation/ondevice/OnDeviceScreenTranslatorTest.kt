@@ -2,6 +2,7 @@ package com.snipsearch.translation.ondevice
 
 import com.snipsearch.search.TranslationRequest
 import com.snipsearch.search.TranslationResult
+import com.snipsearch.translation.packs.PackCatalog
 import java.io.File
 import java.nio.ByteBuffer
 import java.util.concurrent.AbstractExecutorService
@@ -177,6 +178,15 @@ class OnDeviceScreenTranslatorTest {
         assertEquals(setOf("ru"), partial.missing)
         translator("de-en").first.translate("auto", "en", "认真你就输了")
         assertEquals(setOf("zh-CN"), (results.removeLast() as TranslationResult.Success).missing)
+    }
+
+    @Test
+    fun missingOnlyReportsCataloguedDownloadableLanguages() {
+        assertFalse("ga" in PackCatalog.languages)
+        translator("de-en").first.translate("auto", "en", "Tá sé go maith")
+        val reply = results.removeLast() as TranslationResult.Success
+        assertFalse("ga" in reply.missing)
+        assertTrue(reply.missing.all { OnDeviceScreenTranslator.language(it) in PackCatalog.languages })
     }
 
     @Test

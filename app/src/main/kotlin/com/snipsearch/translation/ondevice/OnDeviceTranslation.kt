@@ -15,6 +15,7 @@ import com.snipsearch.search.TRANSLATION_LANGUAGES
 import com.snipsearch.search.TranslationProvider
 import com.snipsearch.search.TranslationRequest
 import com.snipsearch.search.TranslationResult
+import com.snipsearch.translation.packs.PackCatalog
 import com.snipsearch.translation.packs.PackDownloader
 import com.snipsearch.translation.packs.PackDownloads
 import com.snipsearch.translation.packs.PackStore
@@ -218,8 +219,9 @@ internal class OnDeviceScreenTranslator(
             // Cyrillic alone cannot distinguish languages, prefer an available reader.
             val cyrillic = setOf("ru", "uk", "bg")
             val chinese = setOf("zh", "zh_hant")
+            val catalogued = PackCatalog.languages.keys + "en"
             val candidates = TRANSLATION_LANGUAGES.map(::language).filter {
-                when (it) {
+                it in catalogued && when (it) {
                     in cyrillic -> it in available || available.none(cyrillic::contains)
                     in chinese -> it in available || available.none(chinese::contains)
                     else -> true

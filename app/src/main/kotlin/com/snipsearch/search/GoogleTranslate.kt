@@ -32,6 +32,7 @@ internal class GoogleTranslate(
         private set
     private var job: Job? = null
     private var closed = false
+    private var clearing = false
     private var onResult: ((TranslationResult) -> Unit)? = null
     private val session = cookies.register(
         block = {
@@ -121,10 +122,13 @@ internal class GoogleTranslate(
     }
 
     fun clearSession(callback: ((TranslationResult) -> Unit)? = onResult) {
+        if (closed || clearing) return
+        clearing = true
         // Revocation destroys the challenge synchronously. It must not report a translation failure.
         onResult = null
         callback?.invoke(TranslationResult.Clearing)
         cookies.clearSession { ok ->
+            clearing = false
             if (!closed) callback?.invoke(if (ok) TranslationResult.Cleared else TranslationResult.ClearFailed)
         }
     }

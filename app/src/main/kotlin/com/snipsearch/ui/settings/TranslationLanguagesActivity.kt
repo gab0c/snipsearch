@@ -230,9 +230,10 @@ private fun LanguageRow(language: PackLanguage, state: PackState, downloads: Pac
             val size48 = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
             when (state) {
                 PackState.Available, is PackState.Failed -> OutlinedButton(onClick = {
+                    val cm = context.getSystemService(ConnectivityManager::class.java)
                     val metered = try {
-                        context.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered != false
-                    } catch (_: SecurityException) { true }
+                        cm != null && cm.activeNetwork != null && cm.isActiveNetworkMetered
+                    } catch (_: SecurityException) { false }
                     if (metered) confirm = true else downloads.download(language.code)
                 }, modifier = size48) {
                     if (state is PackState.Failed) ActionLabel(R.string.packs_retry, R.string.packs_retry_language, language.name)

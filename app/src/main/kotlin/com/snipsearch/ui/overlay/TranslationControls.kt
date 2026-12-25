@@ -82,7 +82,7 @@ internal class TranslateService(@param:StringRes val name: Int, @param:DrawableR
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun TranslationControls(state: ScreenTranslation) {
+internal fun TranslationControls(state: ScreenTranslation, onOpenDownloads: () -> Unit = {}) {
     val challenge = state.verification
     if (challenge != null) {
         VerificationPanel(challenge, state::submit, state::close)
@@ -136,7 +136,7 @@ internal fun TranslationControls(state: ScreenTranslation) {
         ) {
             DragHandle(state::moveControls)
             if (state.providers.size > 1) ProviderChoice(state)
-            if (!state.loading) TranslationStatus(state)
+            if (!state.loading) TranslationStatus(state, onOpenDownloads)
             if (!state.blocks.isNullOrEmpty() && !state.clearing) {
                 BoxWithConstraints {
                     val counts = translated?.sources.orEmpty()
@@ -149,7 +149,13 @@ internal fun TranslationControls(state: ScreenTranslation) {
                         LanguageChoice(state.target, state.provider.targets, false, emptyMap(), modifier) { state.languages(state.source, it) }
                     }
                     val detected = translated?.detectedSource?.takeIf { state.source == "auto" }
-                    val longest = maxOf(languageName(detected ?: state.source).length, languageName(state.target).length)
+                    val sourceLabel = when {
+                        detected != null && counts.size > 1 -> stringResource(R.string.translate_more, languageName(detected), counts.size - 1)
+                        detected != null -> languageName(detected)
+                        state.source == "auto" -> stringResource(R.string.translate_detect)
+                        else -> languageName(state.source)
+                    }
+                    val longest = maxOf(sourceLabel.length, languageName(state.target).length)
                     val minimum = if (longest > 12) 390.dp else 270.dp
                     val stacked = maxWidth < minimum * LocalDensity.current.fontScale
                     if (stacked) {
@@ -199,7 +205,7 @@ private fun OriginalButton(state: ScreenTranslation) {
 }
 
 @Composable
-private fun TranslationStatus(state: ScreenTranslation) {
+private fun TranslationStatus(state: ScreenTranslation, onOpenDownloads: () -> Unit) {
     val context = LocalContext.current
     val result = state.success
     val error = state.message
@@ -208,13 +214,14 @@ private fun TranslationStatus(state: ScreenTranslation) {
             Intent(context, TranslationLanguagesActivity::class.java)
                 .putExtra(TranslationLanguagesActivity.EXTRA_LANGUAGE, tag).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         )
+        onOpenDownloads()
     }
     val notice = Modifier.padding(horizontal = 16.dp, vertical = 6.dp).semantics { liveRegion = LiveRegionMode.Polite }
     if (state.needsConsent && !state.blocks.isNullOrEmpty()) {
         Text(stringResource(R.string.translate_disclosure, stringResource(state.name)), notice, style = MaterialTheme.typography.bodyMedium)
     }
     if (error != null) Text(stringResource(error), notice, style = MaterialTheme.typography.bodyMedium)
-    if (state.needsConsent || error == R.string.translate_offline) {
+    if ((state.needsConsent && !state.blocks.isNullOrEmpty()) || error == R.string.translate_offline) {
         val local = state.providers.firstOrNull { !it.remote }
         if (local != null) {
             TextButton(onClick = { state.choose(local) }) { Text(stringResource(R.string.translate_use_local)) }

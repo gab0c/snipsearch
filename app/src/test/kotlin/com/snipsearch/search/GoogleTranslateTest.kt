@@ -118,6 +118,38 @@ class GoogleTranslateTest {
         scope.cancel()
     }
 
+    @Test fun doubleClearWhileClearingIsIgnored() {
+        var holdRemove = false
+        var finishRemove: (() -> Unit)? = null
+        var removals = 0
+        val client = GoogleTranslate(
+            RuntimeEnvironment.getApplication(), scope,
+            CookieSessionManager(object : CookieSessionManager.Backend {
+                override fun remove(done: () -> Unit) {
+                    if (holdRemove) {
+                        removals++
+                        finishRemove = done
+                    } else done()
+                }
+                override fun seed(origin: String, done: (Boolean) -> Unit) = done(true)
+                override fun clearStorage() = Unit
+            }, { false }, { 60000 }, { 0 }, {}),
+            online = { true },
+            send = { _, _ -> TranslationResponse(429, "<html>check</html>", null) },
+        )
+        val results = mutableListOf<TranslationResult>()
+        client.submit(request) { results += it }
+        holdRemove = true
+        client.clearSession()
+        client.clearSession()
+        assertEquals(1, removals)
+        assertEquals(listOf(TranslationResult.Challenge, TranslationResult.Clearing), results)
+        finishRemove?.invoke()
+        assertEquals(listOf(TranslationResult.Challenge, TranslationResult.Clearing, TranslationResult.Cleared), results)
+        client.close()
+        scope.cancel()
+    }
+
     @Test fun offlineAndDismissedSubmissionsCannotLoadOrPublish() {
         var calls = 0
         val offline = translator(online = false) { calls++; null }
