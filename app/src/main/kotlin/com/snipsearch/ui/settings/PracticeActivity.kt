@@ -66,7 +66,7 @@ class PracticeActivity : ComponentActivity() {
                             // Nothing says whether that shortcut is on, so name the way to turn it on and the tile.
                             val tile = when {
                                 !tileAdded -> R.string.setup_tile_manual
-                                guide.trigger != SetupTrigger.Tile -> R.string.setup_open_tile
+                                guide.trigger != SetupTrigger.Tile -> R.string.help_open_tile
                                 else -> null
                             }
                             for (other in listOfNotNull(tile, guide.hint)) {

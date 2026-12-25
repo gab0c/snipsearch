@@ -127,6 +127,8 @@ class TileCaptureActivityTest {
         assertTrue(activity.findViewById<ViewGroup>(android.R.id.content).childCount > 0)
         idle(TileCaptureGate.FOCUS_TIMEOUT_MS)
         assertEquals(1, shows)
+        // A composition left running holds up Compose's frame clock for the tests after this one.
+        controller.pause().stop().destroy()
     }
 
     private fun resumed(): ActivityController<TileCaptureActivity> =
