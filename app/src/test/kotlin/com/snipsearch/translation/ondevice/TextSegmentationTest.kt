@@ -235,6 +235,11 @@ class TextSegmentationTest {
         val all = setOf("ru", "uk", "bg", "en")
         val texts = listOf("Это новые настройки", "Налаштування приватності", "Това са новите настройки", "Акаунт")
         assertEquals(listOf("ru", "uk", "bg", "ru"), SourceLanguageGuess.guessEach(texts, all))
+        val labels = listOf("У вас нет доступа", "Скидки до 50%", "Да", "При входе", "До завтра", "Настройки")
+        assertEquals(labels.map { "ru" }, SourceLanguageGuess.guessEach(labels, all, installed = setOf("ru")))
+        for ((language, label) in listOf("uk" to "Новини для вас", "bg" to "Избрано за вас")) {
+            assertEquals(label, language, SourceLanguageGuess.guessEach(listOf(label), all, installed = setOf(language)).single())
+        }
         // A label that could be any of them follows the screen, then an installed language.
         assertEquals("uk", SourceLanguageGuess.guessEach(listOf("Акаунт", "Що це і як його видалити"), all)[0])
         assertEquals("bg", SourceLanguageGuess.guessEach(listOf("Акаунт"), all, installed = setOf("bg")).single())
@@ -243,6 +248,8 @@ class TextSegmentationTest {
     @Test
     fun prefersAnInstalledLanguageOnlyWhenTheEvidenceIsClose() {
         val catalog = PackCatalog.languages.keys + "en"
+        val labels = listOf("See all", "Go back", "Men", "So far so good", "What’s new", "9:41 AM", "An hour ago", "Upgrade Pro")
+        assertEquals(labels.map { "en" }, SourceLanguageGuess.guessEach(labels, catalog))
         // "La casa del sol" is Spanish and Catalan alike.
         assertEquals("es", SourceLanguageGuess.guessEach(listOf("La casa del sol"), catalog, installed = setOf("es")).single())
         assertEquals("ca", SourceLanguageGuess.guessEach(listOf("La casa del sol"), catalog, installed = setOf("ca")).single())

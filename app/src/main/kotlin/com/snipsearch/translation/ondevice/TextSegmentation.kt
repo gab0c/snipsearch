@@ -350,7 +350,10 @@ internal object SourceLanguageGuess {
         "en" to setOf("the", "and", "of", "to", "is", "in", "you", "your", "for", "with", "this", "that", "are", "on",
             "not", "it", "be", "as", "at", "by", "from", "or", "have", "was", "will", "can", "a", "no", "i", "do",
             // Common interface labels around a comment in another language.
-            "reply", "replies", "comments", "share", "settings", "search", "follow", "following", "posted"),
+            "reply", "replies", "comments", "share", "settings", "search", "follow", "following", "posted",
+            "see", "go", "so", "men", "man", "tie", "hi", "am", "an", "per", "plus", "pro", "her", "war",
+            // Apostrophes split contractions and possessives into words, as in "I’d" and "What’s".
+            "s", "d"),
         "de" to setOf("der", "die", "das", "und", "ist", "nicht", "mit", "sie", "ein", "eine", "zu", "auf", "für", "den",
             "ich", "sich", "von", "des", "dem", "im", "es", "auch", "wird", "oder", "sind", "als", "an", "aber",
             "wie", "bei", "nach", "aus", "nur", "noch", "einen", "wenn", "man", "hat", "dass", "über", "kann", "war"),
@@ -431,11 +434,13 @@ internal object SourceLanguageGuess {
     // The same for the languages written in Cyrillic, with the letters only one of them uses.
     private val CYRILLIC_WORDS = mapOf(
         "ru" to setOf("и", "в", "не", "на", "что", "это", "как", "с", "по", "из", "он", "от", "для", "или", "его", "был",
-            "она", "к", "за", "но", "мы", "вы", "все", "также", "их"),
+            "она", "к", "за", "но", "мы", "вы", "все", "также", "их", "у", "до", "про", "да", "при", "ли", "нет", "вас",
+            "они", "когда", "чтобы", "могут", "если", "время", "было", "так", "то", "после", "во", "о"),
         "uk" to setOf("і", "в", "у", "не", "на", "що", "це", "як", "з", "та", "до", "від", "для", "або", "є", "він", "за",
-            "але", "також", "й", "ми", "ви", "про", "який", "його"),
+            "але", "також", "й", "ми", "ви", "про", "який", "його", "вас", "при", "вони", "коли", "щоб", "час", "може", "так"),
         "bg" to setOf("и", "в", "не", "на", "е", "да", "се", "от", "за", "с", "това", "са", "като", "ще", "по", "или", "си",
-            "но", "към", "при", "че", "има", "които", "беше", "ли"),
+            "но", "към", "при", "че", "има", "които", "беше", "ли", "вас", "до", "през", "най", "много", "може", "след", "могат", "който",
+            "трябва", "време", "което", "те", "ако", "около", "когато", "така", "някои", "често", "която", "той"),
     )
     private val CYRILLIC_LETTERS = mapOf("ru" to "ыэё", "uk" to "іїєґ")
 
@@ -543,7 +548,10 @@ internal object SourceLanguageGuess {
             val s = scripts[i]
             val (languages, count) = listOf(
                 CYRILLIC.sortedWith(
-                    compareByDescending<String> { cyrillic[i].getValue(it) }.thenByDescending(cyrillicScreen::getValue).thenBy { it !in installed },
+                    compareByDescending<String> { language ->
+                        val score = cyrillic[i].getValue(language)
+                        if (score > 0 && language in installed) score + 1 else score
+                    }.thenByDescending(cyrillicScreen::getValue).thenBy { it !in installed },
                 ) to s.cyrillic,
                 listOf("el") to s.greek,
                 listOf("ja") to s.kana + if (s.kana > 0 || japanese) s.han else 0,

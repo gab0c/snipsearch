@@ -42,7 +42,7 @@ internal object OnDeviceTranslation {
     @Volatile
     private var shared: Shared? = null
 
-    /** The on-device provider, offering the languages its packs cover, or every downloadable one when none is installed. */
+    /** Keep all downloadable languages selectable while packs arrive, including the saved target. */
     fun provider(context: Context): TranslationProvider = provider(setup(context).models)
 
     /** Language downloads, shared by every screen in the process. */
@@ -76,7 +76,7 @@ internal object OnDeviceTranslation {
     }
 
     internal fun provider(models: OnDeviceModels): TranslationProvider {
-        val pairs = models.packs.pairs.ifEmpty { PackCatalog.directions.map { it.pair }.toSet() }
+        val pairs = PackCatalog.directions.map { it.pair }
         val targets = pairs.map { it.substringAfter('-') }.toSet()
         val sources = pairs.map { it.substringBefore('-') }.toSet() + if (targets.any { it != "en" }) setOf("en") else emptySet()
         fun offered(codes: Set<String>) = TRANSLATION_LANGUAGES.filter { OnDeviceScreenTranslator.language(it) in codes }

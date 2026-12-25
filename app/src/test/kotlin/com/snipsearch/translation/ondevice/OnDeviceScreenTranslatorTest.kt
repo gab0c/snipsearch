@@ -292,25 +292,15 @@ class OnDeviceScreenTranslatorTest {
     }
 
     @Test
-    fun providerOffersOnlyTheLanguagesItsPacksCover() {
-        val provider = OnDeviceTranslation.provider(models("de-en", "en-de", "ru-en", "ja-en"))
-        assertEquals(listOf("en", "de", "ja", "ru"), provider.sources)
-        assertEquals(listOf("en", "de"), provider.targets)
-        assertFalse(provider.remote)
-        assertEquals(listOf("ru"), OnDeviceTranslation.provider(models("ru-en")).sources)
-        // zh is Simplified Chinese and zh_hant Traditional.
-        assertEquals(listOf("zh-CN"), OnDeviceTranslation.provider(models("zh-en")).sources)
-        assertEquals(listOf("zh-TW"), OnDeviceTranslation.provider(models("zh_hant-en")).sources)
-        assertEquals(listOf("zh-TW"), OnDeviceTranslation.provider(models("en-zh_hant")).targets)
-    }
-
-    @Test
-    fun providerOffersEveryDownloadableLanguageBeforeAnyIsInstalled() {
-        val provider = OnDeviceTranslation.provider(models())
+    fun providerKeepsAllDownloadableLanguagesAndTheSavedTargetAfterTheFirstInstall() {
         val downloadable = TRANSLATION_LANGUAGES.filter { it != "ga" }
-        assertEquals(downloadable, provider.sources)
-        assertEquals(downloadable, provider.targets)
-        assertFalse(provider.remote)
+        for (packs in listOf(models(), models("ja-en", "en-ja"))) {
+            val provider = OnDeviceTranslation.provider(packs)
+            assertEquals(downloadable, provider.sources)
+            assertEquals(downloadable, provider.targets)
+            assertEquals("fr", provider.target("fr"))
+            assertFalse(provider.remote)
+        }
     }
 
     @Test
