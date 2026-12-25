@@ -46,13 +46,25 @@ internal fun selectedWords(words: List<SelectableWord>, selection: IntRange?): L
     val to = rows.of[selection.last]
     val ends = listOf(rows.bounds[from], rows.bounds[to])
     if (!sharesColumn(ends[0], ends[1])) return selection.toList()
-    val near = rows.bounds.subList(maxOf(0, from - NEARBY_ROWS), minOf(rows.bounds.size, to + NEARBY_ROWS + 1))
+    val near = rows.bounds.subList(rows.reach(from, -1), rows.reach(to, 1) + 1)
     val (inside, outside) = near.partition { row -> ends.any { sharesColumn(it, row) } }
     val beside = outside.filter { row -> inside.any { isBeside(it, row) } }
     return selection.filter { index ->
         val row = rows.bounds[rows.of[index]]
         ends.any { sharesColumn(it, row) } || beside.count { sharesColumn(it, row) } < 2
     }
+}
+
+/** The furthest row near [row], going up or down by [step], before a gap that separates sections. */
+private fun TextRows.reach(row: Int, step: Int): Int {
+    var at = row
+    repeat(NEARBY_ROWS) {
+        val next = bounds.getOrNull(at + step) ?: return at
+        val gap = if (step < 0) bounds[at].top - next.bottom else next.top - bounds[at].bottom
+        if (gap > maxOf(next.height, bounds[at].height) * 3 / 2) return at
+        at += step
+    }
+    return at
 }
 
 /** How many rows around a selection show whether the rows beside it form a column. */

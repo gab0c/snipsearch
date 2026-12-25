@@ -18,7 +18,18 @@ private class CopyRow(
 
 /** The selection with a line break wherever the screen has one. */
 internal fun copyWithLineBreaks(blocks: List<AssistTextBlock>, words: List<SelectableWord>, selection: IntRange?): String =
-    copyRows(blocks, words, selection).joinToString("\n") { it.text }
+    buildString {
+        var last: CopyRow? = null
+        for (row in copyRows(blocks, words, selection)) {
+            last?.let { append(if (sourceBreaks(blocks, it, row) > 1) "\n\n" else "\n") }
+            append(row.text)
+            last = row
+        }
+    }
+
+/** Line breaks in the text itself between two rows of one block; 0 where it only wrapped, or between blocks. */
+private fun sourceBreaks(blocks: List<AssistTextBlock>, last: CopyRow, row: CopyRow): Int =
+    if (last.block != row.block) 0 else blocks[row.block].text.substring(last.end, maxOf(last.end, row.start)).count { it == '\n' }
 
 /**
  * The selection as running text. Rows that only wrapped at the margin are joined, a hyphen that
@@ -37,8 +48,7 @@ internal fun copyAsParagraph(blocks: List<AssistTextBlock>, words: List<Selectab
                 last == null -> append(row.text)
                 // A block of several rows, such as a translated paragraph, knows its own breaks.
                 last.block == row.block -> {
-                    val between = blocks[row.block].text.substring(last.end, maxOf(last.end, row.start))
-                    val breaks = between.count { it == '\n' }
+                    val breaks = sourceBreaks(blocks, last, row)
                     if (breaks == 0) joinRow(row.text, hyphenation) else append(if (breaks > 1) "\n\n" else "\n").append(row.text)
                 }
                 wraps(paragraph, row) -> joinRow(row.text, hyphenation)

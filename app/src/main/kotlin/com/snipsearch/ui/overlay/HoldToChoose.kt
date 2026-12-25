@@ -213,9 +213,11 @@ internal fun HoldButton(
                                 val at = layers.layer?.takeIf { it.isAttached }
                                     ?.let { layer -> placed[0]?.takeIf { it.isAttached }?.let { layer.localPositionOf(it, change.position) } }
                                     ?: break
+                                val lit = opened.highlighted
                                 val changed = opened.moveTo(at, reach)
                                 if (change.changedToUpIgnoreConsumed()) {
-                                    val picked = opened.choices.getOrNull(opened.highlighted) ?: break
+                                    // Only a choice that was already lit counts, never one reached by lifting.
+                                    val picked = opened.choices.getOrNull(lit)?.takeIf { opened.highlighted == lit } ?: break
                                     layers.close(opened)
                                     haptics.performHapticFeedback(HapticFeedbackType.Confirm)
                                     picked.pick()

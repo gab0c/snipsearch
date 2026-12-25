@@ -286,14 +286,11 @@ internal fun SelectableTextLayer(
                 var reach = HandleReach(downWords, downRects)
                 var reachRects = downRects
                 var moved = false
+                var finished = false
                 try {
                     do {
                         val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                        if (change.isConsumed) {
-                            // The system took the gesture over, so the drag never happened.
-                            if (moved) update(previous)
-                            break
-                        }
+                        if (change.isConsumed) break
                         if (change.position != change.previousPosition) {
                             val liveWords = wordsState
                             val liveRects = rectsState
@@ -318,8 +315,14 @@ internal fun SelectableTextLayer(
                             }
                         }
                         change.consume()
+                        if (!change.pressed) finished = true
                     } while (change.pressed)
                 } finally {
+                    if (moved && !finished) {
+                        // Something else took the gesture over, so the drag never happened.
+                        updateHandle(handle)
+                        update(previous)
+                    }
                     lens = null
                     trail.clear()
                     if (moved) dragging(false)

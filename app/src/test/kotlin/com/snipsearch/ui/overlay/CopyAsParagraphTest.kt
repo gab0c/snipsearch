@@ -51,6 +51,7 @@ class CopyAsParagraphTest {
         val blocks = listOf(AssistTextBlock(text.replaceFirst('\n', ' '), PixelRegion(0, 0, 400, 100)))
         val words = rows.map { (at, top) -> SelectableWord(0, at, PixelRegion(at.first % 22 * 10, top, at.first % 22 * 10 + 40, top + 20), false) }
         assertEquals("First row wraps here\n\nSecond part", copyAsParagraph(blocks, words, words.indices))
+        assertEquals("First row\nwraps here\n\nSecond part", copyWithLineBreaks(blocks, words, words.indices))
     }
 
     @Test fun keepsListItemsIndentedParagraphsAndShortLines() {
