@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="page_back">Back</string>
+
+    <string name="practice_title">Practice</string>
+    <string name="practice_offer">Try SnipSearch on a sample page</string>
+    <string name="practice_open">Open SnipSearch over this page, then try the steps in blue.</string>
+    <string name="practice_open_first">First make SnipSearch your digital assistant, then come back to practice.</string>
+    <string name="practice_text">The lighthouse at Cape Rosewood was lit for the first time in 1874. Its lamp could be seen from ships twenty miles away.</string>
+    <string name="practice_step_tap">Tap a word, or drag across a line.</string>
+    <string name="practice_step_copy">Tap Copy. Hold it to copy as a paragraph or with line breaks.</string>
+    <string name="practice_step_search">Hold Search to see other engines. Lift on the button to cancel.</string>
+    <string name="practice_step_picture">Circle the lighthouse.</string>
+    <string name="practice_step_code">Hold the link chip to copy it.</string>
+    <string name="practice_picture">Drawing of a striped lighthouse on a cliff by the sea</string>
+    <string name="practice_code">QR code for %1$s</string>
+    <string name="practice_privacy">Nothing leaves your phone while you select and copy. Searching, translating with Google or opening the link does go online, as it would on any screen.</string>
+
+    <string name="help_title">How to use SnipSearch</string>
+    <string name="help_section_gestures">Gestures</string>
+    <string name="help_open_title">Open it</string>
+    <string name="help_open_tile">Or tap the SnipSearch tile in Quick Settings. Hold the tile for settings.</string>
+    <string name="help_select_title">Select text</string>
+    <string name="help_select_body">Tap a word, or drag across a line. Drag the ends to adjust. Tap outside to clear the selection.</string>
+    <string name="help_copy_title">Copy</string>
+    <string name="help_copy_body">Tap Copy to copy the text. Hold it to choose a paragraph or separate lines.</string>
+    <string name="help_search_title">Search</string>
+    <string name="help_search_body">Tap Search for your usual engine. Hold it and slide to another one to use that engine once.</string>
+    <string name="help_image_title">Search a picture</string>
+    <string name="help_image_body">Circle it, or tap where there is no text. Drag the corners, then tap Search or Copy.</string>
+    <string name="help_code_title">QR codes and barcodes</string>
+    <string name="help_code_body">Tap a link to check its address before opening it. Hold a code to copy it. Tap grouped codes to choose one.</string>
+    <string name="help_translate_title">Translate</string>
+    <string name="help_translate_body">Tap the translate button to translate the screen in place. Hold it to choose On device or Google Translate.</string>
+    <string name="help_back_title">Go back</string>
+    <string name="help_back_body">Back goes through the page history, then returns to your selection. Back again or the X closes SnipSearch and deletes the captured screen.</string>
+    <string name="help_section_sent">What is sent, and when</string>
+    <string name="help_sent_nothing_title">Nothing on its own</string>
+    <string name="help_sent_nothing_body">Opening SnipSearch, selecting, copying and reading codes all happen on your phone.</string>
+    <string name="help_sent_text_title">Text search</string>
+    <string name="help_sent_text_body">The words you selected go to your search engine when you tap Search.</string>
+    <string name="help_sent_image_title">Image search</string>
+    <string name="help_sent_image_body">Only the area inside the box goes to your image search engine when you tap Search.</string>
+    <string name="help_sent_google_title">Google Translate</string>
+    <string name="help_sent_google_body">The text on the screen goes to Google when you translate. SnipSearch asks the first time. After that, choosing Google, tapping Translate with Google or changing languages while using Google sends it right away. The picture stays on your phone.</string>
+    <string name="help_sent_device_title">On-device translation</string>
+    <string name="help_sent_device_body">Sends nothing. Downloading a language contacts Mozilla, or GitHub if that fails.</string>
+    <string name="help_sent_browser_title">Links</string>
+    <string name="help_sent_browser_body">Links open in your browser only when you tap them.</string>
+
+    <string name="about_title">About</string>
+    <string name="about_version">Version</string>
+    <string name="about_version_value">%1$s (%2$d)</string>
+    <string name="about_build">Build</string>
+    <string name="about_build_release">Release</string>
+    <string name="about_build_dogfood">Dogfood, for testing. Not signed with the release key</string>
+    <string name="about_build_debug">Debug, for development. Slower than a release</string>
+    <string name="about_source">Source code</string>
+    <string name="about_source_url" translatable="false">https://github.com/gab0c/snipsearch</string>
+    <string name="about_no_browser">No app could open this link</string>
+    <string name="about_licenses">Licenses and credits</string>
+    <string name="about_app_license">Apache License 2.0</string>
+    <string name="about_ocr">Text recognition models</string>
+    <string name="about_ocr_credit">PP-OCRv6 and PP-OCRv5 by PaddleOCR, Apache License 2.0</string>
+    <string name="about_translation">Translation models</string>
+    <string name="about_translation_credit">Firefox Translations by Mozilla, Mozilla Public License 2.0</string>
+    <string name="about_onnx" translatable="false">ONNX Runtime</string>
+    <string name="about_onnx_credit">Microsoft, MIT License</string>
+    <string name="about_onnx_notices">ONNX Runtime third-party notices</string>
+    <string name="about_onnx_notices_credit">Libraries inside ONNX Runtime</string>
+    <string name="about_zxing" translatable="false">ZXing</string>
+    <string name="about_zxing_credit">QR codes and barcodes. ZXing authors, Apache License 2.0</string>
+    <string name="about_androidx" translatable="false">Jetpack Compose, AndroidX</string>
+    <string name="about_androidx_credit">The Android Open Source Project, Apache License 2.0</string>
+    <string name="about_kotlin" translatable="false">Kotlin, kotlinx.coroutines</string>
+    <string name="about_kotlin_credit">JetBrains and contributors, Apache License 2.0</string>
+</resources>

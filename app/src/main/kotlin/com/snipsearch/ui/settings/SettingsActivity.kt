@@ -6,16 +6,15 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
+import android.service.quicksettings.TileService
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -24,122 +23,285 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import com.snipsearch.BuildConfig
 import com.snipsearch.R
 import com.snipsearch.ui.theme.appear
 import com.snipsearch.ui.theme.easeSize
 import com.snipsearch.search.BuiltInProviders
+import com.snipsearch.search.PrivacyPreferences
 import com.snipsearch.search.SearchProviderConfig
+import com.snipsearch.search.TranslationProviders
 import com.snipsearch.storage.ProviderSelectionStore
 import com.snipsearch.storage.SetupStore
+import com.snipsearch.storage.TranslationStore
+import com.snipsearch.translation.ondevice.OnDeviceTranslation
+import com.snipsearch.translation.packs.PackState
 import com.snipsearch.ui.theme.SnipTheme
 
+/** What the main page shows about the rest of the app; read again whenever the user comes back to it. */
+internal data class SettingsStatus(
+    val roleHeld: Boolean,
+    val tileAdded: Boolean,
+    val installedLanguages: Int,
+    /** Remote translation services that may receive screen text without asking. */
+    val consented: Set<String>,
+    val cookiesStrict: Boolean,
+    val cookiesIdleMinutes: Int,
+)
+
 class SettingsActivity : ComponentActivity() {
+    internal var status by mutableStateOf<SettingsStatus?>(null)
+        private set
+    private var downloads: AutoCloseable? = null
+    private val languages by lazy { packLanguages() }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val store = ProviderSelectionStore(this)
-        val setup = SetupStore(this)
-        // A fresh launch shows setup the first time, and whenever SnipSearch is not the assistant.
-        if (savedInstanceState == null && (!setup.setupShown || !isAssistantRoleHeld())) openSetup()
+        // Setup opens by itself once. A user who skips it finds it again on the card below. Someone
+        // holding the tile asked for these settings.
+        if (savedInstanceState == null && intent.action != TileService.ACTION_QS_TILE_PREFERENCES &&
+            !SetupStore(this).setupShown
+        ) openPage(SetupActivity::class.java)
+        refresh()
         setContent {
-            var textId by remember { mutableStateOf(store.textProvider.id) }
-            var visualId by remember { mutableStateOf(store.visualProvider.id) }
-            // Read once per launch, so the row stays in place after the user adds the tile here.
-            val offerTile = rememberSaveable { !setup.tileAdded }
             SnipTheme {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    Column(
-                        modifier = Modifier.fillMaxSize().safeDrawingPadding()
-                            .verticalScroll(rememberScrollState()).padding(24.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Text(stringResource(R.string.app_name), modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
-                        OutlinedButton(
-                            onClick = { startActivity(Intent(this@SettingsActivity, PrivacySettingsActivity::class.java)) },
-                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
-                        ) { Text(stringResource(R.string.privacy_title)) }
-                        OutlinedButton(
-                            onClick = { startActivity(Intent(this@SettingsActivity, TranslationLanguagesActivity::class.java)) },
-                            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
-                        ) { Text(stringResource(R.string.packs_button)) }
-                        val textProviderTitle = stringResource(R.string.settings_text_provider)
-                        Text(textProviderTitle, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-                        Text(stringResource(R.string.settings_text_scope))
-                        ProviderRadioGroup(
-                            title = textProviderTitle,
-                            providers = BuiltInProviders.textPresets.map { it.config },
-                            selectedId = textId,
-                            fallbackName = { store.textProvider.displayName },
-                            onSelect = { store.textProvider = it; textId = store.textProvider.id },
-                        )
-                        val visualProviderTitle = stringResource(R.string.settings_visual_provider)
-                        Text(visualProviderTitle, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-                        if (store.supportsVisualSearch) {
-                            Text(stringResource(R.string.settings_visual_scope_active), style = MaterialTheme.typography.bodySmall)
-                            ProviderRadioGroup(
-                                title = visualProviderTitle,
-                                providers = store.supportedVisualProviders,
-                                selectedId = visualId,
-                                fallbackName = { store.visualProvider.displayName },
-                                onSelect = { store.visualProvider = it; visualId = store.visualProvider.id },
-                            )
-                        } else {
-                            Text(store.visualProvider.displayName)
-                            Text(stringResource(R.string.settings_visual_scope), style = MaterialTheme.typography.bodySmall)
-                        }
-                        if (offerTile) AddTileRow()
-                        Spacer(Modifier.height(12.dp))
-                        OpensElsewhereButton(R.string.settings_assistant_button, onClick = ::openAssistantSettingsOrExplain)
-                        OpensElsewhereButton(R.string.settings_open_setup, onClick = ::openSetup)
-                    }
+                SettingsPage(stringResource(R.string.app_name), onBack = null) {
+                    status?.let { MainSettings(it, store) }
                 }
             }
         }
     }
 
-    private fun openSetup() = startActivity(Intent(this, SetupActivity::class.java))
-}
+    @Composable
+    private fun MainSettings(status: SettingsStatus, store: ProviderSelectionStore) {
+        if (!status.roleHeld) SetupCard { openPage(SetupActivity::class.java) }
 
-/** Offers the Quick Settings tile: the explanation on the left, the request on the right. */
-@Composable
-private fun AddTileRow() {
-    val context = LocalContext.current
-    var tile by rememberSaveable { mutableStateOf(TileStatus.Idle) }
-    Column(Modifier.easeSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            stringResource(R.string.setup_tile_title),
-            Modifier.semantics { heading() },
-            style = MaterialTheme.typography.titleLarge,
+        SettingsSection(stringResource(R.string.settings_section_assistant))
+        SettingsRow(
+            stringResource(R.string.settings_assistant_row),
+            stringResource(if (status.roleHeld) R.string.settings_assistant_active else R.string.settings_assistant_inactive),
+            onClick = ::openAssistantSettingsOrExplain,
+            icon = R.drawable.ic_north_east,
         )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.setup_tile_body), Modifier.weight(1f).padding(end = 16.dp))
-            if (tile.canRequest) {
-                OutlinedButton(
-                    onClick = { requestQuickSettingsTile(context) { tile = it } },
-                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
-                ) { Text(stringResource(R.string.setup_tile_button)) }
-            } else if (tile.inQuickSettings) {
-                Icon(
-                    painterResource(R.drawable.ic_check),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                )
+        TileRow(status.tileAdded, onChanged = ::refresh)
+        SettingsRow(
+            stringResource(R.string.settings_setup_row),
+            stringResource(R.string.settings_setup_summary),
+            onClick = { openPage(SetupActivity::class.java) },
+        )
+
+        SettingsSection(stringResource(R.string.settings_section_search))
+        var text by remember { mutableStateOf(store.textProvider) }
+        ProviderRow(
+            stringResource(R.string.settings_text_provider),
+            stringResource(R.string.settings_text_scope),
+            BuiltInProviders.textPresets.map { it.config },
+            text,
+        ) { store.textProvider = it; text = store.textProvider }
+        var visual by remember { mutableStateOf(store.visualProvider) }
+        if (store.supportsVisualSearch) {
+            ProviderRow(
+                stringResource(R.string.settings_visual_provider),
+                stringResource(R.string.settings_visual_scope_active),
+                store.supportedVisualProviders,
+                visual,
+            ) { store.visualProvider = it; visual = store.visualProvider }
+        } else {
+            SettingsRow(stringResource(R.string.settings_visual_provider), stringResource(R.string.settings_visual_scope))
+        }
+
+        SettingsSection(stringResource(R.string.settings_section_translation))
+        SettingsRow(
+            stringResource(R.string.packs_title),
+            if (status.installedLanguages == 0) stringResource(R.string.settings_packs_none)
+            else pluralStringResource(R.plurals.settings_packs_count, status.installedLanguages, status.installedLanguages),
+            onClick = { openPage(TranslationLanguagesActivity::class.java) },
+        )
+        for (provider in TranslationProviders.remote) {
+            ConsentRow(stringResource(provider.name), provider.id in status.consented) {
+                TranslationStore(this).withdraw(provider.id)
+                refresh()
             }
         }
-        tile.message?.let {
-            Text(
-                stringResource(it),
-                Modifier.appear().semantics { liveRegion = LiveRegionMode.Polite },
-                style = MaterialTheme.typography.bodySmall,
-            )
+
+        SettingsSection(stringResource(R.string.settings_section_privacy))
+        SettingsRow(
+            stringResource(R.string.privacy_title),
+            if (status.cookiesStrict) stringResource(R.string.settings_cookies_strict)
+            else pluralStringResource(R.plurals.settings_cookies_keep, status.cookiesIdleMinutes, status.cookiesIdleMinutes),
+            onClick = { openPage(PrivacySettingsActivity::class.java) },
+        )
+
+        SettingsSection(stringResource(R.string.settings_section_help))
+        SettingsRow(
+            stringResource(R.string.help_title),
+            stringResource(R.string.settings_help_summary),
+            onClick = { openPage(HelpActivity::class.java) },
+        )
+        SettingsRow(
+            stringResource(R.string.practice_title),
+            stringResource(R.string.settings_practice_summary),
+            onClick = { openPage(PracticeActivity::class.java) },
+        )
+        SettingsRow(
+            stringResource(R.string.about_title),
+            stringResource(R.string.settings_about_summary, BuildConfig.VERSION_NAME),
+            onClick = { openPage(AboutActivity::class.java) },
+        )
+    }
+
+    internal fun refresh() {
+        val packs = OnDeviceTranslation.downloads(this)
+        val consent = TranslationStore(this)
+        val cookies = PrivacyPreferences(this)
+        status = SettingsStatus(
+            roleHeld = isAssistantRoleHeld(),
+            tileAdded = SetupStore(this).tileAdded,
+            installedLanguages = languages.count { packs.state(it.code) == PackState.Installed },
+            consented = TranslationProviders.remote.map { it.id }.filterTo(mutableSetOf(), consent::confirmed),
+            cookiesStrict = cookies.strict,
+            cookiesIdleMinutes = cookies.idleMinutes,
+        )
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // A language can finish downloading while this page is open.
+        downloads = OnDeviceTranslation.downloads(this).observe(::refresh)
+    }
+
+    override fun onStop() {
+        downloads?.close()
+        downloads = null
+        super.onStop()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refresh()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // The assistant settings page and Quick Settings can close without pausing this activity.
+        if (hasFocus) refresh()
+    }
+
+    private fun openPage(page: Class<out ComponentActivity>) = startActivity(Intent(this, page))
+}
+
+/** Stands in for setup while SnipSearch cannot open, without interrupting someone who skipped it. */
+@Composable
+private fun SetupCard(onSetUp: () -> Unit) {
+    Card(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        ),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.settings_card_title), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.settings_card_body))
+            Button(onSetUp, Modifier.align(Alignment.End).defaultMinSize(minHeight = 48.dp)) {
+                Text(stringResource(R.string.settings_card_button))
+            }
+        }
+    }
+}
+
+/** Whether the tile is in Quick Settings, and the request to add it when it is not. */
+@Composable
+private fun TileRow(added: Boolean, onChanged: () -> Unit) {
+    val context = LocalContext.current
+    var tile by rememberSaveable { mutableStateOf(TileStatus.Idle) }
+    val manual = tile.message?.takeIf { !added }
+    SettingsRow(
+        stringResource(R.string.settings_tile_row),
+        stringResource(if (added) R.string.settings_tile_added else manual ?: R.string.setup_tile_body),
+        Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        trailing = if (added || !tile.canRequest) null else {
+            {
+                OutlinedButton(
+                    onClick = {
+                        requestQuickSettingsTile(context) {
+                            tile = it
+                            onChanged()
+                        }
+                    },
+                    modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+                ) { Text(stringResource(R.string.setup_tile_button)) }
+            }
+        },
+    )
+}
+
+/** Whether translating with [service] asks first. Consent can only be taken back here, never given. */
+@Composable
+private fun ConsentRow(service: String, given: Boolean, onWithdraw: () -> Unit) {
+    val label = stringResource(R.string.settings_consent_withdraw_label, service)
+    SettingsRow(
+        service,
+        stringResource(if (given) R.string.settings_consent_given else R.string.settings_consent_asks, service),
+        Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        trailing = if (!given) null else {
+            {
+                OutlinedButton(onWithdraw, Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)) {
+                    Text(stringResource(R.string.settings_consent_withdraw), Modifier.clearAndSetSemantics { contentDescription = label })
+                }
+            }
+        },
+    )
+}
+
+/** The current search engine, and the others one tap away. */
+@Composable
+private fun ProviderRow(
+    title: String,
+    scope: String,
+    providers: List<SearchProviderConfig>,
+    selected: SearchProviderConfig,
+    onSelect: (SearchProviderConfig) -> Unit,
+) {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    Column(Modifier.easeSize()) {
+        SettingsRow(
+            title,
+            selected.displayName,
+            onClick = { expanded = !expanded },
+            onClickLabel = stringResource(if (expanded) R.string.settings_collapse else R.string.settings_expand),
+            trailing = {
+                Icon(
+                    painterResource(R.drawable.ic_expand_more),
+                    contentDescription = null,
+                    Modifier.size(24.dp).rotate(if (expanded) 180f else 0f),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+        )
+        if (expanded) {
+            Column(Modifier.padding(start = 16.dp, end = 24.dp, bottom = 12.dp).appear()) {
+                ProviderRadioGroup(title, providers, selected, onSelect)
+                Text(
+                    scope,
+                    Modifier.padding(start = 8.dp, top = 8.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
         }
     }
 }
@@ -161,17 +323,15 @@ internal fun OpensElsewhereButton(@StringRes label: Int, modifier: Modifier = Mo
     }
 }
 
-/** Radio rows for one provider kind. The caller owns the selected ID and saves each choice. */
+/** Radio rows for one provider kind. The caller owns the selection and saves each choice. */
 @Composable
 private fun ProviderRadioGroup(
     title: String,
     providers: List<SearchProviderConfig>,
-    selectedId: String,
-    fallbackName: () -> String,
+    selected: SearchProviderConfig,
     onSelect: (SearchProviderConfig) -> Unit,
 ) {
-    val selectedName = providers.firstOrNull { it.id == selectedId }?.displayName ?: fallbackName()
-    val groupState = stringResource(R.string.settings_group_selected, selectedName)
+    val groupState = stringResource(R.string.settings_group_selected, selected.displayName)
     val selectedState = stringResource(R.string.settings_selected)
     val notSelectedState = stringResource(R.string.settings_not_selected)
     Column(
@@ -183,7 +343,7 @@ private fun ProviderRadioGroup(
             },
     ) {
         providers.forEach { provider ->
-            val isSelected = selectedId == provider.id
+            val isSelected = selected.id == provider.id
             Row(
                 Modifier
                     .fillMaxWidth()

@@ -37,13 +37,11 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -57,7 +55,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.snipsearch.R
@@ -84,7 +81,7 @@ class TranslationLanguagesActivity : ComponentActivity() {
         val downloads = OnDeviceTranslation.downloads(this)
         setContent {
             SnipTheme {
-                Surface(Modifier.fillMaxSize()) {
+                SettingsFrame(stringResource(R.string.packs_title), onBack = ::finish) {
                     LanguagePacksScreen(downloads, intent.getStringExtra(EXTRA_LANGUAGE))
                 }
             }
@@ -143,16 +140,11 @@ private fun LanguagePacksScreen(downloads: PackDownloads, focus: String?) {
         }
         onDispose { subscription.close() }
     }
-    Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(
-            Modifier.widthIn(max = 640.dp).verticalScroll(rememberScrollState()).padding(24.dp),
+            Modifier.widthIn(max = ReadingWidth).verticalScroll(rememberScrollState()).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text(
-                stringResource(R.string.packs_title),
-                Modifier.semantics { heading() },
-                style = MaterialTheme.typography.headlineMedium,
-            )
             Text(stringResource(R.string.packs_intro))
             Text(stringResource(R.string.packs_privacy), style = MaterialTheme.typography.bodySmall)
             val used = states.filterValues { it == PackState.Installed }.keys.sumOf { downloads.size(it.code) }
