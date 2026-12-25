@@ -669,7 +669,6 @@ internal fun BoxScope.TextSelection(
     var selection by remember(resolvedOptions?.words?.map { it.bounds }) { mutableStateOf<IntRange?>(null) }
     var activeHandle by remember(resolvedOptions?.words?.map { it.bounds }) { mutableStateOf(SelectionHandle.END) }
     val selected = if (resolvedOptions == null) "" else selectedText(resolvedOptions.blocks, resolvedOptions.words, selection)
-    val entities = remember(selected) { EntityAndQrDetector.extract(selected).distinct() }
     val pending = resolvedOptions == null
     val words = resolvedOptions?.words.orEmpty()
     // The clock is recognized too, but the live status bar covers it.
@@ -807,7 +806,8 @@ internal fun BoxScope.TextSelection(
             onCopied(success)
         }
         SelectionActionsBubble(
-            entities = entities,
+            entities = remember(selected) { EntityAndQrDetector.extract(selected) },
+            onFlight = { search.submit(it, textEngine.provider) },
             engine = textEngine,
             engines = SearchEngine.text,
             onSearch = { engine -> searchSelection(selected) { search.submit(it, engine.provider) } },

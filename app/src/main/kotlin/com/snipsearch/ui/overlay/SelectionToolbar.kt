@@ -211,6 +211,7 @@ internal fun SelectionActionsBubble(
     onCopied: (Boolean) -> Unit = {},
     copyChoices: CopyChoices? = null,
     image: Boolean = false,
+    onFlight: (String) -> Unit = {},
 ) {
     Surface(
         modifier.appear().semantics { isTraversalGroup = true },
@@ -228,7 +229,7 @@ internal fun SelectionActionsBubble(
                 )
                 CopyButton(stringResource(if (image) R.string.overlay_copy_image else R.string.overlay_copy_text), onCopy, copyChoices)
             }
-            entities.forEach { entity -> EntityActionIcon(entity, onExternalAction, onCopied) }
+            EntityActions(entities, onExternalAction, onCopied, onFlight)
         }
     }
 }

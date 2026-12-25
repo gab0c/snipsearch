@@ -5,7 +5,18 @@
     <string name="overlay_crop_failed">Couldn’t crop the selected area to search it</string>
     <string name="overlay_copy_image_failed">Couldn’t copy the selected image</string>
     <string name="overlay_no_text">No text found. Circle an image to search it.</string>
-    <string name="overlay_open_url">Open %1$s</string>
+    <string name="overlay_inspect_link">Inspect link to %1$s</string>
+    <string name="overlay_map">Show %1$s on a map</string>
+    <string name="overlay_calendar">Add %1$s to calendar</string>
+    <string name="overlay_flight">Search for flight %1$s</string>
+    <string name="overlay_more_actions">Show %1$d actions</string>
+    <string name="overlay_use_action">Continue</string>
+    <string name="overlay_wifi">Wi-Fi · %1$s</string>
+    <string name="overlay_auth_code">Authenticator setup</string>
+    <string name="overlay_private_qr">QR code · Hidden</string>
+    <string name="overlay_private_barcode">Barcode · Hidden</string>
+    <string name="overlay_codes">%1$d codes</string>
+    <string name="overlay_hold_copy">Hold to copy</string>
     <string name="overlay_email">Email %1$s</string>
     <string name="overlay_dial">Dial %1$s</string>
     <string name="overlay_copy_coupon">Copy coupon %1$s</string>
@@ -15,7 +26,6 @@
     <string name="overlay_open_link">Open link</string>
     <string name="overlay_copy_barcode">Copy barcode</string>
     <string name="overlay_code_link_description">Link: %1$s</string>
-    <string name="overlay_code_qr_description">QR code: %1$s</string>
     <string name="overlay_code_barcode_description">Barcode: %1$s</string>
     <string name="overlay_copy_text">Copy text</string>
     <string name="overlay_copy_image">Copy image</string>

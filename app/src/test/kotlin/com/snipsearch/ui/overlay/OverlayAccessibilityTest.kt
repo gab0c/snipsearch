@@ -89,7 +89,6 @@ class OverlayAccessibilityTest {
         var copiedCount = 0
         var searched: SearchEngine? = null
         val entities = listOf(
-            DetectedEntity(EntityKind.URL, "https://example.org/docs"),
             DetectedEntity(EntityKind.COUPON, "SAVE20"),
         )
         withMountedCompose({
@@ -107,7 +106,6 @@ class OverlayAccessibilityTest {
             val expectedLabels = listOf(
                 activity.getString(R.string.overlay_search_with, "DuckDuckGo"),
                 activity.getString(R.string.overlay_copy_text),
-                activity.getString(R.string.overlay_open_url, "https://example.org/docs"),
                 activity.getString(R.string.overlay_copy_coupon, "SAVE20"),
             )
             for (label in expectedLabels) {
@@ -136,6 +134,8 @@ class OverlayAccessibilityTest {
         val viewport = CropViewport(IntSize(1080, 2340), IntSize(1080, 2340))
         val codes = listOf(
             ScreenCode(DetectedEntity(EntityKind.QR_CODE, url), PixelRegion(100, 300, 300, 500)),
+            ScreenCode(DetectedEntity(EntityKind.QR_CODE, "WIFI:S:Cafe;P:private;;"), PixelRegion(100, 1100, 300, 1300)),
+            ScreenCode(DetectedEntity(EntityKind.QR_CODE, "otpauth://totp/user?secret=private"), PixelRegion(100, 1500, 300, 1700)),
             ScreenCode(DetectedEntity(EntityKind.BARCODE, barcode), PixelRegion(100, 700, 300, 900)),
         )
         var copiedCallbacks = 0
@@ -149,9 +149,9 @@ class OverlayAccessibilityTest {
             )
         }) { activity, nodes ->
             val minPx = (48f * activity.resources.displayMetrics.density).toInt()
-            val linkNode = nodes.single { it.description == activity.getString(R.string.overlay_code_link_description, url) }
+            val linkNode = nodes.single { it.description == activity.getString(R.string.overlay_code_link_description, "example.org") }
             assertEquals(Role.Button, linkNode.config.getOrNull(SemanticsProperties.Role))
-            assertEquals(activity.getString(R.string.overlay_open_link), linkNode.config.getOrNull(SemanticsActions.OnClick)?.label)
+            assertEquals(activity.getString(R.string.overlay_inspect_link, "example.org"), linkNode.config.getOrNull(SemanticsActions.OnClick)?.label)
             assertEquals(activity.getString(R.string.overlay_copy_link), linkNode.config.getOrNull(SemanticsActions.OnLongClick)?.label)
             assertTrue(linkNode.boundsInRoot.width >= minPx - 1 && linkNode.boundsInRoot.height >= minPx - 1)
             val copyCustom = linkNode.config.getOrNull(SemanticsActions.CustomActions)
@@ -162,6 +162,9 @@ class OverlayAccessibilityTest {
             assertEquals(url, clipboard?.primaryClip?.getItemAt(0)?.text?.toString())
             assertEquals(1, copiedCallbacks)
 
+            assertTrue(nodes.any { it.description == activity.getString(R.string.overlay_wifi, "Cafe") })
+            assertTrue(nodes.any { it.description == activity.getString(R.string.overlay_auth_code) })
+            assertTrue(nodes.none { it.config.toString().contains("private") })
             val barcodeNode = nodes.single { it.description == activity.getString(R.string.overlay_code_barcode_description, barcode) }
             assertEquals(Role.Button, barcodeNode.config.getOrNull(SemanticsProperties.Role))
             assertTrue(barcodeNode.boundsInRoot.width >= minPx - 1 && barcodeNode.boundsInRoot.height >= minPx - 1)
