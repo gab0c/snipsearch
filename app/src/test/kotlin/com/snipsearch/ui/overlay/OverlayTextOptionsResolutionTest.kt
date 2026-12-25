@@ -90,4 +90,19 @@ class OverlayTextOptionsResolutionTest {
         val ocrResolved = resolveOverlayTextOptions(rtlOcr, emptyList(), fullRegion, imageBounds, screen)!!
         assertTrue(ocrResolved.words.single().rtl)
     }
+
+    @Test
+    fun aNumberInRightToLeftTextFollowsTheLineAndALatinNameKeepsItsOwnDirection() {
+        val text = "سنة 969 Google"
+        val line = OcrLine(
+            text,
+            listOf(
+                OcrWord(0..2, PixelRegion(300, 0, 380, 40)),
+                OcrWord(4..6, PixelRegion(200, 0, 280, 40)),
+                OcrWord(8..13, PixelRegion(20, 0, 180, 40)),
+            ),
+        )
+        val resolved = resolveOverlayTextOptions(listOf(line), emptyList(), fullRegion, imageBounds, screen)!!
+        assertEquals(listOf(true, true, false), resolved.words.map { it.rtl })
+    }
 }

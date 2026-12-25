@@ -710,7 +710,9 @@ internal fun resolveOverlayTextOptions(
             null
         }
         line.words.map { word ->
-            val rtl = bidi != null && (bidi.getLevelAt(word.characters.first) % 2 != 0)
+            // A number in right-to-left text follows the line, so a selection that ends on it ends at its left.
+            val rtl = bidi != null && (bidi.getLevelAt(word.characters.first) % 2 != 0 ||
+                bidi.paraLevel % 2 != 0 && line.text.substring(word.characters).none(Char::isLetter))
             SelectableWord(lineIndex, word.characters, word.bounds, rtl)
         }
     }
