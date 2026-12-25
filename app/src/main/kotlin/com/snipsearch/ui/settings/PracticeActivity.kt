@@ -101,6 +101,12 @@ class PracticeActivity : ComponentActivity() {
         super.onResume()
         refresh()
     }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // Quick Settings, where the tile is added, can close without pausing this activity.
+        if (hasFocus) refresh()
+    }
 }
 
 @Composable
