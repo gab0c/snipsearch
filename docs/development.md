@@ -173,7 +173,7 @@ Record clean public pages for four short clips (all shown on a `1080×2340` port
 1. **Select text → search** — bottom-corner swipe over a MoMA *Physichromie 21* article, drag-select a phrase, tap **Search**, and show the results sheet.
 2. **Circle an image → copy or search** — lasso the artwork on the same page, tap **Copy**, then **Search** with Google Lens.
 3. **QR codes, decoded on-device** — open the overlay over Wikipedia’s QR code article and tap the decoded link chip.
-4. **Translate on-device** — open the overlay over [Japanese Wikipedia’s Mount Fuji article](https://ja.wikipedia.org/wiki/富士山), tap **On device** (Japanese → English), and hold on the translated result long enough to read without zooming.
+4. **Translate on-device** — open the overlay over [Japanese Wikipedia’s Mount Fuji article](https://ja.wikipedia.org/wiki/富士山), wait for recognition, tap **On device** (**Detect** → English), and hold on the translated result long enough to read without zooming.
 
 Capture raw MP4 takes with `adb shell screenrecord` (or `agent-device` recording). For reproducible swipe, drag, and lasso paths, scripted touch events can be played through Android’s built-in `hid` virtual touchscreen command over `adb`. Keep raw takes, `ffmpeg`, and caption fonts in a local cache outside the repository (such as `~/.cache/snipsearch-readme-demo/`).
 
