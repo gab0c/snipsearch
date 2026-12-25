@@ -58,20 +58,21 @@ class PrivacySettingsModelTest {
         assertEquals(1, policyChanges)
     }
 
-    @Test fun invalidDraftsCannotBeAppliedAndNonDigitsAreDropped() {
+    @Test fun invalidDraftsCannotBeAppliedAndAreNeverTurnedIntoAnotherNumber() {
         val model = model()
-        for (text in listOf("", "0", "1441", "9999")) {
+        for (text in listOf("", "0", "1441", "10000", "99999999999999", "-5", "-1a2", "4.5", "1,440", "30 min", "½")) {
             model.edit(text)
+            assertEquals(text, model.draft)
             assertFalse(text, model.canApply)
             assertFalse(text, model.applyTimeout())
         }
-        model.edit("-1a2")
-        assertEquals("12", model.draft)
-        model.edit("123456")
-        assertEquals("1234", model.draft)
+        // Cutting a long paste short must not leave a valid number behind.
+        model.edit("0".repeat(30) + "45" + "000")
+        assertFalse(model.canApply)
         assertEquals(0, policyChanges)
         assertEquals(30, prefs.idleMinutes)
-        for ((text, minutes) in listOf("1" to 1, "1440" to 1440)) {
+        // Pasted spaces and direction marks are harmless, and every script's digits count.
+        for ((text, minutes) in listOf("1" to 1, "1440" to 1440, " 45\u00a0" to 45, "\u200f٩٠" to 90, "१२०" to 120, "１５" to 15)) {
             model.edit(text)
             assertTrue(text, model.applyTimeout())
             assertEquals(minutes, prefs.idleMinutes)

@@ -26,6 +26,12 @@ class TranslationStoreTest {
         assertTrue(restored.confirmed("a"))
         assertFalse(restored.confirmed("b"))
         assertEquals("zh-CN", restored.target)
+
+        restored.confirm("b")
+        restored.withdraw("a")
+        assertFalse(TranslationStore(context).confirmed("a"))
+        assertTrue(TranslationStore(context).confirmed("b"))
+        assertEquals("zh-CN", TranslationStore(context).target)
     }
 
     @Test fun defaultTargetFollowsTheSystemLanguage() {

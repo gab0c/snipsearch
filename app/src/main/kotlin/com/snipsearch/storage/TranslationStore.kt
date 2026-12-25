@@ -12,6 +12,9 @@ internal class TranslationStore(context: Context) {
 
     fun confirm(id: String) = prefs.edit().putBoolean("confirmed_$id", true).apply()
 
+    /** Takes that agreement back, so the next use asks again. */
+    fun withdraw(id: String) = prefs.edit().remove("confirmed_$id").apply()
+
     /** The provider of the last submission, or null before the first one. */
     var provider: String?
         get() = prefs.getString("provider", null)

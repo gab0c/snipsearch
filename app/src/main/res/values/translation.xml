@@ -23,7 +23,6 @@
     <string name="translate_verify">Complete Google verification, then retry.</string>
     <string name="translate_retry">Retry</string>
     <string name="packs_title">On-device translation</string>
-    <string name="packs_button">Languages for on-device translation</string>
     <string name="packs_intro">Download a language to translate it on this phone, with Firefox\'s translation models. Screen text never leaves the phone. Translation between two languages other than English goes through English, so it needs both.</string>
     <string name="packs_privacy">Languages download from Mozilla\'s servers, or from SnipSearch\'s GitHub page if those fail. The server sees your IP address and which language you download.</string>
     <string name="packs_download">Download</string>

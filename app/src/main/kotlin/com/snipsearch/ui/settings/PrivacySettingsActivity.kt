@@ -8,12 +8,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.annotation.VisibleForTesting
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -56,15 +54,10 @@ class PrivacySettingsActivity : ComponentActivity() {
         setContent {
             var clearStatus by remember { mutableStateOf("") }
             SnipTheme {
-                Surface(Modifier.fillMaxSize()) {
-                    Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Text(
-                            stringResource(R.string.privacy_title),
-                            Modifier.semantics { heading() },
-                            style = MaterialTheme.typography.headlineMedium,
-                        )
+                SettingsPage(stringResource(R.string.privacy_title), onBack = ::finish) {
+                    Column(Modifier.padding(horizontal = 24.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         Text(stringResource(R.string.privacy_intro))
-                        RetentionChoice(model)
+                        RetentionChoice(model, cookies)
                         Text(
                             stringResource(R.string.privacy_clear_heading),
                             Modifier.padding(top = 8.dp).semantics { heading() },
@@ -124,13 +117,14 @@ class PrivacySettingsActivity : ComponentActivity() {
  * The idle time belongs to the first option, so it appears under it while it is chosen.
  */
 @Composable
-private fun RetentionChoice(model: PrivacySettingsModel) {
+private fun RetentionChoice(model: PrivacySettingsModel, cookies: CookieSessionManager) {
     val title = stringResource(R.string.privacy_between_searches)
     val chosen = stringResource(if (model.strict) R.string.privacy_strict else R.string.privacy_keep)
     val groupState = stringResource(R.string.settings_group_selected, chosen)
     val selectedState = stringResource(R.string.settings_selected)
     val notSelectedState = stringResource(R.string.settings_not_selected)
     Text(title, Modifier.padding(top = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+    Text(stringResource(R.string.privacy_switch_clears), style = MaterialTheme.typography.bodyMedium)
     Column(
         Modifier.selectableGroup().semantics {
             contentDescription = title
@@ -169,6 +163,21 @@ private fun RetentionChoice(model: PrivacySettingsModel) {
                 }
             }
         }
+    }
+    if (model.modeSwitched) {
+        // The switch queues its clear at once, so an idle manager has finished it.
+        Text(
+            stringResource(
+                when {
+                    cookies.busy -> R.string.privacy_clearing
+                    cookies.clearFailed -> R.string.privacy_switch_clear_failed
+                    model.strict -> R.string.privacy_switched_strict
+                    else -> R.string.privacy_switched_keep
+                },
+            ),
+            Modifier.appear().semantics { liveRegion = LiveRegionMode.Polite },
+            style = MaterialTheme.typography.titleSmall,
+        )
     }
 }
 
