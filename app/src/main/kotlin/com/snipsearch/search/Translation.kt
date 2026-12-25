@@ -1,6 +1,7 @@
 package com.snipsearch.search
 
 import android.content.Context
+import android.icu.util.ULocale
 import androidx.annotation.StringRes
 import com.snipsearch.R
 import com.snipsearch.translation.ondevice.OnDeviceTranslation
@@ -21,7 +22,8 @@ internal fun languageName(tag: String, locale: Locale = Locale.getDefault()): St
         "zh-TW" -> "zh-Hant"
         else -> tag
     }
-    return Locale.forLanguageTag(displayTag).getDisplayName(locale)
+    // ICU words a script for use inside a name, as in "Chinese (Simplified)", which java.util.Locale doesn't.
+    return ULocale.getDisplayName(displayTag, ULocale.forLocale(locale))
 }
 
 /** The offered language closest to [locale], or English when the system language is not offered. */
