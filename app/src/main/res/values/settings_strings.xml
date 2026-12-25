@@ -9,7 +9,7 @@
     <string name="settings_visual_provider">Default image search</string>
     <string name="settings_visual_scope">Image search is not available in this version.</string>
     <string name="settings_query_rejected">This selection cannot be searched. Try selecting another range.</string>
-    <string name="settings_visual_scope_active">Applies to cropped images. The text provider above is used for text searches.</string>
+    <string name="settings_visual_scope_active">Image search sends only the area you selected to the chosen engine, after you tap Search. Hold Search to use another engine once.</string>
     <string name="setup_title">Set up SnipSearch</string>
     <string name="setup_bullet" translatable="false">•</string>
     <string name="setup_role_title">Make SnipSearch your digital assistant</string>

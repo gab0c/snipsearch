@@ -4,7 +4,6 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
@@ -242,6 +241,7 @@ internal suspend fun copyImageToClipboard(
     context: Context,
     pixels: Bitmap,
     label: String,
+    isFocused: () -> Boolean = { true },
     isLatest: () -> Boolean,
 ): ImageCopy = withContext(NonCancellable) {
     val png = try {
@@ -258,12 +258,13 @@ internal suspend fun copyImageToClipboard(
         MemoryScrubber.zero(png)
         return@withContext ImageCopy.SUPERSEDED
     }
-    val clipboard = context.getSystemService(ClipboardManager::class.java)
-    if (clipboard == null) {
-        MemoryScrubber.zero(png)
-        return@withContext ImageCopy.FAILED
-    }
     val uri = CopiedImageProvider.uriFor(context, CopiedImageStore.put(context, png))
-    clipboard.setPrimaryClip(ClipData(label, arrayOf(CopiedImageProvider.MIME_TYPE), ClipData.Item(uri)))
-    ImageCopy.COPIED
+    // The overlay may have closed while the PNG was encoded, and then the write can't be checked.
+    val focused = isFocused()
+    if (context.copyClip(ClipData(label, arrayOf(CopiedImageProvider.MIME_TYPE), ClipData.Item(uri)), focused)) {
+        ImageCopy.COPIED
+    } else {
+        CopiedImageStore.clear()
+        ImageCopy.FAILED
+    }
 }

@@ -18,8 +18,12 @@
     <string name="overlay_copy_text">Copy text</string>
     <string name="overlay_copy_image">Copy image</string>
     <string name="overlay_clear_image_selection">Clear image selection</string>
+    <string name="overlay_copy_failed">Couldn’t copy to the clipboard</string>
     <string name="overlay_copied">Copied to clipboard</string>
-    <string name="overlay_search_text">Search</string>
+    <string name="overlay_copy_paragraph">Copy as paragraph</string>
+    <string name="overlay_copy_lines">Copy with line breaks</string>
+    <string name="overlay_search_with">Search with %1$s</string>
+    <string name="overlay_search_image_with">Search image with %1$s</string>
     <string name="overlay_screenshot_scanning">Captured screen, reading text</string>
     <plurals name="overlay_screenshot_ready">
         <item quantity="one">Captured screen, %d word recognized</item>
@@ -55,7 +59,6 @@
     <string name="overlay_results_action_expand">Expand search results</string>
     <string name="overlay_results_action_reduce">Reduce search results</string>
     <string name="overlay_results_action_close">Close search results</string>
-    <string name="visual_search_description">Search selected image</string>
     <string name="visual_cancel">Back to crop</string>
     <string name="visual_retry">Retry</string>
     <string name="visual_loading">Searching selected image</string>

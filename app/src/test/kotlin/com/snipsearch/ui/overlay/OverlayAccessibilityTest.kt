@@ -91,15 +91,17 @@ class OverlayAccessibilityTest {
         withMountedCompose({
             SelectionActionsBubble(
                 entities = entities,
+                engine = SearchEngine.DUCKDUCKGO,
+                engines = SearchEngine.text,
                 onSearch = {},
                 onCopy = { copiedCount++ },
                 onExternalAction = {},
-                onCopied = { copiedCount++ },
+                onCopied = { if (it) copiedCount++ },
             )
         }) { activity, nodes ->
             val minPx = (48f * activity.resources.displayMetrics.density).toInt()
             val expectedLabels = listOf(
-                activity.getString(R.string.overlay_search_text),
+                activity.getString(R.string.overlay_search_with, "DuckDuckGo"),
                 activity.getString(R.string.overlay_copy_text),
                 activity.getString(R.string.overlay_open_url, "https://example.org/docs"),
                 activity.getString(R.string.overlay_copy_coupon, "SAVE20"),
@@ -131,7 +133,7 @@ class OverlayAccessibilityTest {
                 viewport = viewport,
                 onExternalAction = {},
                 modifier = Modifier.fillMaxSize(),
-                onCopied = { copiedCallbacks++ },
+                onCopied = { if (it) copiedCallbacks++ },
             )
         }) { activity, nodes ->
             val minPx = (48f * activity.resources.displayMetrics.density).toInt()
@@ -148,6 +150,8 @@ class OverlayAccessibilityTest {
             assertEquals(url, clipboard?.primaryClip?.getItemAt(0)?.text?.toString())
             assertEquals(1, copiedCallbacks)
 
+            // A clip counts as written when its timestamp moves on.
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(5))
             val barcodeNode = nodes.single { it.description == activity.getString(R.string.overlay_code_barcode_description, barcode) }
             assertEquals(Role.Button, barcodeNode.config.getOrNull(SemanticsProperties.Role))
             assertTrue(barcodeNode.boundsInRoot.width >= minPx - 1 && barcodeNode.boundsInRoot.height >= minPx - 1)

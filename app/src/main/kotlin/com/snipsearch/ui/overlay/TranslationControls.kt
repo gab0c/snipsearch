@@ -1,5 +1,7 @@
 package com.snipsearch.ui.overlay
 
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -29,20 +31,39 @@ import com.snipsearch.search.GoogleTranslate
 import java.util.Locale
 import kotlin.math.roundToInt
 
+/**
+ * Translates with [provider] on a tap. Holding it offers [services], each translating this screen
+ * when picked. Nothing is sent before a tap or a pick.
+ */
 @Composable
-internal fun TranslateButton(provider: Int, onClick: () -> Unit, modifier: Modifier) {
+internal fun TranslateButton(provider: Int, services: List<TranslateService>, onClick: () -> Unit, modifier: Modifier) {
     val label = stringResource(R.string.translate_screen)
     Surface(
         modifier, shape = CircleShape, shadowElevation = 2.dp,
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+        contentColor = MaterialTheme.colorScheme.primary,
     ) {
-        TextButton(onClick, contentPadding = PaddingValues(horizontal = 14.dp), modifier = Modifier.heightIn(min = 48.dp)) {
-            Icon(painterResource(R.drawable.ic_translate), label)
-            Spacer(Modifier.width(8.dp))
-            Text(stringResource(provider))
+        HoldButton(
+            onClick = onClick,
+            choices = services.map { service ->
+                val name = stringResource(service.name)
+                HoldChoice(
+                    name, stringResource(R.string.translate_screen_with, name),
+                    { Icon(painterResource(service.icon), null, Modifier.size(28.dp)) }, service.pick,
+                )
+            },
+        ) {
+            Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(painterResource(R.drawable.ic_translate), label)
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(provider), style = MaterialTheme.typography.labelLarge)
+            }
         }
     }
 }
+
+/** One service the held Translate button offers. */
+internal class TranslateService(@param:StringRes val name: Int, @param:DrawableRes val icon: Int, val pick: () -> Unit)
 
 @Composable
 internal fun TranslationControls(state: ScreenTranslation) {

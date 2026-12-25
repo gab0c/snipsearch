@@ -193,8 +193,8 @@ internal class TextSearchSession(
     private fun searchUrl(query: String, provider: SearchProviderConfig = providers.textProvider) =
         (SearchQueryBuilder.textSearchUrl(provider, query) as? ProviderResult.Valid)?.value
 
-    fun submit(query: String) {
-        val provider = providers.textProvider
+    /** Searches with [provider], by default the one chosen in Settings. Another one applies to this search only. */
+    fun submit(query: String, provider: SearchProviderConfig = providers.textProvider) {
         val url = searchUrl(query, provider)
         if (url == null) {
             close()

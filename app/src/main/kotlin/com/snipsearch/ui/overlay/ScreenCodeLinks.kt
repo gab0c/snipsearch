@@ -1,8 +1,5 @@
 package com.snipsearch.ui.overlay
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.Canvas
@@ -131,7 +128,7 @@ internal fun ScreenCodeLinkLayer(
     viewport: CropViewport,
     onExternalAction: () -> Unit,
     modifier: Modifier = Modifier,
-    onCopied: () -> Unit = {},
+    onCopied: (Boolean) -> Unit = {},
 ) {
     if (codes.isEmpty()) return
     val context = LocalContext.current
@@ -193,7 +190,7 @@ internal fun FadingCodeChips(
 private fun CodeChip(
     code: ScreenCode,
     onExternalAction: () -> Unit,
-    onCopied: () -> Unit,
+    onCopied: (Boolean) -> Unit,
     modifier: Modifier,
 ) {
     val context = LocalContext.current
@@ -217,8 +214,7 @@ private fun CodeChip(
         else -> stringResource(R.string.overlay_code_qr_description, code.entity.value)
     }
     val copyAction = {
-        context.copyCode(copied)
-        onCopied()
+        onCopied(context.copyText(copied))
     }
     Surface(
         shape = CircleShape,
@@ -305,9 +301,4 @@ private fun CodeChipIcon(kind: EntityKind?, color: Color) {
             }
         }
     }
-}
-
-private fun Context.copyCode(value: String) {
-    val clip = ClipData.newPlainText(getString(R.string.overlay_clip_label), value)
-    getSystemService(ClipboardManager::class.java)?.setPrimaryClip(clip)
 }

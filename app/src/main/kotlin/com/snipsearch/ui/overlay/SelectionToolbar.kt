@@ -19,7 +19,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.rememberTooltipState
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.VerticalDivider
@@ -36,6 +38,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -97,21 +100,37 @@ internal fun imageToolbarPosition(box: Rect, canvas: IntSize, toolbar: IntSize, 
 }
 
 @Composable
-internal fun SelectionIconButton(searchIcon: Boolean, label: String, onClick: () -> Unit) {
-    val color = MaterialTheme.colorScheme.onSurface
-    DescribedIconButton(label, onClick) {
-        Canvas(Modifier.size(24.dp)) {
-            val stroke = 2.dp.toPx()
-            if (searchIcon) {
-                drawCircle(color, size.width * 0.29f, Offset(size.width * 0.4f, size.height * 0.4f), style = Stroke(stroke))
-                drawLine(color, Offset(size.width * 0.62f, size.height * 0.62f), Offset(size.width * 0.9f, size.height * 0.9f), stroke)
-            } else {
-                drawRect(color, Offset(size.width * 0.32f, size.height * 0.25f), Size(size.width * 0.55f, size.height * 0.65f), style = Stroke(stroke))
-                drawLine(color, Offset(size.width * 0.12f, size.height * 0.7f), Offset(size.width * 0.12f, size.height * 0.08f), stroke)
-                drawLine(color, Offset(size.width * 0.12f, size.height * 0.08f), Offset(size.width * 0.65f, size.height * 0.08f), stroke)
-            }
-        }
+private fun CopyIcon() {
+    val color = LocalContentColor.current
+    Canvas(Modifier.size(24.dp)) {
+        val stroke = 2.dp.toPx()
+        drawRect(color, Offset(size.width * 0.32f, size.height * 0.25f), Size(size.width * 0.55f, size.height * 0.65f), style = Stroke(stroke))
+        drawLine(color, Offset(size.width * 0.12f, size.height * 0.7f), Offset(size.width * 0.12f, size.height * 0.08f), stroke)
+        drawLine(color, Offset(size.width * 0.12f, size.height * 0.08f), Offset(size.width * 0.65f, size.height * 0.08f), stroke)
     }
+}
+
+/** The other ways to copy selected text, offered while Copy is held. */
+internal class CopyChoices(val asParagraph: () -> Unit, val withLineBreaks: () -> Unit)
+
+/** Copies on a tap. With [choices], holding it and dragging up or down copies the text another way. */
+@Composable
+private fun CopyButton(label: String, onCopy: () -> Unit, choices: CopyChoices?) {
+    if (choices == null) {
+        DescribedIconButton(label, onCopy) { CopyIcon() }
+        return
+    }
+    val paragraph = stringResource(R.string.overlay_copy_paragraph)
+    val lines = stringResource(R.string.overlay_copy_lines)
+    HoldButton(
+        onClick = onCopy,
+        label = label,
+        arrangement = HoldArrangement.UP_DOWN,
+        choices = listOf(
+            HoldChoice(paragraph, paragraph, { Icon(painterResource(R.drawable.ic_copy_paragraph), null) }, choices.asParagraph),
+            HoldChoice(lines, lines, { Icon(painterResource(R.drawable.ic_copy_lines), null) }, choices.withLineBreaks),
+        ),
+    ) { CopyIcon() }
 }
 
 /** The tooltip consumes a hold; only a normal tap invokes the action. */
@@ -143,13 +162,15 @@ internal val primaryActionsWidth = 105.dp
 @Composable
 internal fun SelectionActionsBubble(
     entities: List<DetectedEntity>,
-    onSearch: () -> Unit,
+    engine: SearchEngine,
+    engines: List<SearchEngine>,
+    onSearch: (SearchEngine) -> Unit,
     onCopy: () -> Unit,
     onExternalAction: () -> Unit,
     modifier: Modifier = Modifier,
-    onCopied: () -> Unit = {},
-    searchLabel: String = stringResource(R.string.overlay_search_text),
-    copyLabel: String = stringResource(R.string.overlay_copy_text),
+    onCopied: (Boolean) -> Unit = {},
+    copyChoices: CopyChoices? = null,
+    image: Boolean = false,
 ) {
     Surface(
         modifier.appear().semantics { isTraversalGroup = true },
@@ -160,12 +181,12 @@ internal fun SelectionActionsBubble(
     ) {
         FlowRow(Modifier.easeSize()) {
             Row(Modifier.width(primaryActionsWidth), verticalAlignment = Alignment.CenterVertically) {
-                SelectionIconButton(true, searchLabel, onSearch)
+                SearchButton(engine, engines - engine, image, onSearch)
                 VerticalDivider(
                     Modifier.padding(horizontal = 4.dp).height(24.dp).width(1.dp),
                     color = MaterialTheme.colorScheme.outlineVariant,
                 )
-                SelectionIconButton(false, copyLabel, onCopy)
+                CopyButton(stringResource(if (image) R.string.overlay_copy_image else R.string.overlay_copy_text), onCopy, copyChoices)
             }
             entities.forEach { entity -> EntityActionIcon(entity, onExternalAction, onCopied) }
         }
@@ -181,10 +202,12 @@ internal fun ImageSelectionActions(
     region: PixelRegion,
     viewport: CropViewport,
     entities: List<DetectedEntity>,
-    onSearch: () -> Unit,
+    engine: SearchEngine,
+    engines: List<SearchEngine>,
+    onSearch: (SearchEngine) -> Unit,
     onCopy: () -> Unit,
     onExternalAction: () -> Unit,
-    onCopied: () -> Unit,
+    onCopied: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
@@ -205,12 +228,13 @@ internal fun ImageSelectionActions(
     val maxWidth = with(density) { (viewport.canvas.width - leftInset - rightInset - 2 * inset).coerceAtLeast(0f).toDp() }
     SelectionActionsBubble(
         entities = entities,
+        engine = engine,
+        engines = engines,
         onSearch = onSearch,
         onCopy = onCopy,
         onExternalAction = onExternalAction,
         onCopied = onCopied,
-        searchLabel = stringResource(R.string.visual_search_description),
-        copyLabel = stringResource(R.string.overlay_copy_image),
+        image = true,
         modifier = modifier
             .absoluteOffset { position }
             .widthIn(max = maxWidth)

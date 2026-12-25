@@ -33,6 +33,9 @@ import java.util.concurrent.atomic.AtomicInteger
  * written to storage.
  */
 internal object OnDeviceTranslation {
+    const val PROVIDER_ID = "on-device"
+    val PROVIDER_NAME = R.string.translate_on_device
+
     private class Shared(val models: OnDeviceModels, val downloads: PackDownloads)
 
     @Volatile
@@ -78,7 +81,7 @@ internal object OnDeviceTranslation {
         val sources = pairs.map { it.substringBefore('-') }.toSet() + if (targets.any { it != "en" }) setOf("en") else emptySet()
         fun offered(codes: Set<String>) = TRANSLATION_LANGUAGES.filter { OnDeviceScreenTranslator.language(it) in codes }
         return TranslationProvider(
-            "on-device", R.string.translate_on_device, remote = false,
+            PROVIDER_ID, PROVIDER_NAME, remote = false,
             sources = offered(sources), targets = offered(targets),
         ) { _, _ -> OnDeviceScreenTranslator(models) }
     }

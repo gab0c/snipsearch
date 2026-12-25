@@ -1,6 +1,7 @@
 package com.snipsearch.ui.overlay
 
 import android.app.assist.AssistStructure
+import android.content.Intent
 import android.graphics.Bitmap
 import android.icu.text.Bidi
 import android.graphics.Paint
@@ -39,6 +40,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -97,7 +99,10 @@ import com.snipsearch.extraction.OcrTiming
 import com.snipsearch.extraction.OcrWord
 import com.snipsearch.extraction.PixelRegion
 import com.snipsearch.extraction.ScreenCode
+import com.snipsearch.search.SearchProviderConfig
 import com.snipsearch.search.TranslationProviders
+import com.snipsearch.storage.ProviderSelectionStore
+import com.snipsearch.ui.settings.TranslationLanguagesActivity
 import com.snipsearch.extraction.ocr.OcrCoordinator
 import com.snipsearch.extraction.ocr.OcrScanSnapshot
 import com.snipsearch.extraction.ocr.SessionOcrRunner
@@ -172,9 +177,10 @@ internal fun OverlayScreen(
         actionAnnouncement = pendingAnnouncement
     }
     val copiedMessage = stringResource(R.string.overlay_copied)
-    val announceCopied = {
-        CopiedImageStore.copies.incrementAndGet()
-        announce(copiedMessage)
+    val copyFailedMessage = stringResource(R.string.overlay_copy_failed)
+    val reportCopied: (Boolean) -> Unit = { copied ->
+        if (copied) CopiedImageStore.copies.incrementAndGet()
+        announce(if (copied) copiedMessage else copyFailedMessage)
     }
     val copyScope = rememberCoroutineScope()
     LaunchedEffect(Unit) { CopiedImageStore.expireIfDue() }
@@ -205,6 +211,12 @@ internal fun OverlayScreen(
         }
     }
 
+    val holdChoices = remember { HoldChoicesHost() }
+    // The defaults only change in Settings, which closes the overlay.
+    val providers = remember(sessionContext) { ProviderSelectionStore(sessionContext) }
+    val imageEngine = remember(providers) { SearchEngine.of(providers.visualProvider) }
+    val imageEngines = remember(providers) { providers.supportedVisualProviders.map(SearchEngine::of) }
+
     val crop = locked
     if (crop != null) BlurBehindLockedCrop()
     val source = crop?.bitmap ?: screenshot
@@ -215,7 +227,7 @@ internal fun OverlayScreen(
     // The live status bar draws over the overlay. Its strip shows the paused app beneath instead
     // of the capture, so frozen and live status bar icons never overlap.
     val liveStatusBar = WindowInsets.statusBars.getTop(LocalDensity.current)
-    Box(
+    CompositionLocalProvider(LocalHoldChoices provides holdChoices) { Box(
         modifier
             .fillMaxSize()
             .pointerInput(Unit) {
@@ -338,7 +350,7 @@ internal fun OverlayScreen(
                             search = search,
                             onDismiss = onDismiss,
                             onAnnounce = announce,
-                            onCopied = announceCopied,
+                            onCopied = reportCopied,
                             translated = labels,
                             // The bar is hidden behind search results, so a tap there must not move it.
                             onEmptyTap = { if (!search.isOpen) translation.moveControls() },
@@ -390,7 +402,7 @@ internal fun OverlayScreen(
                         search = search,
                         onDismiss = onDismiss,
                         onAnnounce = announce,
-                        onCopied = announceCopied,
+                        onCopied = reportCopied,
                         onSuggestCrop = if (!search.isOpen) {
                             { suggested -> imageSelection = suggested }
                         } else {
@@ -412,7 +424,9 @@ internal fun OverlayScreen(
                             region = region,
                             viewport = viewport,
                             entities = codes.orEmpty().toEntities(),
-                            onSearch = {
+                            engine = imageEngine,
+                            engines = imageEngines,
+                            onSearch = { engine ->
                                 if (locked == null && !source.isRecycled) {
                                     // Only this copy goes to the search. The screenshot stays for
                                     // Back to crop, with the codes and OCR text found on it.
@@ -421,7 +435,7 @@ internal fun OverlayScreen(
                                         announce(cropFailedMessage)
                                     } else {
                                         locked = LockedCrop(bitmap, originalSize, region)
-                                        visual.begin(bitmap)
+                                        visual.begin(bitmap, engine.provider as? SearchProviderConfig.BrowserFormVisualProvider)
                                     }
                                 }
                             },
@@ -434,7 +448,7 @@ internal fun OverlayScreen(
                                     // Atomic: the copy owns the pixels and scrubs them even if the overlay closes.
                                     copyScope.launch(start = CoroutineStart.ATOMIC) {
                                         when (copyImageToClipboard(appContext, pixels, clipLabel) { CopiedImageStore.copies.get() == copy }) {
-                                            ImageCopy.COPIED -> announceCopied()
+                                            ImageCopy.COPIED -> reportCopied(true)
                                             ImageCopy.FAILED -> announce(cropFailedMessage)
                                             ImageCopy.SUPERSEDED -> Unit
                                         }
@@ -442,7 +456,7 @@ internal fun OverlayScreen(
                                 }
                             },
                             onExternalAction = onDismiss,
-                            onCopied = announceCopied,
+                            onCopied = reportCopied,
                             modifier = Modifier
                                 // Canvas coordinates are physical, also in right-to-left layouts.
                                 .align(AbsoluteAlignment.TopLeft)
@@ -493,7 +507,8 @@ internal fun OverlayScreen(
         if (!search.isOpen && !visual.isOpen) {
             LiveAnnouncement(actionAnnouncement, Modifier.align(Alignment.TopCenter).safeDrawingPadding())
         }
-    }
+        HoldChoicesLayer(holdChoices)
+    } }
 }
 
 @Composable
@@ -513,7 +528,7 @@ internal fun BoxScope.TextSelection(
     search: TextSearchSession,
     onDismiss: () -> Unit,
     onAnnounce: (String) -> Unit,
-    onCopied: () -> Unit,
+    onCopied: (Boolean) -> Unit,
     onSuggestCrop: ((PixelRegion) -> Unit)? = null,
     onTextSelected: () -> Unit = {},
     onQueued: () -> Unit = {},
@@ -522,7 +537,7 @@ internal fun BoxScope.TextSelection(
     onEmptyTap: () -> Unit = {},
 ) {
     val context = LocalContext.current
-    val clipLabel = stringResource(R.string.overlay_clip_label)
+    val textEngine = remember(context) { SearchEngine.of(ProviderSelectionStore(context).textProvider) }
     val imageBounds = viewport.imageBounds
     val screenCrop = region.mapBetween(imageBounds, screen)
     var assist by remember(bitmap, structures, screenCrop, displayId) {
@@ -628,16 +643,30 @@ internal fun BoxScope.TextSelection(
     )
     // Translation uses only visible OCR lines. Assist-only fallback bounds can be displaced.
     if (translation != null && selection == null && !search.isOpen && ocrComplete && ocrLines.isNotEmpty()) {
+        val visibleBlocks = {
+            val visible = ocrLines.filter { it.words.isNotEmpty() && viewport.toCanvas(it.bounds).top >= uncoveredTop }
+            // Each row's ink keeps a paragraph apart from a differently colored byline or button below it.
+            val blocks = if (bitmap.isRecycled) null else bitmap.withSoftwarePixels { pixels ->
+                translationBlocks(visible) { rowInk(pixels, it) }
+            }
+            blocks ?: translationBlocks(visible)
+        }
         TranslateButton(
             translation.name,
-            onClick = {
-                val visible = ocrLines.filter { it.words.isNotEmpty() && viewport.toCanvas(it.bounds).top >= uncoveredTop }
-                // Each row's ink keeps a paragraph apart from a differently colored byline or button below it.
-                val blocks = if (bitmap.isRecycled) null else bitmap.withSoftwarePixels { pixels ->
-                    translationBlocks(visible) { rowInk(pixels, it) }
+            services = TranslationProviders.all.map { service ->
+                TranslateService(service.name, if (service.remote) R.drawable.ic_translate else R.drawable.ic_on_device) {
+                    val provider = translation.providers.firstOrNull { it.id == service.id }
+                    if (provider != null) {
+                        translation.openWith(provider, visibleBlocks())
+                    } else {
+                        // No language is downloaded yet. Opening the downloads closes the overlay.
+                        context.startActivity(
+                            Intent(context, TranslationLanguagesActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    }
                 }
-                translation.open(blocks ?: translationBlocks(visible))
             },
+            onClick = { translation.open(visibleBlocks()) },
             modifier = Modifier.align(Alignment.TopEnd).safeDrawingPadding().appear()
                 .padding(horizontal = TOP_CONTROL_SIDE_MARGIN, vertical = TOP_CONTROL_TOP_MARGIN),
         )
@@ -660,11 +689,14 @@ internal fun BoxScope.TextSelection(
         val availableWidth = with(density) { (viewport.canvas.width - anchor.x - inset).coerceAtLeast(primaryWidth.toFloat()).toDp() }
         SelectionActionsBubble(
             entities = entities,
-            onSearch = { searchSelection(selected, search::submit) },
-            onCopy = {
-                copySelection(context, clipLabel, selected)
-                onCopied()
-            },
+            engine = textEngine,
+            engines = SearchEngine.text,
+            onSearch = { engine -> searchSelection(selected) { search.submit(it, engine.provider) } },
+            onCopy = { onCopied(context.copyText(selected)) },
+            copyChoices = CopyChoices(
+                asParagraph = { onCopied(context.copyText(copyAsParagraph(resolvedOptions.blocks, resolvedOptions.words, selection))) },
+                withLineBreaks = { onCopied(context.copyText(copyWithLineBreaks(resolvedOptions.blocks, resolvedOptions.words, selection))) },
+            ),
             onExternalAction = onDismiss,
             onCopied = onCopied,
             modifier = Modifier
