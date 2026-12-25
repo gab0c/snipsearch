@@ -29,6 +29,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.snipsearch.search.ProviderResult
 import com.snipsearch.search.SearchProviderConfig
 import com.snipsearch.search.SearchQueryBuilder
+import com.snipsearch.search.UploadFailureReason
 import com.snipsearch.storage.ProviderSelectionStore
 
 /** Owns the WebView, its security policy, and one explicit RAM-only query snapshot. */
@@ -55,7 +56,12 @@ internal class TextSearchSession(
     fun clearSession(onComplete: (Boolean) -> Unit = {}) { cookies.clearSession(onComplete); close(hideCookies = false) }
     var target by mutableStateOf<String?>(null); private set
     var isOpen by mutableStateOf(false); private set
-    var failed by mutableStateOf(false); private set
+    /** Why the results could not load, or null while they load or show. */
+    var failure by mutableStateOf<UploadFailureReason?>(null); private set
+    val failed: Boolean get() = failure != null
+    /** The engine this search uses, which [retry] keeps. */
+    private var engine: SearchProviderConfig? = null
+    val engineName: String get() = engine?.let { SearchEngine.of(it).label }.orEmpty()
     var loading by mutableStateOf(false); private set
     @Volatile private var authorized = false
     /** When the user last clicked an opaque result redirect; its resolved target may open once. */
@@ -103,7 +109,7 @@ internal class TextSearchSession(
                 }
             }, clearCache = { if (webView === web) web.clearCache(true) }, unblock = {
                 if (webView === web && isOpen && !failed) {
-                    if (!online()) fail() else try {
+                    if (!online()) fail(UploadFailureReason.OFFLINE) else try {
                         authorized = true
                         web.settings.blockNetworkLoads = false
                     } catch (_: RuntimeException) { fail() }
@@ -180,12 +186,14 @@ internal class TextSearchSession(
                     }
                 }
                 override fun onReceivedError(view: WebView?, request: WebResourceRequest?, error: WebResourceError?) {
-                    if (view === web && webView === web && request?.isForMainFrame == true && authorized) fail()
+                    if (view === web && webView === web && request?.isForMainFrame == true && authorized) {
+                        fail(UploadFailureReason.ofPageError(error?.errorCode ?: ERROR_UNKNOWN, online()))
+                    }
                 }
             }
         } catch (_: RuntimeException) {
             releaseWebView()
-            failed = true
+            failure = UploadFailureReason.WEBVIEW_UNAVAILABLE
             loading = false
         }
     }
@@ -201,19 +209,35 @@ internal class TextSearchSession(
             Toast.makeText(context, R.string.settings_query_rejected, Toast.LENGTH_SHORT).show()
             return
         }
+        start(url, provider, offline = { handOffOffline(url) })
+    }
+
+    /**
+     * Loads the same search again after a failure, only on a tap. A new WebView leaves the failed
+     * page out of the history. Offline, the sheet says so: only a browser button opens the browser.
+     */
+    fun retry() {
+        val url = target ?: return
+        val provider = engine ?: return
+        if (!failed) return
+        if (online()) releaseWebView()
+        start(url, provider, offline = { fail(UploadFailureReason.OFFLINE) })
+    }
+
+    private fun start(url: String, provider: SearchProviderConfig, offline: () -> Unit) {
         val policy = requireNotNull(ProviderTextNavigation.forProvider(provider.id))
         val ticket = ++submission
-        if (!online()) { handOffOffline(url); return }
+        if (!online()) { offline(); return }
         // Refresh before taking ownership: a changed policy revokes the old view.
         val policyReady = try { cookies.refreshPolicy(); true } catch (_: RuntimeException) { false }
         if (submission != ticket) return
         disposed = false
-        target = url; isOpen = true; failed = false; loading = true; redirectArmedAt = null; clearBangRedirectArm()
-        if (!online()) { handOffOffline(url); return }
+        target = url; engine = provider; isOpen = true; failure = null; loading = true; redirectArmedAt = null; clearBangRedirectArm()
+        if (!online()) { offline(); return }
         if (!policyReady || !policy.isEmbedded(Uri.parse(url))) { fail(); return }
         warm(policy)
         val web = webView ?: run {
-            if (!online()) handOffOffline(url) else fail()
+            if (!online()) offline() else fail()
             return
         }
         val grant = cookieSession ?: run { fail(); return }
@@ -223,7 +247,7 @@ internal class TextSearchSession(
         try {
             grant.authorize(origin, onDenied = { if (webView === web) fail() }) {
                 if (webView === web && isOpen && !failed) {
-                    if (!online()) handOffOffline(url) else try {
+                    if (!online()) offline() else try {
                         authorized = true
                         web.settings.blockNetworkLoads = false
                         if (isBang) {
@@ -250,6 +274,8 @@ internal class TextSearchSession(
 
     fun noteInteraction() { cookieSession?.noteInteraction() }
     fun canScrollPageUp(): Boolean = webView?.canScrollVertically(-1) == true
+
+    fun canGoBack(): Boolean = authorized && granted() && webView?.canGoBack() == true
 
     fun goBack(): Boolean {
         val web = webView ?: return false
@@ -297,7 +323,7 @@ internal class TextSearchSession(
         clearBangRedirectArm()
         target = null
         isOpen = false
-        failed = false
+        failure = null
         loading = false
         cookieSession?.revokeRequest()
         runCatching {
@@ -317,11 +343,11 @@ internal class TextSearchSession(
         if (!posted) { close(); onHandoff() }
     }
 
-    private fun fail() {
+    private fun fail(reason: UploadFailureReason = UploadFailureReason.LOAD_ERROR) {
         authorized = false
         redirectArmedAt = null
         clearBangRedirectArm()
-        failed = true
+        failure = reason
         loading = false
         cookieSession?.revokeRequest()
         val web = webView ?: return
@@ -353,7 +379,7 @@ internal class TextSearchSession(
     private fun close(hideCookies: Boolean) {
         if (disposed) return
         disposed = true
-        authorized = false; redirectArmedAt = null; clearBangRedirectArm(); target = null; isOpen = false; failed = false; loading = false
+        authorized = false; redirectArmedAt = null; clearBangRedirectArm(); target = null; isOpen = false; failure = null; loading = false
         try { if (hideCookies && cookieSession == null) cookies.onHide() }
         catch (_: RuntimeException) { }
         finally { releaseWebView() }
@@ -380,9 +406,10 @@ private fun hasNetwork(context: Context): Boolean {
     return session
 }
 
-@Composable internal fun TextSearchPane(session: TextSearchSession, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+/** Text results in the shared sheet. [onHandoff] ends the overlay once the search moves to the browser. */
+@Composable internal fun TextSearchPane(session: TextSearchSession, onHandoff: () -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val host = remember(session, context) { ResultsSheet(context, session, onDismiss) }
+    val host = remember(session, context) { ResultsSheet(context, session, onHandoff) }
     val colors = MaterialTheme.colorScheme
     ResultsSheetPane(host, colors.surface, modifier) {
         it.updateContent(colors.surface.toArgb(), colors.onSurface.toArgb(), colors.primary.toArgb())

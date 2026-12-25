@@ -1,6 +1,7 @@
 package com.snipsearch.ui.overlay
 
 import android.app.Activity
+import android.graphics.Insets
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
@@ -8,6 +9,7 @@ import android.os.Looper
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.webkit.WebView
 import android.widget.Button
 import com.snipsearch.R
@@ -17,8 +19,10 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 import org.robolectric.annotation.ConscryptMode
 import org.robolectric.annotation.LooperMode
+import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
@@ -38,10 +42,10 @@ class ResultsSheetTest {
         }
         override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
             // The JVM WebView provider has no native frame; supply it for real ViewGroup hit tests.
-            org.robolectric.util.ReflectionHelpers.setField(this, "mLeft", left)
-            org.robolectric.util.ReflectionHelpers.setField(this, "mTop", top)
-            org.robolectric.util.ReflectionHelpers.setField(this, "mRight", right)
-            org.robolectric.util.ReflectionHelpers.setField(this, "mBottom", bottom)
+            ReflectionHelpers.setField(this, "mLeft", left)
+            ReflectionHelpers.setField(this, "mTop", top)
+            ReflectionHelpers.setField(this, "mRight", right)
+            ReflectionHelpers.setField(this, "mBottom", bottom)
         }
         override fun canScrollVertically(direction: Int) = direction < 0 && above
         override fun loadUrl(url: String) { loads++; super.loadUrl(url) }
@@ -51,17 +55,20 @@ class ResultsSheetTest {
             return true
         }
     }
-    private class Fixture(webAvailable: Boolean = true, committed: Boolean = true) {
+    private class Fixture(webAvailable: Boolean = true, committed: Boolean = true, fontScale: Float = 1f) {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         val page = Page(activity)
-        val session = TextSearchSession(activity, cookies = immediateCookies(), online = { true }, createWebView = { if (webAvailable) page else error("Unavailable") })
+        val session = TextSearchSession(activity, cookies = immediateCookies(), online = { online }, createWebView = { created++; if (webAvailable) page else error("Unavailable") })
+        var online = true
+        var created = 0
         var dismissals = 0
         val sheet: ResultsSheet
         private var time = 1000L
         init {
             session.submit("hello")
             if (webAvailable && committed) shadowOf(page).webViewClient.onPageCommitVisible(page, session.target)
-            sheet = ResultsSheet(activity, session) { dismissals++ }
+            val config = android.content.res.Configuration(activity.resources.configuration).apply { this.fontScale = fontScale }
+            sheet = ResultsSheet(activity.createConfigurationContext(config), session) { dismissals++ }
             activity.setContentView(sheet, android.view.ViewGroup.LayoutParams(1000, 1000))
             shadowOf(Looper.getMainLooper()).idle()
             size(1000, 1000)
@@ -71,6 +78,18 @@ class ResultsSheetTest {
             sheet.layoutParams = sheet.layoutParams.apply { width = w; height = h }
             sheet.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY))
             sheet.layout(0, 0, w, h)
+        }
+        val header get() = (sheet.getChildAt(0) as ViewGroup).getChildAt(0) as ViewGroup
+        fun texts(text: Int) = arrayListOf<View>().also {
+            sheet.findViewsWithText(it, activity.getString(text), View.FIND_VIEWS_WITH_TEXT)
+        }.filter { it.isShown }
+        fun refresh() {
+            sheet.updateContent(0xff202124.toInt(), 0xffffffff.toInt(), 0xff9ccbff.toInt())
+            size(sheet.width, sheet.height)
+        }
+        fun fail(code: Int) {
+            shadowOf(page).webViewClient.onReceivedError(page, mainFrame, android.webkit.SyntheticWebError(code))
+            refresh()
         }
         fun touch(action: Int, y: Float, x: Float = 500f) {
             val event = MotionEvent.obtain(1000L, time, action, x, y, 0)
@@ -83,7 +102,7 @@ class ResultsSheetTest {
 
     private fun browserButton(sheet: ResultsSheet): Button {
         val views = arrayListOf<View>()
-        sheet.findViewsWithText(views, sheet.context.getString(R.string.overlay_open_browser), View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION)
+        sheet.findViewsWithText(views, sheet.context.getString(R.string.overlay_open_original_search), View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION)
         return views.single() as Button
     }
 
@@ -150,31 +169,99 @@ class ResultsSheetTest {
         assertEquals(1, f.dismissals)
     }
 
-    @Test fun systemBackConsumesHistoryOnlyWhenExpandedAndOnlyOnCommit() {
+    @Test fun backGoesThroughThePageThenTheResultsThenTheOverlayAtEitherSize() {
+        for (mode in ResultsPaneMode.entries) {
+            val f = Fixture()
+            val motion = OverlayMotion().apply { resultsSheet = f.sheet }
+            val back = OverlayBackGesture({ motion }) { f.dismissals++ }
+            f.sheet.settle(mode, animate = false)
+            val rest = f.sheet.sheetOffset
+            f.page.historyDepth = 2
+            back.onStarted()
+            back.onProgressed(.7f)
+            back.onCancelled()
+            assertEquals("an abandoned swipe goes nowhere", 2, f.page.historyDepth)
+            back.onStarted()
+            back.onProgressed(.7f)
+            // Only the page changes, so neither the overlay ducks nor the sheet moves.
+            assertEquals(1f, motion.emphasisTarget, 0f)
+            assertEquals(rest, f.sheet.sheetOffset, .01f)
+            back.onInvoked()
+            assertEquals(1, f.page.historyDepth)
+            back.onInvoked() // Three-button Back
+            assertEquals(0, f.page.historyDepth)
+            assertEquals(mode, f.sheet.mode)
+            assertTrue(f.session.isOpen)
+
+            back.onStarted()
+            back.onProgressed(1f)
+            assertEquals("the overlay stays, so it does not duck", 1f, motion.emphasisTarget, 0f)
+            assertTrue("the sheet sinks", f.sheet.sheetOffset > rest)
+            back.onCancelled()
+            f.idle()
+            assertEquals(rest, f.sheet.sheetOffset, .01f)
+            assertTrue(f.session.isOpen)
+
+            back.onStarted()
+            back.onProgressed(1f)
+            back.onInvoked()
+            f.idle()
+            assertFalse("the results closed", f.session.isOpen)
+            assertEquals("SnipSearch stays open", 0, f.dismissals)
+
+            motion.resultsSheet = null
+            back.onStarted()
+            back.onProgressed(1f)
+            assertEquals(OverlayMotion.MIN_EMPHASIS, motion.emphasisTarget, 1e-6f)
+            back.onInvoked()
+            assertEquals(1, f.dismissals)
+        }
+    }
+
+    @Test fun aBackSwipeNeverDoesMoreThanItsFeedbackShowed() {
         val f = Fixture()
         val motion = OverlayMotion().apply { resultsSheet = f.sheet }
         val back = OverlayBackGesture({ motion }) { f.dismissals++ }
-        f.page.historyDepth = 2
-        assertFalse(f.sheet.goBack())
+        // The results close under the swipe, as when a cookie clear ends them.
+        back.onStarted()
+        f.session.close()
+        motion.resultsSheet = null
+        back.onInvoked()
+        assertEquals(0, f.dismissals)
+
+        // The page gains history under a swipe that already showed the sheet closing.
+        val moved = Fixture()
+        motion.resultsSheet = moved.sheet
+        back.onStarted()
+        moved.page.historyDepth = 1
+        back.onInvoked()
+        moved.idle()
+        assertFalse(moved.session.isOpen)
+        assertEquals(1, moved.page.historyDepth)
+    }
+
+    @Test fun aSecondBackWhileTheSheetLeavesClosesTheOverlay() {
+        val f = Fixture()
+        val motion = OverlayMotion().apply { resultsSheet = f.sheet }
+        val back = OverlayBackGesture({ motion }) { f.dismissals++ }
+        org.robolectric.shadows.ShadowChoreographer.setPaused(true)
+        back.onInvoked()
+        // The page leaves with its sheet, and nothing on it reacts meanwhile.
+        assertTrue(f.session.isOpen)
         f.touch(MotionEvent.ACTION_DOWN, 800f)
         f.touch(MotionEvent.ACTION_UP, 800f)
-        f.idle()
-        back.onStarted()
-        back.onCancelled()
-        assertEquals(2, f.page.historyDepth)
-        back.onStarted()
-        back.onProgressed(.7f)
-        back.onInvoked()
-        assertFalse(motion.backActive)
-        assertEquals(1, f.page.historyDepth)
-        assertEquals(ResultsPaneMode.FULL, f.sheet.mode)
-        assertTrue(f.session.isOpen)
-        back.onInvoked() // Three-button Back
-        assertEquals(0, f.page.historyDepth)
+        assertTrue(f.page.touches.isEmpty())
         assertEquals(0, f.dismissals)
         back.onInvoked()
         assertEquals(1, f.dismissals)
         f.session.close()
+    }
+
+    @Test fun goingBackStopsASearchThatHasShownNothingAtOnce() {
+        val f = Fixture(committed = false)
+        assertTrue(f.sheet.goBack())
+        assertFalse(f.session.isOpen)
+        assertTrue(shadowOf(f.page).wasDestroyCalled())
     }
 
     @Test fun backArrowReturnsToTheSelectionWithoutDismissingTheAssistant() {
@@ -340,13 +427,13 @@ class ResultsSheetTest {
         assertEquals(0, f.dismissals)
     }
 
-    @Test fun reducedDownwardSwipeDismissesWholeSessionAndDestroysPage() {
+    @Test fun reducedDownwardSwipeReturnsToTheSelectionAndDestroysPage() {
         val f = Fixture()
         f.touch(MotionEvent.ACTION_DOWN, 750f)
         f.touch(MotionEvent.ACTION_MOVE, 850f)
         f.touch(MotionEvent.ACTION_UP, 900f)
         f.idle()
-        assertEquals(1, f.dismissals)
+        assertEquals(0, f.dismissals)
         assertFalse(f.session.isOpen)
         assertNull(f.session.target)
         assertNull(f.session.webView)
@@ -374,6 +461,52 @@ class ResultsSheetTest {
         scrolled.idle()
         assertEquals(ResultsPaneMode.FULL, scrolled.sheet.mode)
         assertEquals(listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP), scrolled.page.touches.map { it.first })
+    }
+
+    @Test
+    @Config(qualifiers = "w1000dp-h1000dp-mdpi")
+    fun swipesFromTheNavigationHandleMoveNeitherTheSheetNorThePage() {
+        val f = Fixture()
+        val strip = 100
+        // The window's own insets, which the view reads through getRootWindowInsets().
+        ReflectionHelpers.setField(
+            ReflectionHelpers.callInstanceMethod<Any>(f.sheet, "getViewRootImpl"), "mLastWindowInsets",
+            WindowInsets.Builder().setInsets(WindowInsets.Type.mandatorySystemGestures(), Insets.of(0, 0, 0, strip)).build(),
+        )
+        val stripTop = f.sheet.rootView.height - strip - IntArray(2).also(f.sheet::getLocationInWindow)[1]
+        for (mode in listOf(ResultsPaneMode.REDUCED, ResultsPaneMode.FULL)) {
+            f.sheet.settle(mode, animate = false)
+            val offset = f.sheet.sheetOffset
+            // A scrolled page keeps every swipe of its own at full size.
+            f.page.above = mode == ResultsPaneMode.FULL
+            for (end in listOf(MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_UP)) {
+                f.page.touches.clear()
+                f.touch(MotionEvent.ACTION_DOWN, stripTop + 50f)
+                f.touch(MotionEvent.ACTION_MOVE, stripTop - 100f)
+                f.touch(MotionEvent.ACTION_MOVE, stripTop - 200f)
+                assertEquals(offset, f.sheet.sheetOffset, .01f)
+                f.touch(end, stripTop - 200f)
+                f.idle()
+                assertEquals(offset, f.sheet.sheetOffset, .01f)
+                assertEquals(mode, f.sheet.mode)
+                assertEquals(listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_CANCEL), f.page.touches.map { it.first })
+            }
+        }
+        // Just above the strip the reduced sheet still follows the finger, and a tap on it still lands.
+        f.sheet.settle(ResultsPaneMode.REDUCED, animate = false)
+        f.touch(MotionEvent.ACTION_DOWN, stripTop - 10f)
+        f.touch(MotionEvent.ACTION_MOVE, stripTop - 110f)
+        assertEquals(300f, f.sheet.sheetOffset, .01f)
+        f.touch(MotionEvent.ACTION_CANCEL, stripTop - 110f)
+        f.idle()
+        f.page.touches.clear()
+        f.touch(MotionEvent.ACTION_DOWN, stripTop + 50f)
+        f.touch(MotionEvent.ACTION_UP, stripTop + 50f)
+        f.idle()
+        assertEquals(listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP), f.page.touches.map { it.first })
+        assertEquals(ResultsPaneMode.FULL, f.sheet.mode)
+        assertEquals(0, f.dismissals)
+        f.session.close()
     }
 
     @Test fun fullUpwardSwipeScrollsPageAndTabCanReduceRegardlessOfPageScroll() {
@@ -533,6 +666,165 @@ class ResultsSheetTest {
         f.touch(MotionEvent.ACTION_DOWN, 750f)
         f.touch(MotionEvent.ACTION_MOVE, 900f)
         f.touch(MotionEvent.ACTION_UP, 950f)
-        assertEquals(1, f.dismissals)
+        f.idle()
+        assertFalse(f.session.isOpen)
+        assertEquals(0, f.dismissals)
+    }
+
+    @Test fun sidewaysSwipesInTheReducedSheetBelongToThePage() {
+        val f = Fixture()
+        f.touch(MotionEvent.ACTION_DOWN, 800f, x = 800f)
+        f.touch(MotionEvent.ACTION_MOVE, 830f, x = 700f)
+        // Once the page has the gesture it keeps it, even if the finger then drifts down.
+        f.touch(MotionEvent.ACTION_MOVE, 980f, x = 500f)
+        f.touch(MotionEvent.ACTION_UP, 980f, x = 300f)
+        f.idle()
+        assertEquals(400f, f.sheet.sheetOffset, .01f)
+        assertEquals(ResultsPaneMode.REDUCED, f.sheet.mode)
+        assertTrue(f.session.isOpen)
+        assertEquals(
+            listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP),
+            f.page.touches.map { it.first },
+        )
+        // The grip still moves the sheet, however slanted the drag.
+        f.touch(MotionEvent.ACTION_DOWN, 405f, x = 500f)
+        f.touch(MotionEvent.ACTION_MOVE, 205f, x = 200f)
+        f.touch(MotionEvent.ACTION_UP, 205f, x = 200f)
+        f.idle()
+        assertEquals(ResultsPaneMode.FULL, f.sheet.mode)
+        f.session.close()
+    }
+
+    @Test fun aLoadingLineShowsUntilTheTextResultsHaveLoaded() {
+        val f = Fixture(committed = false)
+        fun lines() = views(f.sheet).filterIsInstance<android.widget.ProgressBar>().filter { it.isShown }
+        assertEquals(1, lines().size)
+        shadowOf(f.page).webViewClient.onPageFinished(f.page, f.session.target)
+        f.refresh()
+        assertTrue(lines().isEmpty())
+        f.session.close()
+    }
+
+    @Test fun aFailureNamesItsCauseAndOnlyOneMeansOffline() {
+        val messages = mapOf(
+            android.webkit.WebViewClient.ERROR_TIMEOUT to R.string.overlay_search_timeout,
+            android.webkit.WebViewClient.ERROR_HOST_LOOKUP to R.string.overlay_search_unreachable,
+            android.webkit.WebViewClient.ERROR_CONNECT to R.string.overlay_search_unreachable,
+            android.webkit.WebViewClient.ERROR_UNKNOWN to R.string.overlay_search_unavailable,
+        )
+        for ((code, message) in messages) {
+            val f = Fixture()
+            f.fail(code)
+            val text = f.activity.getString(message, "Google")
+            assertTrue(text, views(f.sheet).filterIsInstance<android.widget.TextView>().any { it.isShown && it.text.toString() == text })
+            f.session.close()
+        }
+        val offline = Fixture()
+        offline.online = false
+        offline.fail(android.webkit.WebViewClient.ERROR_TIMEOUT)
+        assertEquals(1, offline.texts(R.string.overlay_search_offline).size)
+        offline.session.close()
+    }
+
+    @Test fun retryRepeatsTheSameSearchOnlyOnATapAndNeverOpensTheBrowser() {
+        val f = Fixture()
+        val target = f.session.target
+        f.fail(android.webkit.WebViewClient.ERROR_CONNECT)
+        f.idle()
+        assertEquals("nothing is sent again by itself", 1, f.page.loads)
+        // Beside Retry: the original search in the browser, and the way back.
+        assertEquals(1, f.texts(R.string.overlay_open_original_search).size)
+        assertEquals(1, f.texts(R.string.overlay_back_to_selection).size)
+
+        f.online = false
+        f.texts(R.string.overlay_retry).single().performClick()
+        f.refresh()
+        assertEquals(1, f.texts(R.string.overlay_search_offline).size)
+        assertEquals(1, f.page.loads)
+        assertNull(shadowOf(f.activity).nextStartedActivity)
+
+        f.online = true
+        f.texts(R.string.overlay_retry).single().performClick()
+        assertEquals(target, f.session.target)
+        assertEquals(2, f.page.loads)
+        assertEquals("a fresh page has no failed one in its history", 2, f.created)
+        assertTrue(f.session.loading)
+        assertFalse(f.session.failed)
+        assertNull(shadowOf(f.activity).nextStartedActivity)
+        f.session.close()
+    }
+
+    @Test fun everyWayOutOfAFailureIsReachableInAShortReducedSheetAtDoubleTextSize() {
+        val f = Fixture(webAvailable = false, fontScale = 2f)
+        f.size(400, 420)
+        f.sheet.settle(ResultsPaneMode.REDUCED, animate = false)
+        f.refresh()
+        val last = f.texts(R.string.overlay_back_to_selection).single()
+        fun bottom() = IntArray(2).also(last::getLocationInWindow)[1] + last.height
+        val screen = IntArray(2).also(f.sheet::getLocationInWindow)[1] + f.sheet.height
+        assertTrue("the last button starts below the screen: ${bottom()} > $screen", bottom() > screen)
+        // Dragging up scrolls the message instead of moving the sheet, until the last button shows.
+        var drags = 0
+        while (bottom() > screen && drags++ < 20) {
+            f.touch(MotionEvent.ACTION_DOWN, 400f, x = 390f)
+            f.touch(MotionEvent.ACTION_MOVE, 370f, x = 390f)
+            f.touch(MotionEvent.ACTION_MOVE, 300f, x = 390f)
+            f.touch(MotionEvent.ACTION_UP, 300f, x = 390f)
+            f.idle()
+        }
+        assertTrue("${bottom()} <= $screen", bottom() <= screen)
+        assertEquals(ResultsPaneMode.REDUCED, f.sheet.mode)
+        assertTrue(last.performClick())
+        f.idle()
+        assertFalse(f.session.isOpen)
+    }
+
+    @Test fun aSheetTooShortToReadOpensExpandedAndResizingKeepsTheSamePage() {
+        val f = Fixture()
+        // Folding to a short window, or losing height to the keyboard, expands a reduced sheet once.
+        f.size(1000, 400)
+        f.idle()
+        assertEquals(ResultsPaneMode.FULL, f.sheet.mode)
+        assertEquals(0f, f.sheet.sheetOffset, .01f)
+        f.sheet.settle(ResultsPaneMode.REDUCED, animate = false)
+        f.size(1000, 390)
+        assertEquals("the user's own choice stays", ResultsPaneMode.REDUCED, f.sheet.mode)
+        f.size(800, 1100)
+        assertEquals(440f, f.sheet.sheetOffset, .01f)
+        assertEquals(1, f.page.loads)
+        assertSame(f.page, f.session.webView)
+
+        val short = ResultsSheet(f.activity, f.session) {}
+        f.activity.setContentView(short, ViewGroup.LayoutParams(1000, 400))
+        short.measure(View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(400, View.MeasureSpec.EXACTLY))
+        short.layout(0, 0, 1000, 400)
+        assertEquals("opens expanded", ResultsPaneMode.FULL, short.mode)
+        f.session.close()
+    }
+
+    @Test fun theDismissActionNamesAndTakesTheWayBack() {
+        val f = Fixture()
+        val info = android.view.accessibility.AccessibilityNodeInfo()
+        f.header.onInitializeAccessibilityNodeInfo(info)
+        val dismiss = info.actionList.single { it.id == android.view.accessibility.AccessibilityNodeInfo.ACTION_DISMISS }
+        assertEquals(f.activity.getString(R.string.overlay_back_to_selection), dismiss.label)
+        assertTrue(f.header.performAccessibilityAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_DISMISS, null))
+        f.idle()
+        assertFalse(f.session.isOpen)
+        assertEquals(0, f.dismissals)
+    }
+
+    private fun views(view: View): List<View> = listOf(view) +
+        if (view is ViewGroup) (0 until view.childCount).flatMap { views(view.getChildAt(it)) } else emptyList()
+
+    private companion object {
+        val mainFrame = object : android.webkit.WebResourceRequest {
+            override fun getUrl() = android.net.Uri.parse("https://www.google.com/search?q=hello")
+            override fun isForMainFrame() = true
+            override fun isRedirect() = false
+            override fun hasGesture() = false
+            override fun getMethod() = "GET"
+            override fun getRequestHeaders() = emptyMap<String, String>()
+        }
     }
 }

@@ -474,7 +474,8 @@ class WebViewFormUploadBridgeTest {
             val w = requireNotNull(web)
             val blobUrl = extractBlobUrl(shadowOf(w).lastLoadDataWithBaseURL!!.data)
             errorBridge.handleReceivedError(request(endpoint, method = "POST", mainFrame = true), WebViewClient.ERROR_HOST_LOOKUP)
-            assertEquals(UploadBridgeState.Failed(UploadFailureReason.OFFLINE), errorBridge.state)
+            // The network is up, so an unreachable server must not read as being offline.
+            assertEquals(UploadBridgeState.Failed(UploadFailureReason.UNREACHABLE), errorBridge.state)
             assertTrue(w.settings.blockNetworkLoads)
             assertFalse(errorBridge.hasActiveBlob())
             assertEquals(403, shadowOf(w).webViewClient.shouldInterceptRequest(w, request(blobUrl, method = "GET", mainFrame = false))?.statusCode)
