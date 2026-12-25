@@ -56,7 +56,8 @@ class EntityAndQrDetectorTest {
 
     @Test
     fun findsDistinctStreetAddressesFlightsAndValidCalendarDrafts() {
-        val text = "123 Main St, 221B Baker Street; AC 123 BA249 ZZ123; 2028-02-29 at 9:30 pm, 2027-02-29, 25:75"
+        val text = "Order #1234 is on the way. 2 items are on the way. 3 hr drive. " +
+            "123 Main St and 221B Baker Street; AC 123 BA249 ZZ123; 2028-02-29 at 9:30 pm, 2027-02-29, 25:75"
         assertEquals(listOf(
             DetectedEntity(EntityKind.ADDRESS, "123 Main St"),
             DetectedEntity(EntityKind.ADDRESS, "221B Baker Street"),

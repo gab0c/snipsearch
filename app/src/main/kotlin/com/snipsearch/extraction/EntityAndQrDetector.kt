@@ -21,8 +21,10 @@ object EntityAndQrDetector {
     private val domain = Regex(
         """(?i)(?<![\w.@:/+-])(?:[a-z0-9][a-z0-9-]{0,62}\.){1,8}(?:com|org|net|edu|gov|io|dev|app|info|biz|co|uk|ca|au|nz|de|fr|it|es|nl|jp|in|us|ch|me)(?![\w@-]|\.\w|:\S)(?:[/?#][^\s<>"']*)?""",
     )
+    // Street names start with capitals or digits. Shipping updates like “2 items are on the
+    // way” and durations like “3 hr drive” otherwise look like destinations.
     private val address = Regex(
-        """(?i)\b\d{1,6}[a-z]? +(?:[\p{L}\d.'’-]+ +){1,6}(?:street|st|road|rd|avenue|ave|boulevard|blvd|drive|dr|lane|ln|way|parkway|pkwy|place|pl|court|ct|terrace|trail|highway|hwy|square|circle|crescent|cres)\b(?: +(?:north|south|east|west|[ns][ew]|[nsew])\b)?""",
+        """(?i)\b\d{1,6}[a-z]? +(?:(?-i:[\p{Lu}\d])[\p{L}\d.'’-]* +){1,6}?(?:street|st|road|rd|avenue|ave|boulevard|blvd|drive|dr|lane|ln|way|parkway|pkwy|place|pl|court|ct|terrace|trail|highway|hwy|square|circle|crescent|cres)\b(?: +(?:north|south|east|west|[ns][ew]|[nsew])\b)?""",
     )
     // A carrier allowlist keeps ordinary initials, SKUs and state + ZIP pairs out.
     private val flight = Regex("""\b(?:AA|AC|AF|AI|AS|BA|B6|CX|DL|EK|EY|F9|IB|JL|KL|LH|NH|QF|QR|SQ|TK|UA|VS|WN|WS) ?\d{1,4}\b""")
@@ -61,7 +63,9 @@ object EntityAndQrDetector {
         email.findAll(text).forEach { add(it.range, EntityKind.EMAIL, it.value) }
         domain.findAll(text).forEach { match ->
             val value = trimLinkPunctuation(match.value)
-            if (webUrl(value) != null) add(match.range, EntityKind.URL, value)
+            if (webUrl(value) != null) {
+                add(match.range.first until (match.range.first + value.length), EntityKind.URL, value)
+            }
         }
         code.findAll(text).forEach { match ->
             val kind = if (match.groupValues[1].startsWith("tracking", ignoreCase = true)) {
