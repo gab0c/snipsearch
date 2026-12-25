@@ -65,6 +65,8 @@ def badging(name="com.snipsearch", version_code="1", version_name="1.0.0-rc.1"):
 def print_certs(*digests, labels=None, verbose=False):
     """`apksigner verify --print-certs` output with one certificate block per digest.
 
+    The SHA-1 and MD5 values only have the right length; the check must ignore them.
+
     The labels default to build tools 36's "Signer #1", "Signer #2"... Build tools 37 label a block
     after the newest scheme that verified, such as "V3.0 Signer:" for the release APKs (v2 and v3).
     """
@@ -77,8 +79,8 @@ def print_certs(*digests, labels=None, verbose=False):
         lines += [
             f"{label} certificate DN: CN=SnipSearch",
             f"{label} certificate SHA-256 digest: {digest}",
-            f"{label} certificate SHA-1 digest: {hashlib.sha1(digest.encode()).hexdigest()}",
-            f"{label} certificate MD5 digest: {hashlib.md5(digest.encode()).hexdigest()}",
+            f"{label} certificate SHA-1 digest: {digest[:40]}",
+            f"{label} certificate MD5 digest: {digest[:32]}",
         ]
         if verbose:
             lines += [f"{label} key algorithm: RSA", f"{label} public key SHA-256 digest: {OTHER_CERT}"]
@@ -293,7 +295,7 @@ class FingerprintTest(unittest.TestCase):
         self.assertIn("Before the first release", str(caught.exception))
 
     def test_rejects_values_that_are_not_sha256_fingerprints(self):
-        sha1 = hashlib.sha1(b"certificate").hexdigest()
+        sha1 = CERT[:40]
         for value, detail in [
             (f"`{keytool_form(sha1)}`", "got 40 hex digits"),  # keytool's SHA1: line
             (f"`{keytool_form(CERT)[:-3]}`", "got 62 hex digits"),
