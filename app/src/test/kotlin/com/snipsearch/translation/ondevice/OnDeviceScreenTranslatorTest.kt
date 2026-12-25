@@ -182,6 +182,21 @@ class OnDeviceScreenTranslatorTest {
     }
 
     @Test
+    fun browserAddressesDoNotOfferPacksOrInfluenceNearbyLabels() {
+        val (translator, _) = translator()
+        val blocks = listOf("ja.wikipedia.org/wiki/富士山", "https://ja.wikipedia.org", "Menu", "富士山は日本の山です")
+        translator.translate("auto", "en", *blocks.toTypedArray())
+        assertEquals(TranslationResult.Success(blocks, mapOf("ja" to 1), setOf("ja")), results.removeLast())
+
+        translator.translate("auto", "en", "www.books.com.tw", "Menu", "這個網頁無法開啟")
+        assertEquals(setOf("zh-TW"), (results.removeLast() as TranslationResult.Success).missing)
+        translator.translate("auto", "en", "www.aftonbladet.se", "Sidan är inte tillgänglig")
+        assertEquals(setOf("sv"), (results.removeLast() as TranslationResult.Success).missing)
+        translator.translate("auto", "en", "ja.wikipedia.org", "See on väga ilus ja hea")
+        assertEquals(setOf("et"), (results.removeLast() as TranslationResult.Success).missing)
+    }
+
+    @Test
     fun missingOnlyReportsCataloguedDownloadableLanguages() {
         assertFalse("ga" in PackCatalog.languages)
         translator("de-en").first.translate("auto", "en", "Tá sé go maith")

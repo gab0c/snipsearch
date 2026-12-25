@@ -211,6 +211,11 @@ internal class OnDeviceScreenTranslator(
         val target = language(request.target)
         val texts = request.texts
         val detect = request.source == "auto"
+        // A browser address like ja.wikipedia.org gives "ja" a vote for Estonian.
+        // Ignore standalone links in Detect, preserving the original text and block positions.
+        val detectionTexts = if (!detect) texts else texts.map { text ->
+            if (WEB_ADDRESS.matches(text.trim())) "" else text
+        }
         val sources: List<String?> = if (detect) {
             // The target is a candidate too, so its blocks are recognized and left alone even with only packs into it.
             val available = packs.pairs.map { it.substringBefore('-') }.toSet() + "en" + target
@@ -223,7 +228,7 @@ internal class OnDeviceScreenTranslator(
                     else -> true
                 }
             }
-            SourceLanguageGuess.guessEach(texts, candidates, installed = available - "en" - target)
+            SourceLanguageGuess.guessEach(detectionTexts, candidates, installed = available - "en" - target)
         } else {
             List(texts.size) { language(request.source) }
         }
@@ -232,7 +237,7 @@ internal class OnDeviceScreenTranslator(
         val foreign = texts.indices.filter { sources[it] != null && sources[it] != target && sources[it] != SourceLanguageGuess.UNKNOWN }
             .groupBy { requireNotNull(sources[it]) }.entries.sortedByDescending { it.value.size }
         val missing = linkedSetOf<String>()
-        val unknown = sources.indices.any { sources[it] == SourceLanguageGuess.UNKNOWN || sources[it] == null && texts[it].any(Char::isLetter) }
+        val unknown = sources.indices.any { sources[it] == SourceLanguageGuess.UNKNOWN || sources[it] == null && detectionTexts[it].any(Char::isLetter) }
         val started = SystemClock.elapsedRealtime()
         val joiner = if (target in NO_SPACES) "" else " "
         val out = texts.toMutableList()
@@ -291,6 +296,10 @@ internal class OnDeviceScreenTranslator(
 
     companion object {
         private const val TAG = "SnipTranslate"
+        // Browsers omit the scheme. Include country domains beyond the link chip's suffix list.
+        private val WEB_ADDRESS = Regex(
+            """(?i)(?:https?://)?(?:[a-z0-9][a-z0-9-]{0,62}\.){1,127}[a-z]{2,63}(?::[0-9]{1,5})?(?:[/?#]\S*)?""",
+        )
         private val NO_SPACES = setOf("ja", "zh", "zh_hant", "th", "lo", "km", "my")
 
         /**

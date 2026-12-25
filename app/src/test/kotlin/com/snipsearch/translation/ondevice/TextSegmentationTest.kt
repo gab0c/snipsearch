@@ -237,6 +237,8 @@ class TextSegmentationTest {
         assertEquals(listOf("ru", "uk", "bg", "ru"), SourceLanguageGuess.guessEach(texts, all))
         val labels = listOf("У вас нет доступа", "Скидки до 50%", "Да", "При входе", "До завтра", "Настройки")
         assertEquals(labels.map { "ru" }, SourceLanguageGuess.guessEach(labels, all, installed = setOf("ru")))
+        val sparse = listOf("1 час назад", "Новости для вас")
+        assertEquals(listOf("ru", "ru"), SourceLanguageGuess.guessEach(sparse, all, installed = setOf("ru")))
         for ((language, label) in listOf("uk" to "Новини для вас", "bg" to "Избрано за вас")) {
             assertEquals(label, language, SourceLanguageGuess.guessEach(listOf(label), all, installed = setOf(language)).single())
         }
