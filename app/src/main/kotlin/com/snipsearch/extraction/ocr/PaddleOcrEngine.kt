@@ -42,7 +42,7 @@ internal class PaddleOcrEngine private constructor(
     private val recScratches: Array<DirectFloatScratch>,
     private val recRefineScratches: Array<WordBoundsScratch>,
     private val recExecutor: ExecutorService,
-    private val readers: Map<ScriptReader, LazyRecognizer> = emptyMap(),
+    private val readers: Map<ScriptReader, LazyRecognizer<OrtSession>> = emptyMap(),
 ) : OcrEngine {
     override fun recognize(
         argb: IntBuffer,
@@ -122,6 +122,8 @@ internal class PaddleOcrEngine private constructor(
         if (readers.isNotEmpty() && !isCancelled()) {
             val reread = rereadScripts(recBundle, pixels, regions, scaleX, scaleY, results, scripts, isCancelled)
             if (!isCancelled()) rereadCyrillic(pixels, regions, scaleX, scaleY, results, reread, isCancelled)
+            // Each takes 75 MB or more. The next scan is most likely of the same screen or language.
+            readers.values.forEach { it.releaseUnlessUsed() }
         }
         return if (isCancelled()) emptyList() else RightToLeftLine.normalizePersian(results.filterNotNull())
     }
@@ -265,7 +267,7 @@ internal class PaddleOcrEngine private constructor(
     /** Opens [recognizer] if needed and logs what [read] kept. A failure leaves the lines as they are. */
     private fun reread(
         script: ScriptReader,
-        recognizer: LazyRecognizer,
+        recognizer: LazyRecognizer<OrtSession>,
         candidates: Int,
         total: Int,
         read: (OpenedRecognizer<OrtSession>) -> Int,
@@ -597,7 +599,7 @@ internal class PaddleOcrEngine private constructor(
             recBundleFuture = recBundleFuture,
             detector = detector,
             scrubScratches = {
-                readers.values.forEach(LazyRecognizer::close)
+                readers.values.forEach { it.close() }
                 detRegionScratch.scrub()
                 detScratch.scrub()
                 recScratches.forEach { it.scrub() }
@@ -611,20 +613,33 @@ internal class PaddleOcrEngine private constructor(
         val decoder: CtcBeamDecoder,
     )
 
-    /** A recognizer opened on first use and closed with the engine. Used only from the engine's worker. */
-    internal class LazyRecognizer(private val open: () -> OpenedRecognizer<OrtSession>) : Closeable {
-        private var opened: OpenedRecognizer<OrtSession>? = null
+    /** A recognizer opened when a scan needs it, kept while each scan does, and closed with the engine. */
+    internal class LazyRecognizer<S : AutoCloseable>(private val open: () -> OpenedRecognizer<S>) : Closeable {
+        private var opened: OpenedRecognizer<S>? = null
+        private var used = false
         private var closed = false
 
         @Synchronized
-        fun get(): OpenedRecognizer<OrtSession>? {
+        fun get(): OpenedRecognizer<S>? {
             if (closed) return null
+            used = true
             return opened ?: open().also { opened = it }
+        }
+
+        /** Ends a scan: closes the recognizer if the scan didn't use it. */
+        @Synchronized
+        fun releaseUnlessUsed() {
+            if (!used) release()
+            used = false
         }
 
         @Synchronized
         override fun close() {
             closed = true
+            release()
+        }
+
+        private fun release() {
             opened?.let { runCatching { it.session.close() } }
             opened = null
         }

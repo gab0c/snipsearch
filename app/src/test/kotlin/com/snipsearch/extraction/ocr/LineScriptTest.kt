@@ -67,6 +67,7 @@ class LineScriptTest {
     @Test
     fun aReadingCountsOnlyWithLettersOfItsScript() {
         assertTrue(LineScript.accept(ScriptReader.JAPANESE, "ひらがなと漢字"))
+        assertTrue(LineScript.accept(ScriptReader.JAPANESE, "友達を追加"))
         assertTrue(LineScript.accept(ScriptReader.THAI, "Bangkok (กรุงเทพฯ) is the capital"))
         assertTrue(LineScript.accept(ScriptReader.DEVANAGARI, "है"))
         assertFalse(LineScript.accept(ScriptReader.THAI, "dat ten la"))

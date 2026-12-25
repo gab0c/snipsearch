@@ -5,6 +5,7 @@ import android.os.ParcelFileDescriptor
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -515,5 +516,26 @@ class PaddleOcrEngineLifecycleTest {
             throw AssertionError("Expected ${T::class.java.simpleName}, got ${t::class.java.simpleName}", t)
         }
         throw AssertionError("Expected ${T::class.java.simpleName} to be thrown")
+    }
+
+    @Test
+    fun aScriptRecognizerStaysOpenOnlyWhileScansUseIt() {
+        var opened = 0
+        var closed = 0
+        val recognizer = PaddleOcrEngine.LazyRecognizer {
+            opened++
+            PaddleOcrEngine.OpenedRecognizer(AutoCloseable { closed++ }, CtcBeamDecoder(listOf("a")))
+        }
+        repeat(2) {
+            recognizer.get()
+            recognizer.releaseUnlessUsed()
+        }
+        assertEquals(1 to 0, opened to closed)
+        recognizer.releaseUnlessUsed()
+        assertEquals(1 to 1, opened to closed)
+        recognizer.get()
+        recognizer.close()
+        assertEquals(2 to 2, opened to closed)
+        assertNull(recognizer.get())
     }
 }
