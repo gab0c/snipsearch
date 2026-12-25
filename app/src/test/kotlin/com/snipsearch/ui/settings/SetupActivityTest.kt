@@ -14,6 +14,8 @@ import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.semantics.getOrNull
 import com.snipsearch.R
 import com.snipsearch.storage.SetupStore
+import com.snipsearch.runLastComposeFrame
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -31,6 +33,8 @@ import java.time.Duration
 @ConscryptMode(ConscryptMode.Mode.OFF)
 @LooperMode(LooperMode.Mode.PAUSED)
 class SetupActivityTest {
+    @After fun finishCompose() { runLastComposeFrame() }
+
     /**
      * Compose's frame clock is process-wide and stalls after earlier Robolectric sandboxes, so a
      * mounted screen may not recompose or animate in the full suite. Each slide is read from a

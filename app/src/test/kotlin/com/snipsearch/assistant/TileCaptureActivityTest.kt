@@ -3,6 +3,7 @@ package com.snipsearch.assistant
 import android.os.Looper
 import android.view.ViewGroup
 import android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+import com.snipsearch.runLastComposeFrame
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -37,6 +38,7 @@ class TileCaptureActivityTest {
     @After
     fun restore() {
         TileCaptureActivity.showOverlay = original
+        runLastComposeFrame()
     }
 
     @Test
@@ -127,7 +129,6 @@ class TileCaptureActivityTest {
         assertTrue(activity.findViewById<ViewGroup>(android.R.id.content).childCount > 0)
         idle(TileCaptureGate.FOCUS_TIMEOUT_MS)
         assertEquals(1, shows)
-        // A composition left running holds up Compose's frame clock for the tests after this one.
         controller.pause().stop().destroy()
     }
 

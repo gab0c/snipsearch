@@ -23,6 +23,8 @@ import com.snipsearch.search.PrivacyPreferences
 import com.snipsearch.storage.ProviderSelectionStore
 import com.snipsearch.storage.SetupStore
 import com.snipsearch.storage.TranslationStore
+import com.snipsearch.runLastComposeFrame
+import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -40,6 +42,8 @@ import java.time.Duration
 @ConscryptMode(ConscryptMode.Mode.OFF)
 @LooperMode(LooperMode.Mode.PAUSED)
 class SettingsActivityTest {
+    @After fun finishCompose() { runLastComposeFrame() }
+
     @Test fun setupLaunchesVoiceSettingsAndFailuresFallBackSafely() {
         val actions = mutableListOf<String?>()
         assertTrue(launchSettings { actions += it.action })

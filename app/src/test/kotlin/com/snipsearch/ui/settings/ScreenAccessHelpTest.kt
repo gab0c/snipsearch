@@ -14,6 +14,8 @@ import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.semantics.getOrNull
 import com.snipsearch.R
 import com.snipsearch.ui.theme.SnipTheme
+import com.snipsearch.runLastComposeFrame
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -30,6 +32,8 @@ import java.time.Duration
 @ConscryptMode(ConscryptMode.Mode.OFF)
 @LooperMode(LooperMode.Mode.PAUSED)
 class ScreenAccessHelpTest {
+    @After fun finishCompose() { runLastComposeFrame() }
+
     /** Tap handling on the card once merged it into one node, hiding the heading and the text from TalkBack. */
     @Test fun headingTextPictureAndActionsAreSeparateAccessibleNodes() {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()

@@ -16,6 +16,7 @@ import androidx.compose.ui.semantics.getOrNull
 import com.snipsearch.R
 import com.snipsearch.search.CookieSessionManager
 import com.snipsearch.search.PrivacyPreferences
+import com.snipsearch.runLastComposeFrame
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -50,7 +51,10 @@ class PrivacySettingsActivityTest {
         PrivacySettingsActivity.cookieSessions = { manager }
     }
 
-    @After fun restore() { PrivacySettingsActivity.cookieSessions = CookieSessionManager::get }
+    @After fun restore() {
+        PrivacySettingsActivity.cookieSessions = CookieSessionManager::get
+        runLastComposeFrame()
+    }
 
     /**
      * Compose's frame clock is process-wide and stalls after earlier Robolectric sandboxes, so a
