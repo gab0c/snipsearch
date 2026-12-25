@@ -116,7 +116,7 @@ Keep the Pixel display awake (`interactiveVerified=True`) while timed trials exe
 
 ### Try on-device translation
 
-Open SnipSearch's Settings, then **On-device translation**, and download a language. Every build type offers the same catalog; packs live in the app's no-backup storage, so reinstalling over an existing build keeps them, and uninstalling deletes them. With at least one language, the translation bar's provider menu offers **On device** next to Google Translate. The overlay starts with the provider used last, otherwise On device when its packs offer the saved target language. It logs one timing line per submission under the `SnipTranslate` tag, with sentence and block counts but no text; downloads log under `SnipPacks`.
+Open SnipSearch's Settings, then **On-device translation**, and download a language, or translate a screen **On device** and tap **Download** in the language bar. Every build type offers the same catalog; packs live in the app's no-backup storage, so reinstalling over an existing build keeps them, and uninstalling deletes them. The overlay starts with the provider used last, otherwise On device when its packs offer the saved target language, or when no language is downloaded yet. It logs one timing line per submission under the `SnipTranslate` tag, with sentence and block counts but no text; downloads log under `SnipPacks`.
 
 When Mozilla ships new models, regenerate the catalog and review the diff:
 

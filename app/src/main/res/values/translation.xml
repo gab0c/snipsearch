@@ -43,7 +43,12 @@
     <string name="packs_failed_mismatch">The downloaded files didn\'t match. Nothing was installed.</string>
     <string name="translate_downloads">Download languages for offline translation</string>
     <string name="translate_use_local">Translate on device</string>
-    <string name="translate_missing">%1$s needs a download. View language</string>
+    <string name="translate_needs_download">Download to translate this screen on your phone:</string>
+    <string name="translate_download_source">From Mozilla\'s servers, or SnipSearch\'s GitHub page if those fail. The text on your screen isn\'t sent.</string>
+    <plurals name="translate_more_downloads">
+        <item quantity="one">%1$d more language</item>
+        <item quantity="other">%1$d more languages</item>
+    </plurals>
     <string name="translate_already">Already in %1$s</string>
     <string name="translate_unchanged">No text changed. Try choosing the source language.</string>
     <string name="translate_unknown">Couldn’t identify the language of some text.</string>

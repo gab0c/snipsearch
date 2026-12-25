@@ -29,9 +29,9 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Translation on the phone with Firefox Translations models, offered once a language is downloaded in
- * Settings (see `translation.packs`). Screen text never leaves the process and nothing about it is
- * written to storage.
+ * Translation on the phone with Firefox Translations models. Languages download only after a tap on
+ * Download, in Settings or in the language bar (see `translation.packs`). Screen text never leaves the
+ * process and nothing about it is written to storage.
  */
 internal object OnDeviceTranslation {
     const val PROVIDER_ID = "on-device"
@@ -42,8 +42,8 @@ internal object OnDeviceTranslation {
     @Volatile
     private var shared: Shared? = null
 
-    /** The on-device provider, offering the languages its packs cover, or null when none is installed. */
-    fun provider(context: Context): TranslationProvider? = provider(setup(context).models)
+    /** The on-device provider, offering the languages its packs cover, or every downloadable one when none is installed. */
+    fun provider(context: Context): TranslationProvider = provider(setup(context).models)
 
     /** Language downloads, shared by every screen in the process. */
     fun downloads(context: Context): PackDownloads = setup(context).downloads
@@ -75,9 +75,8 @@ internal object OnDeviceTranslation {
         }
     }
 
-    internal fun provider(models: OnDeviceModels): TranslationProvider? {
-        val pairs = models.packs.pairs
-        if (pairs.isEmpty()) return null
+    internal fun provider(models: OnDeviceModels): TranslationProvider {
+        val pairs = models.packs.pairs.ifEmpty { PackCatalog.directions.map { it.pair }.toSet() }
         val targets = pairs.map { it.substringAfter('-') }.toSet()
         val sources = pairs.map { it.substringBefore('-') }.toSet() + if (targets.any { it != "en" }) setOf("en") else emptySet()
         fun offered(codes: Set<String>) = TRANSLATION_LANGUAGES.filter { OnDeviceScreenTranslator.language(it) in codes }
@@ -215,25 +214,23 @@ internal class OnDeviceScreenTranslator(
         val sources: List<String?> = if (detect) {
             // The target is a candidate too, so its blocks are recognized and left alone even with only packs into it.
             val available = packs.pairs.map { it.substringBefore('-') }.toSet() + "en" + target
-            // Include uninstalled languages so the overlay can explain skipped blocks. Where
-            // Cyrillic alone cannot distinguish languages, prefer an available reader.
-            val cyrillic = setOf("ru", "uk", "bg")
+            // Include uninstalled languages so the overlay can offer their download.
             val chinese = setOf("zh", "zh_hant")
             val catalogued = PackCatalog.languages.keys + "en"
             val candidates = TRANSLATION_LANGUAGES.map(::language).filter {
                 it in catalogued && when (it) {
-                    in cyrillic -> it in available || available.none(cyrillic::contains)
                     in chinese -> it in available || available.none(chinese::contains)
                     else -> true
                 }
             }
-            SourceLanguageGuess.guessEach(texts, candidates)
+            SourceLanguageGuess.guessEach(texts, candidates, installed = available - "en" - target)
         } else {
             List(texts.size) { language(request.source) }
         }
         fun tag(code: String) = TRANSLATION_LANGUAGES.first { language(it) == code }
+        // The language with the most blocks first, so its download is offered first.
         val foreign = texts.indices.filter { sources[it] != null && sources[it] != target && sources[it] != SourceLanguageGuess.UNKNOWN }
-            .groupBy { requireNotNull(sources[it]) }
+            .groupBy { requireNotNull(sources[it]) }.entries.sortedByDescending { it.value.size }
         val missing = linkedSetOf<String>()
         val unknown = sources.indices.any { sources[it] == SourceLanguageGuess.UNKNOWN || sources[it] == null && texts[it].any(Char::isLetter) }
         val started = SystemClock.elapsedRealtime()
@@ -244,8 +241,8 @@ internal class OnDeviceScreenTranslator(
         languages@ for ((source, indices) in foreign) {
             val route = route(source, target)
             if (route == null) {
-                val absent = if (source != "en" && "$source-en" !in packs.pairs) source else target
-                missing += tag(absent)
+                if (source != "en" && "$source-en" !in packs.pairs) missing += tag(source)
+                if (target != "en" && "en-$target" !in packs.pairs) missing += tag(target)
                 continue
             }
             val blocks = indices.map { SentenceSplitter.split(texts[it], source) }

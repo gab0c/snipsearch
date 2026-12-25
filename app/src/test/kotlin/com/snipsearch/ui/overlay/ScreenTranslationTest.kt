@@ -9,6 +9,7 @@ import com.snipsearch.search.TranslationProvider
 import com.snipsearch.search.TranslationRequest
 import com.snipsearch.search.TranslationResult
 import com.snipsearch.storage.TranslationStore
+import com.snipsearch.translation.packs.PackState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -108,6 +109,27 @@ class ScreenTranslationTest {
         assertTrue(fakes[0].closed)
         assertNull(controller.message)
         assertEquals("de", fakes[1].requests.single().target)
+    }
+
+    @Test fun aFinishedDownloadTranslatesTheSameScreenOnceNothingElseIsComing() {
+        val downloading = PackState.Downloading(1, 2)
+        assertFalse(readyToTranslate(listOf(PackState.Available)))
+        assertFalse(readyToTranslate(listOf(downloading)))
+        assertFalse(readyToTranslate(listOf(PackState.Installed, downloading)))
+        assertFalse(readyToTranslate(listOf(PackState.Installed, PackState.Queued)))
+        assertFalse(readyToTranslate(listOf(PackState.Failed(PackState.Reason.Network))))
+        assertTrue(readyToTranslate(listOf(PackState.Installed)))
+        assertTrue(readyToTranslate(listOf(PackState.Installed, PackState.Available)))
+
+        val fakes = mutableListOf<Fake>()
+        val controller = ScreenTranslation(context, scope, listOf(provider(remote = false, fakes))) { false }
+        controller.open(blocks)
+        val fake = fakes.single()
+        fake.callback!!(TranslationResult.Success(listOf("Travel notes"), mapOf("en" to 1), missing = setOf("ja")))
+        assertEquals(setOf("ja"), controller.success!!.missing)
+        controller.submit()
+        assertEquals(2, fake.requests.size)
+        assertEquals(fake.requests[0], fake.requests[1])
     }
 
     @Test fun theBarStaysWhereItIsDraggedUntilTheTranslationCloses() {

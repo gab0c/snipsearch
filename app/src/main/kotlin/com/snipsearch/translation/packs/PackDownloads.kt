@@ -9,7 +9,7 @@ import java.net.UnknownHostException
 import java.util.concurrent.CancellationException
 import java.util.concurrent.Executor
 
-/** What Settings shows for one language. */
+/** What Settings and the language bar show for one language. */
 internal sealed interface PackState {
     data object Available : PackState
     data object Queued : PackState
@@ -22,8 +22,8 @@ internal sealed interface PackState {
 
 /**
  * Downloads and deletes languages, one download at a time, for every screen in the process. Downloads start
- * only when the user taps Download in Settings and keep running while the app process lives; a download
- * that stops partway leaves nothing installed. [changed] runs on the thread [deliver] posts to whenever a
+ * only when the user taps Download, in Settings or in the language bar, and keep running while the app
+ * process lives; a download that stops partway leaves nothing installed. [changed] runs on the thread [deliver] posts to whenever a
  * state changes, and [installedChanged] after a language is installed or deleted.
  */
 internal class PackDownloads(
