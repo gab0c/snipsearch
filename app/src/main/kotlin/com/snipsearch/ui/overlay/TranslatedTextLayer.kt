@@ -63,7 +63,7 @@ internal fun translationBlocks(lines: List<OcrLine>, ink: (PixelRegion) -> RowIn
             } else {
                 2 * here.height
             }
-            if (next != null && maxOf(next.left - here.right, here.left - next.right) < limit) continue
+            if (next != null && emptySpace(here, next, words) < limit) continue
             val text = line.text.substring(words[start].characters.first, words[i].characters.last + 1).trim()
             val bounds = words.subList(start, i + 1).map { it.bounds }.reduce(::union)
             val firstWidth = words[start].bounds.width
@@ -90,6 +90,22 @@ internal fun translationBlocks(lines: List<OcrLine>, ink: (PixelRegion) -> RowIn
         val boxes = rows.map { it.bounds }
         TranslationBlock(joinRows(rows.map { it.text }), boxes.reduce(::union), boxes, rows.map { it.text })
     }
+}
+
+/**
+ * The widest empty stretch between two neighbors in reading order. In a right-to-left line, the other words of a
+ * Latin name can stand between them.
+ */
+private fun emptySpace(a: PixelRegion, b: PixelRegion, words: List<OcrWord>): Int {
+    var edge = minOf(a.right, b.right)
+    val end = maxOf(a.left, b.left)
+    var widest = 0
+    for (word in words.map { it.bounds }.sortedBy { it.left }) {
+        if (word.right <= edge || word.left >= end) continue
+        widest = maxOf(widest, word.left - edge)
+        edge = word.right
+    }
+    return maxOf(widest, end - edge)
 }
 
 /** Japanese, Chinese and Thai wrap inside a sentence without a space, other scripts at one. */
@@ -134,13 +150,16 @@ private fun canWrap(paragraph: List<Row>, row: Row): Boolean {
     }
     // A list item's second line may hang under its text instead of its bullet.
     val hanging = paragraph.size == 1 && paragraph.first().text.first() in BULLETS && indent in 0..2 * height
+    // Japanese and Chinese lines sit further apart for their height, and an opening bracket such as 「 leaves half
+    // a character empty before it.
+    val ideographic = isIdeographic(last.text) && isIdeographic(row.text)
     val wraps = abs(previous.height - next.height) <= height / 3 &&
-        gap in -height / 6..height * 3 / 4 &&
+        gap in -height / 6..(if (ideographic) height else height * 3 / 4) &&
         // A short line ends its paragraph, such as a comment's last word above a "Translate to English" button.
         previous.width >= maxOf(4 * height, next.width * 2 / 3) &&
         // A line wraps only when the next word didn't fit, so one ending well short of the margin ends its paragraph.
         row.firstWord + height >= spare &&
-        (minOf(abs(previous.left - next.left), abs(previous.right - next.right)) <= height / 2 || hanging) &&
+        (minOf(abs(previous.left - next.left), abs(previous.right - next.right)) <= (if (ideographic) height else height / 2) || hanging) &&
         row.text.first() !in BULLETS &&
         // A title's details are smaller. Width tells sizes apart within a few percent; height, which a clipped
         // bracket can skew, has to agree so that a line in another font stays with its sentence.
@@ -176,10 +195,12 @@ private fun isPunctuation(line: OcrLine, word: OcrWord): Boolean =
 private fun isDash(line: OcrLine, word: OcrWord): Boolean =
     line.text.substring(word.characters.first, word.characters.last + 1).all { it in "-–—" }
 
-private fun isUnspacedScript(text: String): Boolean = text.any { c ->
+private fun isUnspacedScript(text: String): Boolean =
+    isIdeographic(text) || text.any { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.THAI }
+
+private fun isIdeographic(text: String): Boolean = text.any { c ->
     val script = Character.UnicodeScript.of(c.code)
-    script == Character.UnicodeScript.HAN || script == Character.UnicodeScript.HIRAGANA ||
-        script == Character.UnicodeScript.KATAKANA || script == Character.UnicodeScript.THAI
+    script == Character.UnicodeScript.HAN || script == Character.UnicodeScript.HIRAGANA || script == Character.UnicodeScript.KATAKANA
 }
 
 private fun endsSentence(text: String): Boolean {

@@ -49,26 +49,25 @@ internal class LineScript(
     /** Steps whose likeliest script is the reader's, and the reader's share of the line's lettered probability. */
     private val hits: Int,
     private val share: Float,
-    private val steps: Int,
     val han: Boolean,
     /** For a right-to-left script, the parts to read separately, left to right. */
     val segments: List<LineSegment>,
 ) {
     /**
-     * How clearly the line is in its script: 2 for a line, or a stretch of a mixed one, that is enough to open the
-     * recognizer. 1 for a short label, which could also be an icon, so it takes two of them. 0 for less.
+     * How clearly the line is in its script: 2 for enough text to open the recognizer. 1 for a short label, which
+     * could also be an icon, so it takes two of them. 0 for less.
      */
     val evidence: Int
         get() = when {
             reader == null -> 0
-            hits >= CLEAR_HITS && share >= CLEAR_SHARE -> if (steps >= LABEL_STEPS) 2 else 1
-            hits >= 2 * CLEAR_HITS && share >= MIXED_SHARE -> 2
+            hits >= CLEAR_TEXT_HITS && share >= CLEAR_TEXT_SHARE -> 2
+            hits >= LABEL_HITS && share >= LABEL_SHARE -> 1
             else -> 0
         }
 
     /** The segments as fractions of a line [steps] long, instead of steps. */
     fun inFractionsOf(steps: Double) = LineScript(
-        reader, hits, share, this.steps, han,
+        reader, hits, share, han,
         segments.map { it.copy(start = (it.start / steps).coerceIn(0.0, 1.0), end = (it.end / steps).coerceIn(0.0, 1.0)) },
     )
 
@@ -91,18 +90,19 @@ internal class LineScript(
         /** Whether [text], read with [reader], is in its script, rather than a line the probe got wrong. */
         fun accept(reader: ScriptReader, text: String, hanLine: Boolean = false): Boolean {
             val own = text.count(reader::owns)
-            // Two letters may be all there is of the script in a line of English.
-            return own >= 2 || own == 1 && text.count(Char::isLetter) <= 2 || hanLine && text.any { it in '\u4e00'..'\u9fff' }
+            // Two letters may be all there is of the script in a line of English, one in a short label or among kanji.
+            return own >= 2 || own == 1 && text.count(Char::isLetter) <= 2 ||
+                reader == ScriptReader.JAPANESE && (own == 1 || hanLine) && text.any { it in '\u4e00'..'\u9fff' }
         }
 
         private const val COMMON = 0
         private const val LATIN = 1
         private const val HAN = 4
         private const val OTHER = 11
-        private const val CLEAR_HITS = 5
-        private const val CLEAR_SHARE = 0.30f
-        private const val MIXED_SHARE = 0.20f
-        private const val LABEL_STEPS = 16  // about 2.5 times as wide as high
+        private const val CLEAR_TEXT_HITS = 10
+        private const val CLEAR_TEXT_SHARE = 0.20f
+        private const val LABEL_HITS = 5
+        private const val LABEL_SHARE = 0.30f
         private const val WEAK_HITS = 2
         private const val WEAK_SHARE = 0.12f
         private val READERS = ScriptReader.entries.filter { it.probe >= 0 }
@@ -129,7 +129,6 @@ internal class LineScript(
                 reader = reader,
                 hits = hits,
                 share = share,
-                steps = steps,
                 han = best[HAN] >= 1 && best[HAN] >= best[LATIN],
                 segments = if (reader?.rightToLeft == true) segments(probabilities, steps, reader, glyphs()) else emptyList(),
             )
