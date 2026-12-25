@@ -241,7 +241,8 @@ class TextSegmentationTest {
             assertEquals(label, language, SourceLanguageGuess.guessEach(listOf(label), all, installed = setOf(language)).single())
         }
         // A label that could be any of them follows the screen, then an installed language.
-        assertEquals("uk", SourceLanguageGuess.guessEach(listOf("Акаунт", "Що це і як його видалити"), all)[0])
+        val ukrainian = listOf("Акаунт", "Що це і як його видалити", "Новини для вас", "Не зараз")
+        assertEquals(ukrainian.map { "uk" }, SourceLanguageGuess.guessEach(ukrainian, all, installed = setOf("ru")))
         assertEquals("bg", SourceLanguageGuess.guessEach(listOf("Акаунт"), all, installed = setOf("bg")).single())
     }
 

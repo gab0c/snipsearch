@@ -548,10 +548,8 @@ internal object SourceLanguageGuess {
             val s = scripts[i]
             val (languages, count) = listOf(
                 CYRILLIC.sortedWith(
-                    compareByDescending<String> { language ->
-                        val score = cyrillic[i].getValue(language)
-                        if (score > 0 && language in installed) score + 1 else score
-                    }.thenByDescending(cyrillicScreen::getValue).thenBy { it !in installed },
+                    compareByDescending<String> { cyrillic[i].getValue(it) }
+                        .thenByDescending(cyrillicScreen::getValue).thenBy { it !in installed },
                 ) to s.cyrillic,
                 listOf("el") to s.greek,
                 listOf("ja") to s.kana + if (s.kana > 0 || japanese) s.han else 0,
