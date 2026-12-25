@@ -148,6 +148,23 @@ class ScreenTranslationTest {
         assertEquals(R.string.translate_offline, controller.message)
     }
 
+    @Test fun anOfflineFirstAttemptKeepsTheConsentPromptAndDoesNotSubmitOnReconnect() {
+        val fakes = mutableListOf<Fake>()
+        var online = false
+        val state = ScreenTranslation(context, scope, listOf(provider(true, fakes))) { online }
+        state.open(blocks)
+        state.submit()
+        assertTrue(state.needsConsent)
+        assertEquals(R.string.translate_offline, state.message)
+        online = true
+        state.languages("auto", "fr")
+        assertTrue(state.needsConsent)
+        assertTrue(fakes.isEmpty())
+        state.submit()
+        assertFalse(state.needsConsent)
+        assertEquals(1, fakes.single().requests.size)
+    }
+
     @Test fun offlineRemoteProviderAndEmptyScreensNeverCreateATranslator() {
         val fakes = mutableListOf<Fake>()
         TranslationStore(context).confirm("fake")

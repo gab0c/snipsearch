@@ -348,7 +348,9 @@ internal object SourceLanguageGuess {
     // of them: it still tells them from the languages that lack it.
     private val FUNCTION_WORDS = mapOf(
         "en" to setOf("the", "and", "of", "to", "is", "in", "you", "your", "for", "with", "this", "that", "are", "on",
-            "not", "it", "be", "as", "at", "by", "from", "or", "have", "was", "will", "can", "a"),
+            "not", "it", "be", "as", "at", "by", "from", "or", "have", "was", "will", "can", "a",
+            // Common interface labels around a comment in another language.
+            "reply", "replies", "comments", "share", "settings", "search", "follow", "following", "posted"),
         "de" to setOf("der", "die", "das", "und", "ist", "nicht", "mit", "sie", "ein", "eine", "zu", "auf", "für", "den",
             "ich", "sich", "von", "des", "dem", "im", "es", "auch", "wird", "oder", "sind"),
         "fr" to setOf("le", "la", "les", "et", "est", "des", "une", "pour", "dans", "vous", "pas", "que", "du", "sur",
@@ -443,8 +445,11 @@ internal object SourceLanguageGuess {
         val latinCandidates = candidates.filter { it in FUNCTION_WORDS || it !in NON_LATIN }
         val words = texts.map { wordEvidence(it, latinCandidates) }
         val evidence = texts.indices.map { blockEvidence(texts[it], words[it], latinCandidates) }
-        // The screen's default comes from common words only: one "Größe" shouldn't make every English label German.
-        val screen = HashMap<String, Int>().apply { words.forEach { block -> block.forEach { (k, v) -> merge(k, v, Int::plus) } } }
+        // Limit a paragraph's votes for the surrounding UI. A single long foreign comment
+        // should not change the language of unrelated labels with no evidence of their own.
+        val screen = HashMap<String, Int>().apply {
+            for (block in words) for ((code, count) in block) merge(code, count.coerceAtMost(2), Int::plus)
+        }
         val screenBest = screen.values.maxOrNull()
         val screenLeaders = screen.filterValues { it == screenBest }.keys
         val screenLatin = screenLeaders.firstOrNull { it == "en" } ?: screenLeaders.minOrNull()

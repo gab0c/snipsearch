@@ -120,9 +120,8 @@ internal class GoogleTranslate(
         if (!closed) callback(TranslationResult.Failed)
     }
 
-    fun clearSession() {
+    fun clearSession(callback: ((TranslationResult) -> Unit)? = onResult) {
         // Revocation destroys the challenge synchronously. It must not report a translation failure.
-        val callback = onResult
         onResult = null
         callback?.invoke(TranslationResult.Clearing)
         cookies.clearSession { ok ->

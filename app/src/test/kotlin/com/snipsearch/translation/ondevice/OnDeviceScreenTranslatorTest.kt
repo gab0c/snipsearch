@@ -180,6 +180,20 @@ class OnDeviceScreenTranslatorTest {
     }
 
     @Test
+    fun shortForeignCommentsTakePriorityOverEnglishControlsAndMissingPacksStayLocal() {
+        val (translator, _) = translator("fr-en", "es-en")
+        translator.translate("auto", "en", "Community", "The weekend walking club", "Which trail should we take?",
+            "We have two hours before the rain.", "Comments", "La vue sur le lac est magnifique.", "Reply",
+            "El camino es muy bonito.", "Reply", "Der Weg ist kurz und schön.")
+        val reply = results.single() as TranslationResult.Success
+        assertEquals(mapOf("fr" to 1, "es" to 1, "de" to 1), reply.sources)
+        assertEquals(setOf("de"), reply.missing)
+        assertEquals("Comments", reply.texts[4])
+        assertTrue(reply.texts[5].startsWith("fr-en["))
+        assertTrue(reply.texts[7].startsWith("es-en["))
+    }
+
+    @Test
     fun returnsTheTextUnchangedWhenSourceAndTargetMatch() {
         val (translator, packs) = translator("de-en")
         translator.translate("auto", "en", "The settings are not available for this account")

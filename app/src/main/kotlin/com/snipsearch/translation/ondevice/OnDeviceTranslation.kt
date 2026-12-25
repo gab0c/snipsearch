@@ -217,8 +217,13 @@ internal class OnDeviceScreenTranslator(
             // Include uninstalled languages so the overlay can explain skipped blocks. Where
             // Cyrillic alone cannot distinguish languages, prefer an available reader.
             val cyrillic = setOf("ru", "uk", "bg")
+            val chinese = setOf("zh", "zh_hant")
             val candidates = TRANSLATION_LANGUAGES.map(::language).filter {
-                it !in cyrillic || it in available || available.none(cyrillic::contains)
+                when (it) {
+                    in cyrillic -> it in available || available.none(cyrillic::contains)
+                    in chinese -> it in available || available.none(chinese::contains)
+                    else -> true
+                }
             }
             SourceLanguageGuess.guessEach(texts, candidates)
         } else {

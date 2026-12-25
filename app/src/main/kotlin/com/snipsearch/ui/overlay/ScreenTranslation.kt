@@ -109,6 +109,12 @@ internal class ScreenTranslation(
         controlsPosition = if (controlsPosition < 0.5f) 1f else 0f
     }
 
+    fun retryClear() {
+        if (result != TranslationResult.ClearFailed) return
+        val client = translator as? GoogleTranslate ?: return
+        client.clearSession { if (translator === client) finish(it) }
+    }
+
     fun submit() {
         val paragraphs = blocks ?: return
         if (loading || clearing || paragraphs.isEmpty()) return

@@ -131,7 +131,7 @@ internal fun TranslationControls(state: ScreenTranslation) {
         shape = RoundedCornerShape(32.dp), shadowElevation = 8.dp,
     ) {
         Column(
-            Modifier.easeSize().verticalScroll(scroll).padding(start = 8.dp, top = 2.dp, end = 8.dp, bottom = 8.dp),
+            Modifier.easeSize().verticalScroll(scroll, enabled = scroll.maxValue > 0).padding(start = 8.dp, top = 2.dp, end = 8.dp, bottom = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             DragHandle(state::moveControls)
@@ -141,12 +141,15 @@ internal fun TranslationControls(state: ScreenTranslation) {
                 BoxWithConstraints {
                     val counts = translated?.sources.orEmpty()
                     val source: @Composable (Modifier) -> Unit = { modifier ->
-                        LanguageChoice(state.source, state.provider.sources, true, counts, modifier) { state.languages(it, state.target) }
+                        LanguageChoice(state.source, state.provider.sources, true, counts, modifier) {
+                            state.languages(it, state.target)
+                        }
                     }
                     val target: @Composable (Modifier) -> Unit = { modifier ->
                         LanguageChoice(state.target, state.provider.targets, false, emptyMap(), modifier) { state.languages(state.source, it) }
                     }
-                    val longest = maxOf(languageName(translated?.detectedSource ?: state.source).length, languageName(state.target).length)
+                    val detected = translated?.detectedSource?.takeIf { state.source == "auto" }
+                    val longest = maxOf(languageName(detected ?: state.source).length, languageName(state.target).length)
                     val minimum = if (longest > 12) 390.dp else 270.dp
                     val stacked = maxWidth < minimum * LocalDensity.current.fontScale
                     if (stacked) {
@@ -169,8 +172,12 @@ internal fun TranslationControls(state: ScreenTranslation) {
                 FlowRow(horizontalArrangement = Arrangement.Center, verticalArrangement = Arrangement.Center) {
                     TextButton(onClick = state::close) { Text(stringResource(R.string.translate_exit)) }
                     if (!state.blocks.isNullOrEmpty()) {
-                        Button(onClick = state::submit, enabled = !state.clearing) {
-                            Text(stringResource(if (state.message == null || state.needsConsent) R.string.translate_submit else R.string.translate_retry))
+                        if (state.message == R.string.privacy_clear_failed) {
+                            Button(onClick = state::retryClear) { Text(stringResource(R.string.privacy_clear_session)) }
+                        } else {
+                            Button(onClick = state::submit, enabled = !state.clearing) {
+                                Text(stringResource(if (state.message == null || state.needsConsent) R.string.translate_submit else R.string.translate_retry))
+                            }
                         }
                     }
                 }
@@ -311,7 +318,8 @@ private fun LanguageChoice(
                         options.sortedWith(compareByDescending<String> { counts[it] ?: 0 }.then(byName))
                     }
                     val filtered = sorted.filter { languageName(it).contains(query.trim(), ignoreCase = true) }
-                    val list = rememberLazyListState(sorted.indexOf(code).coerceAtLeast(0))
+                    val selectedIndex = sorted.indexOf(code).coerceAtLeast(0)
+                    val list = rememberLazyListState(selectedIndex)
                     OutlinedTextField(
                         value = query, onValueChange = { query = it }, singleLine = true,
                         label = { Text(stringResource(R.string.translate_find)) },
@@ -319,7 +327,7 @@ private fun LanguageChoice(
                     )
                     if (from) LanguageOption(auto, code == "auto", null) { expanded = false; select("auto") }
                     LaunchedEffect(query) {
-                        list.scrollToItem(if (query.isBlank()) sorted.indexOf(code).coerceAtLeast(0) else 0)
+                        list.scrollToItem(if (query.isBlank()) selectedIndex else 0)
                     }
                     if (filtered.isEmpty()) Text(stringResource(R.string.translate_no_match), Modifier.padding(12.dp))
                     LazyColumn(state = list) {
