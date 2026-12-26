@@ -66,6 +66,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -138,7 +139,7 @@ internal fun ScreenCodeLinkLayer(
     val layoutDirection = LocalLayoutDirection.current
     val margin = with(density) { 8.dp.roundToPx() }
     val topClearance = with(density) { 60.dp.roundToPx() }
-    val staggerGapPx = with(density) { 4.dp.roundToPx() }
+    val staggerGapPx = (margin + 1) / 2 // Two gaps are never less than the clearance.
     val browserSchemes = remember(context) {
         val probes = listOf("http", "https").map { DetectedEntity(EntityKind.URL, "$it://example.invalid/") }
         context.availableActions(probes).map { it.value.substringBefore(':') }
@@ -287,7 +288,7 @@ private fun CodeGroupChip(count: Int, modifier: Modifier, onClick: () -> Unit) {
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         contentColor = MaterialTheme.colorScheme.onSurface,
         shadowElevation = 8.dp,
-        modifier = modifier.heightIn(min = 48.dp),
+        modifier = modifier.heightIn(min = 48.dp).semantics { role = Role.Button },
     ) {
         Row(
             Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
@@ -428,17 +429,15 @@ private fun CodeChip(
         val spokenCopy = codeCopyLabel(code.entity, info)
         val copyAction = { onCopied(context.copyText(code.entity.value, sensitive = info.sensitive)) }
         Surface(
+            onClick = copyAction,
             shape = MaterialTheme.shapes.large,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurface,
             shadowElevation = 8.dp,
-            modifier = modifier
-                .heightIn(min = 48.dp)
-                .clip(MaterialTheme.shapes.large)
-                .clickable(role = Role.Button, onClick = copyAction)
-                .semantics(mergeDescendants = true) {
-                    contentDescription = spokenCopy
-                },
+            modifier = modifier.heightIn(min = 48.dp).semantics {
+                role = Role.Button
+                contentDescription = spokenCopy
+            },
         ) {
             Row(
                 Modifier

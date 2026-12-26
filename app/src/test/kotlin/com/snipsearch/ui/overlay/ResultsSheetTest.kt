@@ -744,6 +744,7 @@ class ResultsSheetTest {
         // Body has Retry alone; back and browser stay in the header.
         val bodyButtons = views(f.sheet).filterIsInstance<Button>().filter { it.isShown && it.parent !== f.header }
         assertEquals(listOf(f.activity.getString(R.string.overlay_retry)), bodyButtons.map { it.text.toString() })
+        assertTrue("the background keeps the label's side padding", bodyButtons.single().run { paddingLeft > paddingTop })
         assertEquals(View.VISIBLE, browserButton(f.sheet).visibility)
 
         f.online = false

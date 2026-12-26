@@ -310,9 +310,9 @@ internal class ResultsSheet(
         if (specs != shownActions) {
             shownActions = specs
             actionsContainer.removeAllViews()
-            specs.forEachIndexed { index, (label, filled) ->
+            specs.forEachIndexed { index, (label) ->
                 actionsContainer.addView(
-                    actionButton(label, filled),
+                    actionButton(label),
                     LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
                         if (index > 0) topMargin = dp(4)
                     },
@@ -323,13 +323,16 @@ internal class ResultsSheet(
             val button = actionsContainer.getChildAt(index) as Button
             button.setTextColor(if (action.filled) colors.onPrimary else colors.primary)
             button.background = if (action.filled) filledActionBackground(colors) else textActionBackground(colors)
+            // An inset background replaces the view's padding, so set it afterwards.
+            val side = dp(if (action.filled) 24 else 12)
+            button.setPadding(side, dp(10), side, dp(10))
             button.isEnabled = action.enabled
             button.alpha = if (action.enabled) 1f else .38f
             button.setOnClickListener { if (!closing) action.run() }
         }
     }
 
-    private fun actionButton(@StringRes label: Int, filled: Boolean) = Button(context, null, android.R.attr.borderlessButtonStyle).apply {
+    private fun actionButton(@StringRes label: Int) = Button(context, null, android.R.attr.borderlessButtonStyle).apply {
         isAllCaps = false
         setText(label)
         textSize = 14f
@@ -338,8 +341,6 @@ internal class ResultsSheet(
         minHeight = dp(48)
         minimumWidth = dp(48)
         minimumHeight = dp(48)
-        val side = dp(if (filled) 24 else 12)
-        setPadding(side, dp(10), side, dp(10))
     }
 
     /** The visible sheet owns this live region even while the WebView is loading. */

@@ -23,6 +23,7 @@ class ScreenCodeLinksTest {
         assertEquals(LinkDisplay("example.org", "/ok"), linkDisplay("http://example.org:80/ok"))
         assertEquals(LinkDisplay("example.org", "/ok"), linkDisplay("https://example.org:443/ok"))
         assertEquals(LinkDisplay("example.org", null), linkDisplay("https://example.org/"))
+        assertEquals(LinkDisplay("example.org", "/spring-concert-tickets-2026"), linkDisplay("https://example.org/spring-concert-tickets-2026"))
         assertEquals(LinkDisplay("example.org", null), linkDisplay("https://example.org/reset/9fK2mPqR7xL4nV8wB3cZ6tY1"))
         assertEquals(LinkDisplay("www.example.org", null), linkDisplay("www.example.org"))
     }
@@ -41,9 +42,11 @@ class ScreenCodeLinksTest {
         assertEquals("Meeting Room B 2:30 PM", text.detail)
         assertFalse(text.sensitive)
 
-        val titleSlug = classifyCodePayload(DetectedEntity(EntityKind.QR_CODE, "Meeting-Room-Conference-Schedule"))
-        assertEquals(CodePayloadKind.TEXT, titleSlug.kind)
-        assertFalse(titleSlug.sensitive)
+        for (slug in listOf("Meeting-Room-Conference-Schedule", "Event-Badge-Number-402-Hall-B")) {
+            val info = classifyCodePayload(DetectedEntity(EntityKind.QR_CODE, slug))
+            assertEquals(slug, CodePayloadKind.TEXT, info.kind)
+            assertFalse(slug, info.sensitive)
+        }
 
         val digits = classifyCodePayload(DetectedEntity(EntityKind.BARCODE, "0123456789012"))
         assertEquals(CodePayloadKind.BARCODE_DIGITS, digits.kind)
@@ -100,6 +103,7 @@ class ScreenCodeLinksTest {
             "550e8400-e29b-41d4-a716-446655440000",
             "a8f9c2e4b107d3f6a9e2c5b8d104f7a3",
             "9fK2mPqR7xL4nV8wB3cZ6tY1",
+            "AB3D9-K7QM2-X4TP8-W6NR5-Z1HV0",
         )) {
             val info = classifyCodePayload(DetectedEntity(EntityKind.QR_CODE, token))
             assertEquals(token, CodePayloadKind.TOKEN, info.kind)

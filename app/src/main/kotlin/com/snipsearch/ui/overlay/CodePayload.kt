@@ -52,6 +52,7 @@ private val tokenSecretField = Regex(
 )
 private val jwtPattern = Regex("^[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}$")
 private val uuidPattern = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+private val alphanumericRun = Regex("[A-Za-z0-9]+")
 private val lightningInvoice = Regex("^(?:lnurl|lnbc|lntb|lnbcrt)[a-z0-9]{20,}$", RegexOption.IGNORE_CASE)
 private val loginPrefixes = listOf(
     "otpauth:", "otpauth-migration:", "fido:", "openid:", "openid4vp:",
@@ -157,8 +158,11 @@ private fun isTokenPayload(trimmed: String): Boolean {
     val hasDigit = trimmed.any(Char::isDigit)
     val classes = listOf(hasUpper, hasLower, hasDigit).count { it }
     if (classes < 2) return false
-    if (hasDigit) return true
-    // Upper + lower without digits: distinguish random base64-like tokens from Title-Case words.
+    // Slugs join whole words and numbers. Tokens and grouped keys mix letters and digits inside their runs.
+    val mixedLength = alphanumericRun.findAll(trimmed).map { it.value }
+        .filter { run -> run.any(Char::isDigit) && run.any(Char::isLetter) }.sumOf { it.length }
+    if (mixedLength >= 16) return true
+    // Distinguish random base64-like tokens from Title-Case words.
     var midWordSwitches = 0
     for (i in 1 until trimmed.length) {
         val prev = trimmed[i - 1]
