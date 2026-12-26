@@ -25,7 +25,7 @@ internal class TranslationStore(context: Context) {
     var target: String
         get() = prefs.getString("target", null) ?: systemTranslationTarget()
         set(value) {
-            if (value != "auto" && value.matches(Regex("[a-z]{2,3}(-[A-Z]{2})?"))) {
+            if (value != "auto" && value.matches(Regex("[a-z]{2,3}(-([A-Z]{2}|[0-9]{3}))?"))) {
                 prefs.edit().putString("target", value).apply()
             }
         }

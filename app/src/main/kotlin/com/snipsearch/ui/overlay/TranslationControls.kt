@@ -2,6 +2,7 @@ package com.snipsearch.ui.overlay
 
 import android.content.Intent
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -31,6 +32,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
@@ -65,7 +67,16 @@ internal fun TranslateButton(provider: Int, services: List<TranslateService>, on
                 val name = stringResource(service.name)
                 HoldChoice(
                     name, stringResource(R.string.translate_screen_with, name),
-                    { Icon(painterResource(service.icon), null, Modifier.size(28.dp)) }, service.pick,
+                    {
+                        if (service.brandIcon) {
+                            Box(Modifier.background(Color.White, CircleShape).padding(6.dp)) {
+                                Image(painterResource(service.icon), null, Modifier.size(24.dp))
+                            }
+                        } else {
+                            Icon(painterResource(service.icon), null, Modifier.size(28.dp))
+                        }
+                    },
+                    service.pick,
                 )
             },
         ) {
@@ -79,7 +90,12 @@ internal fun TranslateButton(provider: Int, services: List<TranslateService>, on
 }
 
 /** One service the held Translate button offers. */
-internal class TranslateService(@param:StringRes val name: Int, @param:DrawableRes val icon: Int, val pick: () -> Unit)
+internal class TranslateService(
+    @param:StringRes val name: Int,
+    @param:DrawableRes val icon: Int,
+    val brandIcon: Boolean = false,
+    val pick: () -> Unit,
+)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -219,9 +235,14 @@ private fun TranslationStatus(state: ScreenTranslation) {
     }
     val notice = Modifier.padding(horizontal = 16.dp, vertical = 6.dp).semantics { liveRegion = LiveRegionMode.Polite }
     if (state.needsConsent && !state.blocks.isNullOrEmpty()) {
-        Text(stringResource(R.string.translate_disclosure, stringResource(state.name)), notice, style = MaterialTheme.typography.bodyMedium)
+        val base = stringResource(R.string.translate_disclosure, stringResource(state.name))
+        val disclosure = state.provider.caution?.let { "$base ${stringResource(it)}" } ?: base
+        Text(disclosure, notice, style = MaterialTheme.typography.bodyMedium)
     }
-    if (error != null) Text(stringResource(error), notice, style = MaterialTheme.typography.bodyMedium)
+    if (error != null) {
+        val text = if (error == R.string.translate_offline) stringResource(error, stringResource(state.name)) else stringResource(error)
+        Text(text, notice, style = MaterialTheme.typography.bodyMedium)
+    }
     if ((state.needsConsent && !state.blocks.isNullOrEmpty()) || error == R.string.translate_offline) {
         val local = state.providers.firstOrNull { !it.remote }
         if (local != null) {

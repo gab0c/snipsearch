@@ -757,7 +757,7 @@ internal fun BoxScope.TextSelection(
         TranslateButton(
             translation.name,
             services = translation.providers.map { provider ->
-                TranslateService(provider.name, if (provider.remote) R.drawable.ic_translate else R.drawable.ic_on_device) {
+                TranslateService(provider.name, provider.icon, provider.brandIcon) {
                     translation.openWith(provider, visibleBlocks())
                 }
             },
