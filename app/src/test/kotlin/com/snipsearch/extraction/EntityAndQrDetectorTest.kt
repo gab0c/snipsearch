@@ -49,15 +49,21 @@ class EntityAndQrDetectorTest {
     @Test
     fun identifiersHashNumbersAndBareLongDigitsAreNotPhoneNumbersButRealNumbersStillDial() {
         val text = """
-            Order #1234567890, Qrder#1234567890, Qrder #1234567890, #1234567890, #5551234, #415-555-0199
+            Order #1234567890, Qrder#1234567890, Qrder #1234567890, #1234567890, #5551234, #415-555-0199, # 5551234
             Reference number: 123-456-7890, Tracking 4567891234, Ref. 7771234567
             9876543210, 9876543210 2 items, 1234567890 12.50, Item 012345678905 3.99
             Phone: +1 (415) 555-0199, 212-555-0123, Call 4155550199 or 4155550200
             Call support at 8005551234, Phone (mobile): 02079460958, Contact: 07700900123
             9998887776 3.50
+            Phone
+            6175550100
+            Call us at
+            3125550199
+            Call us if you need help
+            1234567890
         """.trimIndent()
         assertEquals(
-            listOf("+14155550199", "2125550123", "4155550199", "4155550200", "8005551234", "02079460958", "07700900123"),
+            listOf("+14155550199", "2125550123", "4155550199", "4155550200", "8005551234", "02079460958", "07700900123", "6175550100", "3125550199"),
             EntityAndQrDetector.extract(text).filter { it.kind == EntityKind.PHONE }.map { it.value },
         )
     }

@@ -33,6 +33,11 @@ object EntityAndQrDetector {
     private val phoneCue = Regex(
         """(?i)\b(?:tel(?:ephone)?|call|dial|phone|ph|mob(?:ile)?|cell(?:ular)?|fax|hotline|helpline|contact|text|whatsapp)\b""",
     )
+    // A phone label can sit on the preceding OCR line. Require it to end that line so an
+    // unrelated number farther down does not inherit the cue.
+    private val phoneCueAbove = Regex(
+        """${phoneCue.pattern}(?:[ \t]+(?:us|me|now))?(?:[ \t]+(?:no\.?|number|at|on))?[ \t:.-]*\r?\n[ \t]*$""",
+    )
     private val email = Regex("""(?i)(?<![\w.%+@-])[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?![\w@-])""")
     private val phone = Regex("""(?<![\w-])(?:\+?\d|\(\d)[\d(). -]{5,}\d(?![\w-])""")
     private val date = Regex("""\d{2,4}[-.]\d{1,2}[-.]\d{2,4}""")
@@ -89,9 +94,9 @@ object EntityAndQrDetector {
             val bareLong = !match.value.startsWith('+') && longDigitRun.containsMatchIn(match.value)
             if (digits.length in 7..15 &&
                 !date.matches(match.value) &&
-                !before.endsWith('#') &&
+                !beforeLine.trimEnd().endsWith('#') &&
                 !identifier.containsMatchIn(before) &&
-                (!bareLong || phoneCue.containsMatchIn(beforeLine))
+                (!bareLong || phoneCue.containsMatchIn(beforeLine) || phoneCueAbove.containsMatchIn(before))
             ) {
                 val prefix = if (match.value.startsWith('+')) "+" else ""
                 add(match.range, EntityKind.PHONE, prefix + digits)
