@@ -647,7 +647,7 @@ internal object SourceLanguageGuess {
             val sizes = different.keys.map(weights::get)
             val clear = different.any { (block, letters) -> weights[block] >= SCRIPT_BLOCK && letters.size >= 4 }
             val screen = sizes.sum() >= SCRIPT_SCREEN && 100 * sizes.sum() >= SCRIPT_SHARE * all &&
-                different.values.flatten().toSet().size >= 6 && different.values.count { it.size >= 2 } >= 2
+                different.values.flatten().toSet().size >= 4 && different.values.count { it.size >= 2 } >= 2
             if (language != target && !clear && !screen) continue
             for (i in blocks) found[i] = language
             if (offered(sizes, all)) offers += language

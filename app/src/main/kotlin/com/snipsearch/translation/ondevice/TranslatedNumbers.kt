@@ -2,28 +2,26 @@ package com.snipsearch.translation.ondevice
 
 /**
  * Puts a measurement back when a model changes one of its digits: Mozilla's Japanese model turns "3776.12 m" into
- * "37766.12 m" in one sentence and not in another. A wrong repair is worse than none, so this one is narrow: exactly
- * one number of the sentence is missing from its translation, exactly one there is new, both have the same decimals,
- * and the whole parts, of three digits or more, are one digit apart.
+ * "37766.12 m" in one sentence and not in another. A wrong repair is worse than none, so the sentence and its
+ * translation have to differ in exactly one number, and the same unit has to follow it in both: "1,200.0億円" may well
+ * be "120.0 billion yen", but the same unit means the same number.
  */
 internal object TranslatedNumbers {
     /** Digits with separators between them. A space separates only groups of three. */
     private val NUMBER = Regex("""\p{Nd}+(?:[.,:٫٬\u00A0\u202F]\p{Nd}+| \p{Nd}{3}(?!\p{Nd}))*""")
 
-    /** One or two decimals: three could be a group of thousands. */
-    private val DECIMAL = Regex("""(\d{3,}|\d{1,3}(?:[.,\u00A0\u202F ]\d{3})+)[.,](\d{1,2})""")
+    /** Units every language writes the same. */
+    private val UNITS = listOf("km/h", "kWh", "kW", "km", "kg", "mm", "cm", "mg", "ml", "MB", "GB", "°C", "°F", "m", "g", "l", "%")
 
-    /** 1万2345.6 is 12,345.6. */
-    private val MULTIPLIED = Regex("""[一二三四五六七八九十百千万萬億亿兆십백천만억조]\s?$|(?:thousand|million|billion|lakh|crore|हज़ार|हजार|लाख|करोड़|करोड़)\s$""")
+    /** Joins the number after it: 1万2345 km is 12,345 km. */
+    private const val MULTIPLIERS = "十百千万萬億亿兆십백천만억조"
 
     /** Languages that write 3.776,12 for 3,776.12. */
     private val DECIMAL_COMMA =
         "de fr es it pt nl pl cs sv tr ca da et fi hu id lt lv ro sk sl vi ru uk bg el".split(' ').toSet()
 
-    private class Number(val range: IntRange, val text: String) {
+    private class Number(val range: IntRange, val text: String, val unit: String?) {
         val digits = text.filter(Char::isDigit)
-        val decimals = DECIMAL.matchEntire(text)?.groupValues?.get(2)
-        val whole = digits.dropLast(decimals?.length ?: 0)
     }
 
     fun restore(source: String, translated: String, from: String, to: String): String {
@@ -35,8 +33,8 @@ internal object TranslatedNumbers {
         }
         val right = missing.singleOrNull() ?: return translated
         val wrong = written.singleOrNull() ?: return translated
-        if (right.decimals == null || right.decimals != wrong.decimals || !oneDigitOff(right.whole, wrong.whole)) return translated
-        if (MULTIPLIED.containsMatchIn(source.substring(0, right.range.first))) return translated
+        if (right.unit == null || right.unit != wrong.unit || !oneDigitOff(right.digits, wrong.digits)) return translated
+        if (source.substring(0, right.range.first).trimEnd().lastOrNull()?.let(MULTIPLIERS::contains) == true) return translated
         val text = if ((from in DECIMAL_COMMA) == (to in DECIMAL_COMMA)) right.text else right.text.map { SWAPPED[it] ?: it }.joinToString("")
         return translated.replaceRange(wrong.range, text)
     }
@@ -52,8 +50,24 @@ internal object TranslatedNumbers {
                 else -> c
             }
         }
-        Number(match.range, plain.joinToString(""))
+        Number(match.range, plain.joinToString(""), unitAt(text, match.range.last + 1))
     }.toList()
+
+    /** The unit right after a number, with at most one space between. Not the start of "million", "games", "m²" or "km/s". */
+    private fun unitAt(text: String, end: Int): String? {
+        val start = if (text.getOrNull(end)?.let { it == ' ' || it == '\u00A0' || it == '\u202F' } == true) end + 1 else end
+        val unit = UNITS.firstOrNull { text.startsWith(it, start) } ?: return null
+        val next = text.getOrNull(start + unit.length) ?: return unit
+        // Japanese, Chinese, Korean and Thai go on without a space: "3776.12mで".
+        val goesOn = next in "/^·" || Character.getType(next) == Character.OTHER_NUMBER.toInt() ||
+            next.isLetterOrDigit() && Character.UnicodeScript.of(next.code) !in UNSPACED
+        return unit.takeUnless { goesOn }
+    }
+
+    private val UNSPACED = setOf(
+        Character.UnicodeScript.HAN, Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA,
+        Character.UnicodeScript.HANGUL, Character.UnicodeScript.THAI,
+    )
 
     private fun oneDigitOff(a: String, b: String): Boolean {
         val (long, short) = if (a.length >= b.length) a to b else b to a
