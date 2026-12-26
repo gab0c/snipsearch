@@ -94,7 +94,7 @@ class DeepLActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (::store.isInitialized) saved = store.saved
+        saved = store.saved
     }
 
     internal fun editDraft(value: String) {
@@ -132,11 +132,9 @@ class DeepLActivity : ComponentActivity() {
             val check = checkKey(candidate)
             when (check) {
                 DeepLKeyCheck.Accepted, DeepLKeyCheck.QuotaUsed -> {
-                    val encoded = candidate.toByteArray(Charsets.US_ASCII)
-                    val secret = SecretBytes.adopt(encoded)
                     val stored = try {
                         withContext(Dispatchers.IO) {
-                            secret.use { store.save(it) }
+                            SecretBytes.adopt(candidate.toByteArray(Charsets.US_ASCII)).use(store::save)
                         }
                         true
                     } catch (cancelled: CancellationException) {
@@ -163,7 +161,6 @@ class DeepLActivity : ComponentActivity() {
     }
 
     internal fun removeSavedKey() {
-        if (checking) return
         store.remove()
         saved = store.saved
         draft = ""

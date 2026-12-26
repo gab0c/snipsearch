@@ -69,6 +69,7 @@ class DeepLActivityTest {
 
             // Draft is never saved into Bundle on recreation.
             activity.editDraft("secret-draft-key:fx")
+            activity.semantics()
             val outState = Bundle()
             controller.saveInstanceState(outState)
             assertFalse(outState.toString().contains("secret-draft-key"))

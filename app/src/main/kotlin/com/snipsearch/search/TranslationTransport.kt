@@ -45,9 +45,8 @@ internal suspend fun postTranslation(
     }
 }
 
-/** Takes ownership of [body]. Posts only to DeepL's API without cookies or redirects. */
+/** Takes ownership of [body]. Posts only to DeepL's API, on the host [key] belongs to, without cookies or redirects. */
 internal suspend fun postDeepL(
-    free: Boolean,
     key: String,
     body: ByteArray,
     open: (URL) -> HttpsURLConnection = { it.openConnection() as HttpsURLConnection },
@@ -56,7 +55,7 @@ internal suspend fun postDeepL(
         body.fill(0)
         return null
     }
-    val endpoint = if (free) DEEPL_FREE_ENDPOINT else DEEPL_PRO_ENDPOINT
+    val endpoint = if (key.endsWith(":fx")) DEEPL_FREE_ENDPOINT else DEEPL_PRO_ENDPOINT
     return postRequest(
         endpoint,
         "application/json",

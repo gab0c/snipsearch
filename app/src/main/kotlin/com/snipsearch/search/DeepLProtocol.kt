@@ -32,8 +32,6 @@ internal val DEEPL_SOURCES = listOf(
 
 private val DETECTED_TAG = Regex("[A-Za-z]{2,3}(-([A-Za-z]{2}|[0-9]{3}))?")
 
-internal fun isFreeDeepLKey(key: String): Boolean = key.endsWith(":fx")
-
 internal fun isValidDeepLKey(key: String): Boolean =
     key.length in 1..256 && key.all { it.code in 0x21..0x7E }
 
@@ -82,18 +80,17 @@ internal fun parseDeepLBatch(
             continue
         }
         val detected = parseDetectedTag(item.opt("detected_source_language") as? String)
-        val detectedBase = detected?.substringBefore('-')
         when {
             original.none(Char::isLetter) -> out += text
-            detectedBase == null -> {
+            detected == null -> {
                 out += text
                 unidentified = true
             }
-            targetBase == "zh" && detectedBase == "zh" -> {
+            targetBase == "zh" && detected == "zh" -> {
                 out += text
                 if (text != original) languages.merge("zh", 1, Int::plus)
             }
-            detectedBase == targetBase -> out += original
+            detected == targetBase -> out += original
             else -> {
                 out += text
                 languages.merge(detected, 1, Int::plus)

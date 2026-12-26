@@ -45,8 +45,7 @@ class DeepLTranslateTest {
                 readOnMain = Looper.myLooper() == Looper.getMainLooper()
                 SecretBytes.adopt("test-key:fx".toByteArray()).also { secret = it }
             },
-            send = { free, key, body ->
-                assertTrue(free)
+            send = { key, body ->
                 assertEquals("test-key:fx", key)
                 val reqTexts = JSONObject(String(body)).getJSONArray("text")
                 val list = (0 until reqTexts.length()).map { reqTexts.getString(it) }
@@ -91,8 +90,7 @@ class DeepLTranslateTest {
                 scope = scope,
                 online = { true },
                 key = { SecretBytes.adopt("pro-key".toByteArray()) },
-                send = { free, _, _ ->
-                    assertFalse(free)
+                send = { _, _ ->
                     status?.let { TranslationResponse(it, "") }
                 },
             )
@@ -116,7 +114,7 @@ class DeepLTranslateTest {
             scope = scope,
             online = { true },
             key = { throw SecretCipherException.DeviceLocked() },
-            send = { _, _, _ -> sends++; null },
+            send = { _, _ -> sends++; null },
         )
         client.submit(request) {
             result = it
@@ -141,7 +139,7 @@ class DeepLTranslateTest {
             scope = scope,
             online = { true },
             key = { SecretBytes.adopt("k:fx".toByteArray()) },
-            send = { _, _, _ ->
+            send = { _, _ ->
                 sends++
                 firstBatchEntered.countDown()
                 gate.await()
@@ -158,8 +156,7 @@ class DeepLTranslateTest {
 
     @Test fun checkDeepLKeyMapsAllResponses() = runBlocking {
         suspend fun check(response: TranslationResponse?): DeepLKeyCheck =
-            checkDeepLKey("my-key:fx") { free, key, body ->
-                assertTrue(free)
+            checkDeepLKey("my-key:fx") { key, body ->
                 assertEquals("my-key:fx", key)
                 val json = JSONObject(String(body))
                 assertEquals("Hello", json.getJSONArray("text").getString(0))

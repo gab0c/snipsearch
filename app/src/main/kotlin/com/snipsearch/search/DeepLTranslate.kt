@@ -24,21 +24,10 @@ internal enum class DeepLKeyCheck {
 /** Verifies [key] by translating one fixed word to German, since restricted keys reject /v2/usage. */
 internal suspend fun checkDeepLKey(
     key: String,
-    send: suspend (free: Boolean, key: String, body: ByteArray) -> TranslationResponse? = { free, secret, body ->
-        postDeepL(free, secret, body)
-    },
+    send: suspend (key: String, body: ByteArray) -> TranslationResponse? = { secret, body -> postDeepL(secret, body) },
 ): DeepLKeyCheck {
     if (!isValidDeepLKey(key)) return DeepLKeyCheck.Rejected
-    val body = deepLTranslationBody(listOf("Hello"), "auto", "de")
-    val response = try {
-        send(isFreeDeepLKey(key), key, body)
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: Exception) {
-        null
-    } finally {
-        body.fill(0)
-    }
+    val response = send(key, deepLTranslationBody(listOf("Hello"), "auto", "de"))
     return when (response?.status) {
         null -> DeepLKeyCheck.Unreachable
         200 -> if (parseDeepLBatch(response.body, listOf("Hello"), "auto", "de") != null) {
@@ -58,9 +47,7 @@ internal class DeepLTranslate(
     private val scope: CoroutineScope,
     private val online: () -> Boolean,
     private val key: () -> SecretBytes,
-    private val send: suspend (free: Boolean, key: String, body: ByteArray) -> TranslationResponse? = { free, secret, body ->
-        postDeepL(free, secret, body)
-    },
+    private val send: suspend (key: String, body: ByteArray) -> TranslationResponse? = { secret, body -> postDeepL(secret, body) },
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) : ScreenTranslator {
     private var job: Job? = null
@@ -87,15 +74,10 @@ internal class DeepLTranslate(
     }
 
     private suspend fun translate(request: TranslationRequest): TranslationResult {
-        val (free, apiKey) = try {
+        val apiKey = try {
             withContext(io) {
                 key().use { secret ->
-                    val raw = secret.read { bytes ->
-                        val text = String(bytes, Charsets.US_ASCII)
-                        if (!isValidDeepLKey(text)) throw IllegalArgumentException()
-                        text
-                    }
-                    isFreeDeepLKey(raw) to raw
+                    secret.read { String(it, Charsets.US_ASCII) }
                 }
             }
         } catch (cancelled: CancellationException) {
@@ -109,12 +91,7 @@ internal class DeepLTranslate(
         var unidentified = false
 
         for (batch in request.texts.chunked(DEEPL_MAX_BATCH_TEXTS)) {
-            val body = deepLTranslationBody(batch, request.source, request.target)
-            val response = try {
-                send(free, apiKey, body)
-            } finally {
-                body.fill(0)
-            }
+            val response = send(apiKey, deepLTranslationBody(batch, request.source, request.target))
             coroutineContext.ensureActive()
             val parsed = when (response?.status) {
                 null -> return TranslationResult.Refused(R.string.deepl_unreachable)
