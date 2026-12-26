@@ -58,7 +58,7 @@
     <string name="settings_card_button">Set up SnipSearch</string>
     <string name="settings_assistant_row">Digital assistant</string>
     <string name="settings_tile_row">Quick Settings tile</string>
-    <string name="settings_tile_added">In Quick Settings. Hold the tile to open these settings.</string>
+    <string name="settings_tile_added">Already in Quick Settings. Hold the tile to open these settings.</string>
     <string name="settings_setup_row">Setup guide</string>
     <string name="settings_setup_summary">Assistant, screen access, tile and how to open SnipSearch</string>
     <string name="settings_expand">Show choices</string>
