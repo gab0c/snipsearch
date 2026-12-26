@@ -1,7 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Marks Yandex as a search engine choice. Drawn in the app, never downloaded. -->
+<!-- Official Yandex Y mark from yandex.com (yandexlogo.svg, unmodified path and #FC3F1D fill). See docs/engine-icons.md. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-    <path android:fillColor="#FC3F1D" android:pathData="M12,0.5 a11.5,11.5 0 1 1 0,23 a11.5,11.5 0 1 1 0,-23 Z" />
-    <path android:fillColor="@android:color/transparent" android:strokeColor="#FFFFFF" android:strokeWidth="2.5" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M14.6,18.6 V5.6 H12.6 C10.4,5.6 9,7 9,9.2 C9,11.4 10.4,12.6 12.6,12.6 H14.6 M12.2,12.8 L8.8,18.6" />
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <group android:translateX="10.756" android:translateY="3.145">
+        <path
+            android:fillColor="#FC3F1D"
+            android:pathData="M 45.1323 89.7092 V 74.478 C 45.1323 62.9901 43.7098 59.634 39.313 50.0823 L 16.2942 0 H 0 L 29.4847 64.0227 V 89.7092 H 45.1323 Z M 55.3485 43.3702 L 74.4877 0 H 58.5815 L 39.4423 43.3702 H 55.3485 Z" />
+    </group>
 </vector>

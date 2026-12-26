@@ -18,7 +18,7 @@
 
 ## What it does
 
-- **Search any text on screen.** Drag across words, even in images or apps that don't let you select text, then search or copy them. Select a street address to open a map, a date or time to draft a calendar event, or a flight number to search for it. You can also dial a phone number, compose an email or copy a coupon or tracking code. When several actions match, tap **…** to choose one.
+- **Search any text on screen.** Drag across words, even in images or apps that don't let you select text, then search or copy them. Select a street address to open a map or a date or time to draft a calendar event. You can also dial a phone number, compose an email or copy a coupon or tracking code. When several actions match, tap **…** to choose one.
 - **Hold a button for more.** Hold **Search** and slide to another search engine to use it once, **Copy** to copy wrapped lines as one paragraph, or the translate button to pick the service.
 - **[Translate in place](#translate-a-screen).** Read translated text right where it appeared on the screen. Translate on the phone with Mozilla's Firefox Translations models once you download a language, or with Google Translate.
 - **Search or copy part of an image.** Circle something to crop it, adjust the box, then search it with Google Lens, Bing Visual Search or Yandex, or copy it to paste somewhere else.
@@ -125,3 +125,5 @@ The [development guide](docs/development.md) covers the full local check (`./scr
 ## License
 
 [Apache License 2.0](LICENSE). The bundled OCR models come from PaddleOCR or are fine-tuned from it (Apache 2.0) and run on ONNX Runtime (MIT); see the [model notice](app/src/main/assets/ocr/NOTICE.txt). Languages downloaded for on-device translation are Mozilla's Firefox Translations models (MPL 2.0); see the [translation notice](app/src/main/assets/translation/NOTICE.txt).
+
+Search engine names and logos are trademarks of their respective owners (Google LLC, Duck Duck Go, Inc., Brave Software, Inc., Surfboard Holding B.V., Microsoft Corporation and Yandex LLC); SnipSearch is not affiliated with or endorsed by them. See [search engine icons](docs/engine-icons.md).

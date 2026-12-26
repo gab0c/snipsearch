@@ -10,7 +10,7 @@ import com.google.zxing.common.HybridBinarizer
 import java.net.URI
 import java.net.URISyntaxException
 
-enum class EntityKind { URL, EMAIL, PHONE, ADDRESS, DATE_TIME, FLIGHT, COUPON, TRACKING, QR_CODE, BARCODE }
+enum class EntityKind { URL, EMAIL, PHONE, ADDRESS, DATE_TIME, COUPON, TRACKING, QR_CODE, BARCODE }
 
 data class DetectedEntity(val kind: EntityKind, val value: String)
 
@@ -26,10 +26,17 @@ object EntityAndQrDetector {
     private val address = Regex(
         """(?i)\b\d{1,6}[a-z]? +(?:(?-i:[\p{Lu}\d])[\p{L}\d.'’-]* +){1,6}?(?:street|st|road|rd|avenue|ave|boulevard|blvd|drive|dr|lane|ln|way|parkway|pkwy|place|pl|court|ct|terrace|trail|highway|hwy|square|circle|crescent|cres)\b(?: +(?:north|south|east|west|[ns][ew]|[nsew])\b)?""",
     )
-    // A carrier allowlist keeps ordinary initials, SKUs and state + ZIP pairs out.
-    private val flight = Regex("""\b(?:AA|AC|AF|AI|AS|BA|B6|CX|DL|EK|EY|F9|IB|JL|KL|LH|NH|QF|QR|SQ|TK|UA|VS|WN|WS) ?\d{1,4}\b""")
     private val identifier = Regex(
         """(?i)\b(?:order|ref(?:erence)?\.?|tracking|shipment|invoice|transaction|product|sku|account|receipt|confirmation|id)(?:\s+(?:no\.?|number|code|id))?[\s:#=-]*$""",
+    )
+    private val longDigitRun = Regex("""\d{10,}""")
+    private val phoneCue = Regex(
+        """(?i)\b(?:tel(?:ephone)?|call|dial|phone|ph|mob(?:ile)?|cell(?:ular)?|fax|hotline|helpline|contact|text|whatsapp)\b""",
+    )
+    // A phone label can sit on the preceding OCR line. Require it to end that line so an
+    // unrelated number farther down does not inherit the cue.
+    private val phoneCueAbove = Regex(
+        """${phoneCue.pattern}(?:[ \t]+(?:us|me|now))?(?:[ \t]+(?:no\.?|number|at|on))?[ \t:.-]*\r?\n[ \t]*$""",
     )
     private val email = Regex("""(?i)(?<![\w.%+@-])[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?![\w@-])""")
     private val phone = Regex("""(?<![\w-])(?:\+?\d|\(\d)[\d(). -]{5,}\d(?![\w-])""")
@@ -79,12 +86,18 @@ object EntityAndQrDetector {
             if (CalendarSelection.parse(it.value) != null) add(it.range, EntityKind.DATE_TIME, it.value)
         }
         address.findAll(text).forEach { add(it.range, EntityKind.ADDRESS, it.value) }
-        flight.findAll(text).forEach { add(it.range, EntityKind.FLIGHT, it.value) }
         phone.findAll(text).forEach { match ->
             val digits = match.value.filter(Char::isDigit)
             val start = match.range.first
             val before = text.substring((start - 48).coerceAtLeast(0), start)
-            if (digits.length in 7..15 && !date.matches(match.value) && !identifier.containsMatchIn(before)) {
+            val beforeLine = before.substringAfterLast('\n')
+            val bareLong = !match.value.startsWith('+') && longDigitRun.containsMatchIn(match.value)
+            if (digits.length in 7..15 &&
+                !date.matches(match.value) &&
+                !before.endsWith('#') &&
+                !identifier.containsMatchIn(before) &&
+                (!bareLong || phoneCue.containsMatchIn(beforeLine) || phoneCueAbove.containsMatchIn(before))
+            ) {
                 val prefix = if (match.value.startsWith('+')) "+" else ""
                 add(match.range, EntityKind.PHONE, prefix + digits)
             }

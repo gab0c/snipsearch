@@ -38,7 +38,7 @@ class EntityActionsTest {
         shadowOf(app.packageManager).setResolveInfosForIntent(probe, listOf(info))
         assertEquals(listOf(address), app.availableActions(candidates))
         assertNull(shadowOf(app).nextStartedActivity)
-        app.actOn(address, {}, {}, {})
+        app.actOn(address, {}, {})
         val intent = shadowOf(app).nextStartedActivity
         assertEquals(Intent.ACTION_VIEW, intent.action)
         assertEquals("geo:0,0?q=12%20A%26B%20Road", intent.dataString)
@@ -55,7 +55,7 @@ class EntityActionsTest {
 
     @Test fun uppercaseLinksUseCustomTabsAndKeepTheOriginalForCopy() {
         val link = DetectedEntity(EntityKind.URL, "HTTPS://example.org/Path")
-        app.actOn(link, {}, {}, {})
+        app.actOn(link, {}, {})
         val intent = shadowOf(app).nextStartedActivity
         assertTrue(intent.hasExtra(BrowserLinkLauncher.SESSION))
         assertEquals("https://example.org/Path", intent.dataString)

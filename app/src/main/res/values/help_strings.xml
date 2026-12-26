@@ -74,4 +74,6 @@
     <string name="about_androidx_credit">The Android Open Source Project, Apache License 2.0</string>
     <string name="about_kotlin" translatable="false">Kotlin, kotlinx.coroutines</string>
     <string name="about_kotlin_credit">JetBrains and contributors, Apache License 2.0</string>
+    <string name="about_trademarks">Trademarks</string>
+    <string name="about_trademarks_body">Search engine names and logos are trademarks of their respective owners. SnipSearch is not affiliated with or endorsed by them.</string>
 </resources>

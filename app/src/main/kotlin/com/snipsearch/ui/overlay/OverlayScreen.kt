@@ -579,13 +579,18 @@ internal fun OverlayScreen(
         if (search.isOpen) TextSearchPane(search, onDismiss, Modifier.align(Alignment.BottomCenter))
         if (translation.isOpen && !search.isOpen) TranslationControls(translation)
         if (!searchResultsVisible) {
+            val cornerAlpha by animateFloatAsState(
+                if (dragging) CORNER_DRAG_ALPHA else 1f, tween(FADE_MILLIS), label = "closeButton",
+            )
             CloseButton(
                 onClose,
                 Modifier
                     .align(Alignment.TopStart)
                     .safeDrawingPadding()
                     .padding(horizontal = TOP_CONTROL_SIDE_MARGIN, vertical = TOP_CONTROL_TOP_MARGIN)
-                    .appear().semantics { traversalIndex = 0f },
+                    .appear()
+                    .graphicsLayer { alpha = cornerAlpha }
+                    .semantics { traversalIndex = 0f },
             )
         }
         if (!search.isOpen && !visual.isOpen) {
@@ -754,9 +759,12 @@ internal fun BoxScope.TextSelection(
             }
             blocks ?: translationBlocks(visible)
         }
+        val cornerAlpha by animateFloatAsState(
+            if (dragging) CORNER_DRAG_ALPHA else 1f, tween(FADE_MILLIS), label = "translateButton",
+        )
         TranslateButton(
             translation.name,
-            services = translation.providers.map { provider ->
+            services = translation.providers.filter { it.id != translation.provider.id }.map { provider ->
                 TranslateService(provider.name, if (provider.remote) R.drawable.ic_translate else R.drawable.ic_on_device) {
                     translation.openWith(provider, visibleBlocks())
                 }
@@ -764,6 +772,7 @@ internal fun BoxScope.TextSelection(
             onClick = { translation.open(visibleBlocks()) },
             modifier = Modifier.align(Alignment.TopEnd).safeDrawingPadding().appear()
                 .padding(horizontal = TOP_CONTROL_SIDE_MARGIN, vertical = TOP_CONTROL_TOP_MARGIN)
+                .graphicsLayer { alpha = cornerAlpha }
                 .onPlacedInRoot(onTranslatePlaced),
         )
     }
@@ -795,7 +804,6 @@ internal fun BoxScope.TextSelection(
         }
         SelectionActionsBubble(
             entities = remember(selected) { EntityAndQrDetector.extract(selected) },
-            onFlight = { search.submit(it, textEngine.provider) },
             engine = textEngine,
             engines = SearchEngine.text,
             onSearch = { engine -> searchSelection(selected) { search.submit(it, engine.provider) } },
@@ -900,6 +908,9 @@ private val TOP_CONTROL_SIDE_MARGIN = 16.dp
 
 /** Space between the status bar and the corner controls. */
 private val TOP_CONTROL_TOP_MARGIN = 12.dp
+
+/** Corner controls fade while a finger drags a selection or handle so text underneath can be read. */
+internal const val CORNER_DRAG_ALPHA = 0.2f
 
 /** A round X in the top-left corner, like other full-screen search overlays. */
 @Composable

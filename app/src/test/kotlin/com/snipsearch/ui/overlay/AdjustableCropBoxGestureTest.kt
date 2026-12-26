@@ -209,6 +209,7 @@ class AdjustableCropBoxGestureTest {
         theLanguageBarDragsByItsButtonsAndLeavesOtherTouchesToTheScreen()
         aTextSelectionStaysUntilSomethingReplacesOrClearsIt()
         holdingAButtonPicksWhereTheFingerLifts()
+        dragStartedElsewherePassesOverCornerButtonWhileDirectTapClicksIt()
     }
 
     private fun aTextSelectionStaysUntilSomethingReplacesOrClearsIt() {
@@ -299,8 +300,10 @@ class AdjustableCropBoxGestureTest {
                     }
                 }
                 val open = requireNotNull(host.open) { "choices open" }
-                // The layer may not recompose here, so place the choices for it: a row above the button.
-                open.rects = List(3) { i -> Rect(button + Offset((i - 1) * 90 * d - 40 * d, -130 * d), Size(80 * d, 70 * d)) }
+                // The layer may not recompose in a stalled Robolectric frame clock, so supply fan rects only when empty.
+                if (open.rects.isEmpty()) {
+                    open.rects = List(3) { i -> Rect(button + Offset(-120 * d, (i - 1) * 80 * d - 35 * d), Size(80 * d, 70 * d)) }
+                }
                 val target = to()
                 for (i in 1..6) send(MotionEvent.ACTION_MOVE, button + (target - button) * (i / 6f))
                 send(MotionEvent.ACTION_UP, target)
@@ -312,6 +315,49 @@ class AdjustableCropBoxGestureTest {
             hold { button + Offset(6 * d, 6 * d) }
             hold { button + Offset(0f, 170 * d) }
             assertEquals(listOf("tap", "b"), picked)
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    private fun dragStartedElsewherePassesOverCornerButtonWhileDirectTapClicksIt() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
+        try {
+            val activity = controller.get()
+            val d = activity.resources.displayMetrics.density
+            fun word(left: Int, top: Int) = PixelRegion((left * d).roundToInt(), (top * d).roundToInt(), ((left + 56) * d).roundToInt(), ((top + 20) * d).roundToInt())
+            // Word 0 sits directly underneath a top-left corner button; word 1 sits below it.
+            val words = listOf(word(16, 16), word(16, 120)).mapIndexed { i, box -> SelectableWord(i, 0..3, box, false) }
+            var selection by mutableStateOf<IntRange?>(null)
+            var cornerClicks = 0
+            val drags = mutableListOf<Boolean>()
+            var canvas by mutableStateOf(IntSize.Zero)
+            activity.setContent {
+                SnipTheme {
+                    Box(Modifier.fillMaxSize().onSizeChanged { canvas = it }) {
+                        val viewport = remember(canvas) { CropViewport(IntSize(canvas.width.coerceAtLeast(1), canvas.height.coerceAtLeast(1)), canvas) }
+                        if (canvas != IntSize.Zero) {
+                            SelectableTextLayer(
+                                words, viewport, viewport.imageBounds, selection, { selection = it }, Modifier.fillMaxSize(),
+                                onDragging = { drags += it },
+                            )
+                        }
+                        HoldButton(
+                            onClick = { cornerClicks++ },
+                            choices = emptyList(),
+                            modifier = Modifier.padding(start = 16.dp, top = 16.dp),
+                        ) {}
+                    }
+                }
+            }
+            frames()
+            val view = descendants(activity.window.decorView).filterIsInstance<ComposeView>().single()
+            // Drag from word 1 up across the corner button onto word 0: selects both words, reports drag, does not click corner.
+            drag(view, Offset(40 * d, 130 * d), listOf(Offset(40 * d, 26 * d)))
+            assertEquals(0..1, selection)
+            assertEquals(0, cornerClicks)
+            assertEquals(listOf(true, false), drags)
+            // Tapping the corner button directly still invokes it.
+            drag(view, Offset(40 * d, 40 * d), emptyList())
+            assertEquals(1, cornerClicks)
         } finally { controller.pause().stop().destroy() }
     }
 

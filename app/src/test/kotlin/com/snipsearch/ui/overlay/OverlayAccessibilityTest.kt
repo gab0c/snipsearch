@@ -38,7 +38,6 @@ import com.snipsearch.extraction.PixelRegion
 import com.snipsearch.extraction.ScreenCode
 import com.snipsearch.ui.theme.SnipTheme
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -64,6 +63,7 @@ class OverlayAccessibilityTest {
     @Test fun overlayControlsLiveRegionsAndActionsAreAccessible() {
         closeControlHasLabelRoleAndMinimumTouchTarget()
         selectionToolbarLabelsRolesAndCopyConfirmation()
+        translateButtonExposesOtherServicesAsCustomActions()
         qrLinkChipExposesCopyCustomActionAndBarcodeCopiesOnTap()
         cropBoxAndCornerHandlesExposeLabelsRolesTargetsAndNudgeActions()
         cropNodesStayOverTheirCornersInRightToLeftLayoutsAndSpeakAtTheEdge()
@@ -125,6 +125,25 @@ class OverlayAccessibilityTest {
             val coupon = nodes.single { it.description == activity.getString(R.string.overlay_copy_coupon, "SAVE20") }
             assertTrue(requireNotNull(coupon.config[SemanticsActions.OnClick].action).invoke())
             assertEquals(1, copiedCount)
+        }
+    }
+
+    private fun translateButtonExposesOtherServicesAsCustomActions() {
+        var picked = ""
+        val services = listOf(
+            TranslateService(R.string.translate_google, R.drawable.ic_translate) { picked = "google" },
+        )
+        withMountedCompose({
+            TranslateButton(R.string.translate_on_device, services, onClick = { picked = "local" }, modifier = Modifier)
+        }) { activity, nodes ->
+            val button = nodes.single { it.config.getOrNull(SemanticsProperties.Role) == Role.Button }
+            val actions = button.config[SemanticsActions.CustomActions]
+            assertEquals(
+                listOf(activity.getString(R.string.translate_screen_with, activity.getString(R.string.translate_google))),
+                actions.map { it.label },
+            )
+            assertTrue(actions.single().action())
+            assertEquals("google", picked)
         }
     }
 

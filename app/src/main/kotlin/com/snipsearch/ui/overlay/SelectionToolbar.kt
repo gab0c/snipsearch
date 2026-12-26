@@ -153,7 +153,7 @@ private fun CopyIcon() {
 /** The other ways to copy selected text, offered while Copy is held. */
 internal class CopyChoices(val asParagraph: () -> Unit, val withLineBreaks: () -> Unit)
 
-/** Copies on a tap. With [choices], holding it and dragging up or down copies the text another way. */
+/** Copies on a tap. With [choices], holding it fans out the other ways to copy the text. */
 @Composable
 private fun CopyButton(label: String, onCopy: () -> Unit, choices: CopyChoices?) {
     if (choices == null) {
@@ -165,10 +165,9 @@ private fun CopyButton(label: String, onCopy: () -> Unit, choices: CopyChoices?)
     HoldButton(
         onClick = onCopy,
         label = label,
-        arrangement = HoldArrangement.UP_DOWN,
         choices = listOf(
-            HoldChoice(paragraph, paragraph, { Icon(painterResource(R.drawable.ic_copy_paragraph), null) }, choices.asParagraph),
-            HoldChoice(lines, lines, { Icon(painterResource(R.drawable.ic_copy_lines), null) }, choices.withLineBreaks),
+            HoldChoice(paragraph, paragraph, { Icon(painterResource(R.drawable.ic_copy_paragraph), null, Modifier.size(24.dp)) }, choices.asParagraph),
+            HoldChoice(lines, lines, { Icon(painterResource(R.drawable.ic_copy_lines), null, Modifier.size(24.dp)) }, choices.withLineBreaks),
         ),
     ) { CopyIcon() }
 }
@@ -211,7 +210,6 @@ internal fun SelectionActionsBubble(
     onCopied: (Boolean) -> Unit = {},
     copyChoices: CopyChoices? = null,
     image: Boolean = false,
-    onFlight: (String) -> Unit = {},
 ) {
     Surface(
         modifier.appear().semantics { isTraversalGroup = true },
@@ -229,7 +227,7 @@ internal fun SelectionActionsBubble(
                 )
                 CopyButton(stringResource(if (image) R.string.overlay_copy_image else R.string.overlay_copy_text), onCopy, copyChoices)
             }
-            EntityActions(entities, onExternalAction, onCopied, onFlight)
+            EntityActions(entities, onExternalAction, onCopied)
         }
     }
 }
