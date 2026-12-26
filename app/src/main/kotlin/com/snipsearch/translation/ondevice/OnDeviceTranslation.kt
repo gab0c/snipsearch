@@ -216,7 +216,7 @@ internal class OnDeviceScreenTranslator(
         val detectionTexts = if (!detect) texts else texts.map { text ->
             if (WEB_ADDRESS.matches(text.trim())) "" else text
         }
-        val sources: List<String?> = if (detect) {
+        val detection = if (detect) {
             // The target is a candidate too, so its blocks are recognized and left alone even with only packs into it.
             val available = packs.pairs.map { it.substringBefore('-') }.toSet() + "en" + target
             // Include uninstalled languages so the overlay can offer their download.
@@ -228,10 +228,12 @@ internal class OnDeviceScreenTranslator(
                     else -> true
                 }
             }
-            SourceLanguageGuess.guessEach(detectionTexts, candidates, installed = available - "en" - target)
+            SourceLanguageGuess.detect(detectionTexts, candidates, installed = available - "en" - target, target)
         } else {
-            List(texts.size) { language(request.source) }
+            val chosen = language(request.source)
+            SourceLanguageGuess.Detection(List(texts.size) { chosen }, offers = setOf(chosen))
         }
+        val sources = detection.languages
         fun tag(code: String) = TRANSLATION_LANGUAGES.first { language(it) == code }
         // The language with the most blocks first, so its download is offered first.
         val foreign = texts.indices.filter { sources[it] != null && sources[it] != target && sources[it] != SourceLanguageGuess.UNKNOWN }
@@ -246,6 +248,7 @@ internal class OnDeviceScreenTranslator(
         languages@ for ((source, indices) in foreign) {
             val route = route(source, target)
             if (route == null) {
+                if (source !in detection.offers) continue  // named, but too little text to ask for a download
                 if (source != "en" && "$source-en" !in packs.pairs) missing += tag(source)
                 if (target != "en" && "en-$target" !in packs.pairs) missing += tag(target)
                 continue
@@ -269,7 +272,7 @@ internal class OnDeviceScreenTranslator(
             }
             var next = 0
             indices.forEachIndexed { k, index ->
-                val translated = blocks[k].indices.map { sentences[next++] }
+                val translated = blocks[k].map { TranslatedNumbers.restore(it, sentences[next++], source, target) }
                 out[index] = translated.joinToString(joiner).trim().ifEmpty { texts[index] }
             }
         }
