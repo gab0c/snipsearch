@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.LaunchedEffect
@@ -112,16 +111,11 @@ private fun LanguagePacksScreen(downloads: PackDownloads, focus: String?) {
     val messages = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     // Freeze groups on entry. Progress, labels and storage update in place under the user's finger.
-    val languages = remember(downloads) {
-        packLanguages().sortedBy {
-            val state = downloads.state(it.code)
-            when {
-                state == PackState.Installed -> 0
-                state.pending -> 1
-                else -> 2
-            }
-        }
+    val (downloaded, others) = remember(downloads) {
+        val (installed, rest) = packLanguages().partition { downloads.state(it.code) == PackState.Installed }
+        installed to rest.sortedBy { if (downloads.state(it.code).pending) 0 else 1 }
     }
+    val languages = downloaded + others
     fun snapshot() = languages.associateWith { downloads.state(it.code) }
     var states by remember(downloads) { mutableStateOf(snapshot()) }
     DisposableEffect(downloads) {
@@ -142,19 +136,28 @@ private fun LanguagePacksScreen(downloads: PackDownloads, focus: String?) {
     }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(
-            Modifier.widthIn(max = ReadingWidth).verticalScroll(rememberScrollState()).padding(24.dp),
+            Modifier.widthIn(max = ReadingWidth).verticalScroll(rememberScrollState()).padding(start = 24.dp, top = 8.dp, end = 24.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text(stringResource(R.string.packs_intro))
-            Text(stringResource(R.string.packs_privacy), style = MaterialTheme.typography.bodySmall)
+            SettingsExplanation(
+                stringResource(R.string.packs_intro),
+                stringResource(R.string.packs_privacy),
+                listOf(stringResource(R.string.packs_more_source), stringResource(R.string.packs_more_pivot)),
+            )
             val used = states.filterValues { it == PackState.Installed }.keys.sumOf { downloads.size(it.code) }
-            Text(stringResource(R.string.packs_storage, Formatter.formatShortFileSize(context, used)), style = MaterialTheme.typography.titleSmall)
-            for ((language, state) in states) {
-                LanguageRow(language, state, downloads, focus == language.tag) {
-                    states = states + (language to PackState.Queued)
-                    downloads.download(language.code)
+            val rows: @Composable (List<PackLanguage>) -> Unit = { group ->
+                for (language in group) {
+                    LanguageRow(language, states.getValue(language), downloads, focus == language.tag) {
+                        states = states + (language to PackState.Queued)
+                        downloads.download(language.code)
+                    }
                 }
             }
+            val storage = if (downloaded.isEmpty()) R.string.packs_storage else R.string.packs_downloaded
+            SectionTitle(stringResource(storage, Formatter.formatShortFileSize(context, used)))
+            rows(downloaded)
+            if (downloaded.isNotEmpty()) SectionTitle(stringResource(R.string.packs_available), Modifier.padding(top = 8.dp))
+            rows(others)
         }
         SnackbarHost(messages, Modifier.align(Alignment.BottomCenter))
     }
@@ -196,17 +199,16 @@ internal fun LanguageRow(
     var confirm by remember(state) { mutableStateOf(false) }
     val delete = state == PackState.Installed
     if (confirm) {
-        AlertDialog(
-            onDismissRequest = { confirm = false },
-            title = { Text(stringResource(if (delete) R.string.packs_confirm_delete else R.string.packs_metered, language.name, size)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirm = false
-                    if (delete) downloads.delete(language.code) else onStartDownload()
-                }) { Text(stringResource(if (delete) R.string.packs_delete else R.string.packs_download)) }
-            },
-            dismissButton = { TextButton(onClick = { confirm = false }) { Text(stringResource(R.string.packs_cancel)) } },
-        )
+        ConfirmDialog(
+            stringResource(if (delete) R.string.packs_confirm_delete else R.string.packs_metered, language.name),
+            stringResource(if (delete) R.string.packs_confirm_delete_body else R.string.packs_metered_body, size),
+            stringResource(if (delete) R.string.packs_delete else R.string.packs_download),
+            destructive = delete,
+            onDismiss = { confirm = false },
+        ) {
+            confirm = false
+            if (delete) downloads.delete(language.code) else onStartDownload()
+        }
     }
     Column(Modifier.fillMaxWidth().highlightLanguage(focus).easeSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         val info: @Composable (Modifier) -> Unit = { modifier ->
@@ -224,11 +226,11 @@ internal fun LanguageRow(
                     is PackState.Failed -> stringResource(failureMessage(state.reason))
                 }
                 Text(
-                    detail, style = MaterialTheme.typography.bodySmall,
+                    detail, style = MaterialTheme.typography.bodyMedium,
                     color = if (state is PackState.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (language.intoEnglishOnly) Text(stringResource(R.string.packs_into_english_only), style = MaterialTheme.typography.bodySmall)
-                if (language.fromEnglishOnly) Text(stringResource(R.string.packs_from_english_only), style = MaterialTheme.typography.bodySmall)
+                if (language.intoEnglishOnly) Text(stringResource(R.string.packs_into_english_only), style = MaterialTheme.typography.bodyMedium)
+                if (language.fromEnglishOnly) Text(stringResource(R.string.packs_from_english_only), style = MaterialTheme.typography.bodyMedium)
             }
         }
         val action: @Composable () -> Unit = {
@@ -253,7 +255,7 @@ internal fun LanguageRow(
             }
         }
         BoxWithConstraints {
-            if (maxWidth < 276.dp * LocalDensity.current.fontScale) {
+            if (maxWidth < 200.dp * LocalDensity.current.fontScale) {
                 Column { info(Modifier.fillMaxWidth()); action() }
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically) {

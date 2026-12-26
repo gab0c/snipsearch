@@ -15,7 +15,10 @@
     <string name="setup_role_title">Make SnipSearch your digital assistant</string>
     <string name="setup_role_body">Tap Choose digital assistant. Under “Default digital assistant app”, select SnipSearch.</string>
     <string name="setup_screen_title">Turn on “Use screen and app data”</string>
-    <string name="setup_screen_body">On the same page, turn on “Use screen and app data”. Some Android versions show “Use text from screen” and “Use screenshot” instead; turn on both. SnipSearch reads the screen only when you open it.</string>
+    <string name="setup_screen_body">On the same page, turn on “Use screen and app data”.</string>
+    <string name="setup_screen_privacy">SnipSearch reads the screen only when you open it.</string>
+    <string name="setup_screen_missing">Don’t see this switch?</string>
+    <string name="setup_screen_other">Some Android versions show “Use text from screen” and “Use screenshot” instead. Turn on both.</string>
     <string name="setup_screen_button">Open assistant settings</string>
     <string name="setup_tile_title">Add the Quick Settings tile</string>
     <string name="setup_tile_body">The tile opens SnipSearch over the screen behind Quick Settings.</string>
@@ -61,6 +64,7 @@
     <string name="settings_tile_added">Already in Quick Settings. Hold the tile to open these settings.</string>
     <string name="settings_setup_row">Setup guide</string>
     <string name="settings_setup_summary">Assistant, screen access, tile and how to open SnipSearch</string>
+    <string name="settings_learn_more">Learn more</string>
     <string name="settings_expand">Show choices</string>
     <string name="settings_collapse">Hide choices</string>
     <string name="settings_packs_none">No languages downloaded</string>

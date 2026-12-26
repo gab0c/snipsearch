@@ -3,7 +3,7 @@ package com.snipsearch.storage
 import android.content.Context
 import com.snipsearch.search.systemTranslationTarget
 
-/** Configuration only. No translation requests, replies or detected languages. */
+/** Configuration and the languages the user picked. No translation requests, replies or detected languages. */
 internal class TranslationStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("translation", Context.MODE_PRIVATE)
 
@@ -29,4 +29,21 @@ internal class TranslationStore(context: Context) {
                 prefs.edit().putString("target", value).apply()
             }
         }
+
+    /** The languages the user last picked by hand to translate from ([source]) or to, the latest first. */
+    fun picked(source: Boolean): List<String> =
+        prefs.getString(pickedKey(source), null).orEmpty().split(',').filter(TAG::matches).take(MAX_PICKED)
+
+    fun addPicked(tag: String, source: Boolean) {
+        if (!tag.matches(TAG)) return
+        val tags = (listOf(tag) + picked(source)).distinct().take(MAX_PICKED)
+        prefs.edit().putString(pickedKey(source), tags.joinToString(",")).apply()
+    }
+
+    private fun pickedKey(source: Boolean) = if (source) "picked_sources" else "picked_targets"
+
+    private companion object {
+        val TAG = Regex("[a-z]{2,3}(-([A-Z]{2}|[0-9]{3}))?")
+        const val MAX_PICKED = 5
+    }
 }

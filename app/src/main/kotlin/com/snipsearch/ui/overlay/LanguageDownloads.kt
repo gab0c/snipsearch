@@ -24,6 +24,7 @@ import com.snipsearch.R
 import com.snipsearch.translation.packs.PackDownloads
 import com.snipsearch.translation.packs.PackState
 import com.snipsearch.ui.settings.LanguageRow
+import com.snipsearch.ui.settings.PrivacyNote
 import com.snipsearch.ui.settings.packLanguages
 import com.snipsearch.ui.settings.pending
 
@@ -54,14 +55,11 @@ internal fun LanguageDownloads(missing: Set<String>, downloads: PackDownloads, o
             Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             style = MaterialTheme.typography.bodyMedium,
         )
+        PrivacyNote(stringResource(R.string.packs_privacy))
         for ((language, state) in states.entries.take(MAX_ROWS)) {
             // An installed language is about to translate the screen, not to be deleted from here.
             if (state != PackState.Installed) LanguageRow(language, state, downloads) { downloads.download(language.code) }
         }
-        Text(
-            stringResource(R.string.translate_download_source),
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         val more = needed.drop(MAX_ROWS)
         if (more.isNotEmpty()) {
             TextButton(onClick = { openSettings(more.first().tag) }) {

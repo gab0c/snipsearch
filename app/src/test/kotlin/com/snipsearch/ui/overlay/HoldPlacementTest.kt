@@ -138,6 +138,25 @@ class HoldPlacementTest {
         }
     }
 
+    @Test fun aBarsChoicesStackOnTheRoomierSideWithTheFirstNearestTheButton() {
+        val sizes = listOf(IntSize(90, 48), IntSize(150, 48), IntSize(230, 70))
+        // A language button at either end of the bar, with the bar at the bottom and at the top.
+        for (x in listOf(portrait.left + 70f, portrait.right - 120f)) for (atBottom in listOf(true, false)) {
+            val y = if (atBottom) portrait.bottom - 40f else portrait.top + 120f
+            val b = Rect(x - 60f, y - 24f, x + 60f, y + 24f)
+            val rects = holdChoiceRects(sizes, b, portrait, spacing, rtl = false, column = true)
+            check(rects, sizes, b, portrait, "column at $x bottom=$atBottom")
+            val away = rects.map { if (atBottom) b.top - it.bottom else it.top - b.bottom }
+            assertEquals(spacing.clearance, away.first(), 0.01f)
+            assertEquals(away.sorted(), away)
+            assertEquals("up and down move along it", 1, choiceTowards(rects, 0, 0, if (atBottom) -1 else 1))
+        }
+        // Too little height for a column: the usual layouts take over.
+        val low = Rect(0f, 0f, 700f, 200f)
+        val b = button(Offset(350f, 170f))
+        check(holdChoiceRects(sizes, b, low, spacing, rtl = false, column = true), sizes, b, low, "low window")
+    }
+
     @Test fun aWindowTooSmallStillShowsEveryChoiceDistinctlyOnScreen() {
         val area = Rect(0f, 0f, 220f, 180f)
         val sizes = List(3) { IntSize(90, 70) }

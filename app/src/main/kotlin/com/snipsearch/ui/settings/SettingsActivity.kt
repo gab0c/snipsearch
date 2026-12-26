@@ -304,24 +304,16 @@ private fun ProviderRow(
         if (expanded) {
             Column(Modifier.padding(start = 16.dp, end = 24.dp, bottom = 12.dp).appear()) {
                 ProviderRadioGroup(title, providers, selected, onSelect)
-                Text(
-                    scope,
-                    Modifier.padding(start = 8.dp, top = 8.dp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall,
-                )
+                PrivacyNote(scope, Modifier.padding(start = 8.dp, top = 8.dp))
             }
         }
     }
 }
 
-/** A full-width button whose northeast arrow says it leaves this screen. */
+/** A full-width button whose northeast arrow says it leaves this screen, filled when it is the [likely] choice. */
 @Composable
-internal fun OpensElsewhereButton(@StringRes label: Int, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    OutlinedButton(
-        onClick = onClick,
-        modifier = modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
-    ) {
+internal fun OpensElsewhereButton(@StringRes label: Int, modifier: Modifier = Modifier, likely: Boolean = false, onClick: () -> Unit) {
+    val content: @Composable RowScope.() -> Unit = {
         Text(stringResource(label))
         Spacer(Modifier.size(ButtonDefaults.IconSpacing))
         Icon(
@@ -330,6 +322,8 @@ internal fun OpensElsewhereButton(@StringRes label: Int, modifier: Modifier = Mo
             modifier = Modifier.size(ButtonDefaults.IconSize),
         )
     }
+    val size = modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
+    if (likely) Button(onClick, size, content = content) else OutlinedButton(onClick, size, content = content)
 }
 
 /** Radio rows for one provider kind. The caller owns the selection and saves each choice. */

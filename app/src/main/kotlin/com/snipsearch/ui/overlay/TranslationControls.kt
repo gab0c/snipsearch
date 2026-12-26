@@ -3,22 +3,20 @@ package com.snipsearch.ui.overlay
 import android.content.Intent
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.window.Dialog
 import com.snipsearch.search.languageName
+import com.snipsearch.search.offeredLanguage
 import com.snipsearch.translation.ondevice.OnDeviceTranslation
+import com.snipsearch.translation.packs.PackState
 import com.snipsearch.ui.settings.TranslationLanguagesActivity
-import java.text.Collator
+import com.snipsearch.ui.settings.packLanguages
 import androidx.annotation.StringRes
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -32,13 +30,22 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -47,6 +54,7 @@ import com.snipsearch.ui.theme.appear
 import com.snipsearch.ui.theme.easeSize
 import com.snipsearch.ui.theme.SLIDE_MILLIS
 import com.snipsearch.search.GoogleTranslate
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /**
@@ -97,7 +105,6 @@ internal class TranslateService(
     val pick: () -> Unit,
 )
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TranslationControls(state: ScreenTranslation) {
     val challenge = state.verification
@@ -105,7 +112,6 @@ internal fun TranslationControls(state: ScreenTranslation) {
         VerificationPanel(challenge, state::submit, state::close)
         return
     }
-    val translated = state.success
     val scroll = rememberScrollState()
     // Dragging the bar, or a tap away from the translated text, uncovers what is beneath it. A drag
     // follows the finger; the other moves slide.
@@ -132,9 +138,8 @@ internal fun TranslationControls(state: ScreenTranslation) {
                 }
             }
             .widthIn(max = 460.dp).fillMaxWidth()
-            // The whole bar drags. Its buttons still take taps.
-            .pointerInput(state, scroll.maxValue) {
-                if (scroll.maxValue > 0) return@pointerInput
+            // The whole bar drags, except by text that scrolls. Its buttons still take taps.
+            .pointerInput(state) {
                 detectVerticalDragGestures(
                     onDragStart = { dragging = true },
                     onDragEnd = { dragging = false },
@@ -148,64 +153,83 @@ internal fun TranslationControls(state: ScreenTranslation) {
         shape = RoundedCornerShape(32.dp), shadowElevation = 8.dp,
     ) {
         Column(
-            Modifier.easeSize().verticalScroll(scroll, enabled = scroll.maxValue > 0).padding(start = 8.dp, top = 2.dp, end = 8.dp, bottom = 8.dp),
+            Modifier.padding(start = 8.dp, top = 2.dp, end = 8.dp, bottom = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             DragHandle(state::moveControls)
-            if (state.providers.size > 1) ProviderChoice(state)
-            if (!state.loading) TranslationStatus(state)
-            if (!state.blocks.isNullOrEmpty() && !state.clearing) {
-                BoxWithConstraints {
-                    val counts = translated?.sources.orEmpty()
-                    val source: @Composable (Modifier) -> Unit = { modifier ->
-                        LanguageChoice(state.source, state.provider.sources, true, counts, modifier) {
-                            state.languages(it, state.target)
-                        }
-                    }
-                    val target: @Composable (Modifier) -> Unit = { modifier ->
-                        LanguageChoice(state.target, state.provider.targets, false, emptyMap(), modifier) { state.languages(state.source, it) }
-                    }
-                    val detected = translated?.detectedSource?.takeIf { state.source == "auto" }
-                    val sourceLabel = when {
-                        detected != null && counts.size > 1 -> stringResource(R.string.translate_more, languageName(detected), counts.size - 1)
-                        detected != null -> languageName(detected)
-                        state.source == "auto" -> stringResource(R.string.translate_detect)
-                        else -> languageName(state.source)
-                    }
-                    val longest = maxOf(sourceLabel.length, languageName(state.target).length)
-                    val minimum = if (longest > 12) 390.dp else 270.dp
-                    val stacked = maxWidth < minimum * LocalDensity.current.fontScale
-                    if (stacked) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            source(Modifier.fillMaxWidth())
-                            target(Modifier.fillMaxWidth())
-                            if (translated != null || state.loading) Box(Modifier.align(Alignment.CenterHorizontally)) { OriginalButton(state) }
-                        }
-                    } else {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            source(Modifier.weight(1f))
-                            Text(if (LocalLayoutDirection.current == LayoutDirection.Rtl) "←" else "→", style = MaterialTheme.typography.titleLarge)
-                            target(Modifier.weight(1f))
-                            if (translated != null || state.loading) OriginalButton(state)
-                        }
+            // Large text scrolls here, above the languages, which stay on one row in reach.
+            Column(
+                Modifier.weight(1f, fill = false).easeSize().verticalScroll(scroll, enabled = scroll.maxValue > 0),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (state.providers.size > 1) ProviderChoice(state)
+                if (!state.loading) TranslationStatus(state)
+                if (state.success == null && !state.loading && !state.blocks.isNullOrEmpty()) {
+                    val failed = state.message == R.string.privacy_clear_failed
+                    Button(if (failed) state::retryClear else state::submit, enabled = !state.clearing) {
+                        Text(stringResource(when {
+                            failed -> R.string.privacy_clear_session
+                            state.message == null || state.needsConsent -> R.string.translate_submit
+                            else -> R.string.translate_retry
+                        }))
                     }
                 }
             }
-            if (translated == null && !state.loading) {
-                FlowRow(horizontalArrangement = Arrangement.Center, verticalArrangement = Arrangement.Center) {
-                    TextButton(onClick = state::close) { Text(stringResource(R.string.translate_exit)) }
-                    if (!state.blocks.isNullOrEmpty()) {
-                        if (state.message == R.string.privacy_clear_failed) {
-                            Button(onClick = state::retryClear) { Text(stringResource(R.string.privacy_clear_session)) }
-                        } else {
-                            Button(onClick = state::submit, enabled = !state.clearing) {
-                                Text(stringResource(if (state.message == null || state.needsConsent) R.string.translate_submit else R.string.translate_retry))
-                            }
-                        }
-                    }
-                }
-            }
+            Spacer(Modifier.height(4.dp))
+            if (!state.blocks.isNullOrEmpty() && !state.clearing) LanguagePair(state)
+            else TextButton(onClick = state::close) { Text(stringResource(R.string.translate_exit)) }
         }
+    }
+}
+
+/** From, to and back, always on one row. Text that doesn't fit shrinks a little, then fades. */
+@Composable
+private fun LanguagePair(state: ScreenTranslation) {
+    val context = LocalContext.current
+    val locales = LocalConfiguration.current.locales
+    val system = remember(locales) { (0 until locales.size()).mapNotNull { offeredLanguage(locales[it]) } }
+    // English needs no download. A download that finishes translates again, which changes the result.
+    val installed = remember(context, state.result) {
+        val downloads = OnDeviceTranslation.downloads(context)
+        listOf("en") + packLanguages().filter { downloads.state(it.code) == PackState.Installed }.map { it.tag }
+    }
+    val auto = state.source == "auto"
+    // Keep the detected languages while the next translation loads.
+    val detected = state.onScreen.entries.sortedByDescending { it.value }.map { it.key }.takeIf { auto }.orEmpty()
+    val source = languageNameParts(
+        if (auto && detected.isEmpty()) stringResource(R.string.translate_detect) else languageName(detected.firstOrNull() ?: state.source),
+    )
+    val target = languageNameParts(languageName(state.target))
+    val twoLines = source.second != null || target.second != null
+    @Composable
+    fun RowScope.choice(from: Boolean, name: Pair<String, String?>, description: String) {
+        val options = if (from) state.provider.sources else state.provider.targets
+        LanguageButton(
+            from, if (from) state.source else state.target, options,
+            remember(from, state.source, state.target, options, state.onScreen, system, installed) {
+                languageMenu(from, state.source, state.target, options, state.onScreen, state.picked(from), system, installed)
+            },
+            if (from) state.onScreen else emptyMap(), description, Modifier.weight(1f).fillMaxHeight(),
+            select = { if (from) state.languages(it, state.target) else state.languages(state.source, it) },
+        ) {
+            LanguageLabel(name.first, name.second, if (from) detected.size - 1 else 0, from && detected.isNotEmpty(), twoLines)
+        }
+    }
+    Row(
+        Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        choice(true, source, when {
+            detected.isNotEmpty() -> stringResource(R.string.translate_source_detected, languageList(detected))
+            auto -> stringResource(R.string.translate_detect_language)
+            else -> stringResource(R.string.translate_source, languageName(state.source))
+        })
+        Icon(
+            painterResource(R.drawable.ic_arrow_back), null, Modifier.size(20.dp).rotate(180f),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        choice(false, target, stringResource(R.string.translate_target, languageName(state.target)))
+        OriginalButton(state)
     }
 }
 
@@ -316,74 +340,145 @@ private fun ProviderChoice(state: ScreenTranslation) {
     }
 }
 
+/** A pill on one line. On two, corners any rounder would cut into the text. */
+private val LanguageShape = RoundedCornerShape(24.dp)
+
+/** Tap for every language, or hold for the likely ones. */
 @Composable
-private fun LanguageChoice(
-    code: String, options: List<String>, from: Boolean, counts: Map<String, Int>, modifier: Modifier, select: (String) -> Unit,
+private fun LanguageButton(
+    from: Boolean, current: String, options: List<String>, menu: LanguageMenu, counts: Map<String, Int>,
+    description: String, modifier: Modifier, select: (String) -> Unit, label: @Composable () -> Unit,
 ) {
-    var expanded by remember { mutableStateOf(false) }
-    val auto = stringResource(R.string.translate_detect)
-    val detected = counts.maxByOrNull { it.value }?.key?.takeIf { code == "auto" }
-    val name = if (code == "auto" && detected == null) auto else languageName(detected ?: code)
-    val label = if (detected != null && counts.size > 1) stringResource(R.string.translate_more, name, counts.size - 1) else name
-    val description = when {
-        detected != null -> stringResource(R.string.translate_source_detected, label)
-        else -> stringResource(if (from) R.string.translate_source else R.string.translate_target, label)
+    var searching by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    CompositionLocalProvider(LocalContentColor provides colors.onSecondaryContainer) {
+        HoldButton(
+            onClick = { searching = true },
+            choices = menu.held.map { tag ->
+                val name = if (tag == "auto") stringResource(R.string.translate_detect_language) else languageName(tag)
+                val action = if (tag == "auto") name
+                else stringResource(if (from) R.string.translate_from_language else R.string.translate_to_language, name)
+                HoldChoice(name, action, null) { select(tag) }
+            },
+            modifier = modifier.background(colors.secondaryContainer, LanguageShape),
+            label = description, shape = LanguageShape, inBar = true, content = label,
+        )
     }
-    FilledTonalButton(
-        onClick = { expanded = true }, contentPadding = PaddingValues(horizontal = 8.dp),
-        modifier = modifier.heightIn(min = 48.dp).semantics { contentDescription = description },
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(label)
-            if (detected != null) Text(stringResource(R.string.translate_detected), style = MaterialTheme.typography.labelSmall)
-        }
-    }
-    if (expanded) {
-        Dialog(onDismissRequest = { expanded = false }) {
-            Surface(shape = MaterialTheme.shapes.extraLarge) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    var query by remember { mutableStateOf("") }
-                    val sorted = remember(options, counts) {
-                        val byName = compareBy(Collator.getInstance()) { tag: String -> languageName(tag) }
-                        options.sortedWith(compareByDescending<String> { counts[it] ?: 0 }.then(byName))
-                    }
-                    val filtered = sorted.filter { languageName(it).contains(query.trim(), ignoreCase = true) }
-                    val selectedIndex = sorted.indexOf(code).coerceAtLeast(0)
-                    val list = rememberLazyListState(selectedIndex)
-                    OutlinedTextField(
-                        value = query, onValueChange = { query = it }, singleLine = true,
-                        label = { Text(stringResource(R.string.translate_find)) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    if (from) LanguageOption(auto, code == "auto", null) { expanded = false; select("auto") }
-                    LaunchedEffect(query) {
-                        list.scrollToItem(if (query.isBlank()) selectedIndex else 0)
-                    }
-                    if (filtered.isEmpty()) Text(stringResource(R.string.translate_no_match), Modifier.padding(12.dp))
-                    LazyColumn(state = list) {
-                        items(filtered, key = { it }) { tag ->
-                            LanguageOption(languageName(tag), tag == code, counts[tag]) { expanded = false; select(tag) }
-                        }
-                    }
-                }
-            }
+    if (searching) {
+        LanguagePicker(from, current, options, menu, counts, dismiss = { searching = false }) {
+            searching = false
+            select(it)
         }
     }
 }
 
+/**
+ * A language with its qualifier under it, as in "Chinese" over "Simplified". [more] counts further
+ * detected languages. "Detected" shows only where it costs no height: beside a qualifier, or on a
+ * second line when there is one anyway ([twoLines]) or the text is small enough.
+ */
 @Composable
-private fun LanguageOption(name: String, current: Boolean, count: Int?, pick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { selected = current }.clickable(onClick = pick).padding(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+private fun LanguageLabel(name: String, qualifier: String?, more: Int, detected: Boolean, twoLines: Boolean) {
+    val style = MaterialTheme.typography.labelLarge
+    val small = MaterialTheme.typography.labelSmall
+    val room = twoLines || with(LocalDensity.current) { style.lineHeight.toDp() + small.lineHeight.toDp() } <= 48.dp
+    Column(
+        Modifier.padding(horizontal = 8.dp, vertical = if (twoLines) 4.dp else 0.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(name)
-            if (count != null) Text(pluralStringResource(R.plurals.translate_blocks, count, count), style = MaterialTheme.typography.labelSmall)
+        val note = stringResource(R.string.translate_detected)
+        if (more > 0) {
+            NameAndCount(name, stringResource(R.string.translate_more, more), style, stack = qualifier == null) {
+                if (qualifier == null && room) TextIfItFits(note, small) {}
+            }
+        } else FittedText(name, style)
+        when {
+            qualifier != null && detected -> TextIfItFits("$qualifier · $note", small) { FittedText(qualifier, small) }
+            qualifier != null -> FittedText(qualifier, small)
+            detected && more == 0 && room -> TextIfItFits(note, small) {}
         }
-        if (current) Icon(painterResource(R.drawable.ic_check), null)
     }
 }
+
+/** [count] after [name], with [note] below, or under it in place of the note if it may [stack] and would cut the name short. */
+@Composable
+private fun NameAndCount(name: String, count: String, style: TextStyle, stack: Boolean, note: @Composable () -> Unit) = Layout(
+    { FittedText(name, style); Text(count, style = style, maxLines = 1, softWrap = false); Box { note() } },
+) { (nameLine, countLine, noteLine), constraints ->
+    val loose = constraints.copy(minWidth = 0, minHeight = 0)
+    val gap = 4.dp.roundToPx()
+    val second = countLine.measure(loose)
+    // Not second.width: asked only for a height, as by the row, Compose measures without real widths.
+    val room = (loose.maxWidth - gap - countLine.maxIntrinsicWidth(Constraints.Infinity)).coerceAtLeast(0)
+    if (stack && nameLine.maxIntrinsicWidth(Constraints.Infinity) * SMALLEST_LABEL > room) {
+        val first = nameLine.measure(loose)
+        val width = maxOf(first.width, second.width)
+        layout(width, first.height + second.height) {
+            first.placeRelative((width - first.width) / 2, 0)
+            second.placeRelative((width - second.width) / 2, first.height)
+        }
+    } else {
+        val first = nameLine.measure(loose.copy(maxWidth = room))
+        val below = noteLine.measure(loose)
+        val top = first.width + gap + second.width
+        val width = maxOf(top, below.width)
+        layout(width, maxOf(first.height, second.height) + below.height) {
+            first.placeRelative((width - top) / 2, 0)
+            second.placeRelative((width - top) / 2 + first.width + gap, 0)
+            below.placeRelative((width - below.width) / 2, maxOf(first.height, second.height))
+        }
+    }
+}
+
+/** [text] where there is width for all of it, otherwise [instead]. */
+@Composable
+private fun TextIfItFits(text: String, style: TextStyle, instead: @Composable () -> Unit) = Layout(
+    { Text(text, style = style, maxLines = 1, softWrap = false); instead() },
+) { options, constraints ->
+    val shown = if (options[0].maxIntrinsicWidth(Constraints.Infinity) <= constraints.maxWidth) options[0] else options.getOrNull(1)
+    val placeable = shown?.measure(constraints.copy(minWidth = 0, minHeight = 0))
+    layout(placeable?.width ?: 0, placeable?.height ?: 0) { placeable?.place(0, 0) }
+}
+
+/** One line that shrinks slightly to fit, then fades out at its end. */
+@Composable
+private fun FittedText(text: String, style: TextStyle) {
+    var cut by remember { mutableStateOf(false) }
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    Text(
+        text,
+        Modifier.graphicsLayer {
+            clip = cut
+            compositingStrategy = if (cut) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+        }.drawWithContent {
+            drawContent()
+            if (cut) {
+                val end = if (rtl) 0f else size.width
+                val fade = 16.dp.toPx()
+                drawRect(
+                    Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), if (rtl) fade else end - fade, end),
+                    blendMode = BlendMode.DstIn,
+                )
+            }
+        }.layout { measurable, constraints ->
+            val line = measurable.measure(constraints.copy(minWidth = 0, maxWidth = Constraints.Infinity))
+            val scale = (constraints.maxWidth / line.width.coerceAtLeast(1).toFloat()).coerceIn(SMALLEST_LABEL, 1f)
+            val width = ceil(line.width * scale).toInt().coerceAtMost(constraints.maxWidth)
+            cut = line.width * scale > constraints.maxWidth + 1f
+            layout(width, line.height) {
+                line.placeWithLayer(if (rtl) width - line.width else 0, 0) {
+                    scaleX = scale
+                    scaleY = scale
+                    transformOrigin = TransformOrigin(if (rtl) 1f else 0f, 0.5f)
+                }
+            }
+        },
+        style = style, maxLines = 1, softWrap = false,
+    )
+}
+
+/** How small a long language name gets before it fades instead. */
+private const val SMALLEST_LABEL = 0.7f
 
 @Composable
 private fun VerificationPanel(google: GoogleTranslate, retry: () -> Unit, close: () -> Unit) {
