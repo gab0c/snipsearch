@@ -20,7 +20,7 @@
 
 - **Search any text on screen.** Drag across words, even in images or apps that don't let you select text, then search or copy them. Select a street address to open a map, a date or time to draft a calendar event, or a flight number to search for it. You can also dial a phone number, compose an email or copy a coupon or tracking code. When several actions match, tap **…** to choose one.
 - **Hold a button for more.** Hold **Search** and slide to another search engine to use it once, **Copy** to copy wrapped lines as one paragraph, or the translate button to pick the service.
-- **[Translate in place](#translate-a-screen).** Read translated text right where it appeared on the screen. Translate on the phone with Mozilla's Firefox Translations models once you download a language, or with Google Translate.
+- **[Translate in place](#translate-a-screen).** Read translated text right where it appeared on the screen. Translate on the phone with Mozilla's Firefox Translations models once you download a language, or with Google Translate or DeepL.
 - **Search or copy part of an image.** Circle something to crop it, adjust the box, then search it with Google Lens, Bing Visual Search or Yandex, or copy it to paste somewhere else.
 - **Open QR codes and barcodes.** Codes on screen are decoded on the phone and labeled with a chip. Tap a link to inspect the full address before opening it, or hold a chip to copy. Other codes copy on a tap. Wi-Fi chips show only the network name. Overlapping chips share a list.
 - **See results without leaving the screen.** Results from Google, DuckDuckGo, Brave Search or Startpage open in a sheet over the frozen screen. Results you tap open in your browser. Back returns to your selection.
@@ -39,7 +39,7 @@ flowchart LR
     end
     subgraph web ["Only after you tap Search or Translate"]
         text["Text search<br>Google, DuckDuckGo,<br>Brave, Startpage"]
-        translate["Screen text<br>Google Translate"]
+        translate["Screen text<br>Google Translate or DeepL"]
         image["Image search<br>Google Lens,<br>Bing, Yandex"]
     end
     subgraph downloads ["Only when you tap Download in Settings"]
@@ -60,13 +60,15 @@ flowchart LR
 
 ## Translate a screen
 
-Open SnipSearch over the screen you want to read. When recognition finishes, tap the translate button. It names the service it uses: **On device** or **Google Translate**. Hold it and slide to the other one to switch. The target defaults to your phone's language. The source starts as **Detect**, and the language bar highlights languages other than your target. For example, **French +1** means it found French and one other language. Tap the source to see counts or search the list. If a language isn't downloaded yet, SnipSearch names it and shows a **Download** button. The screen translates by itself when the download finishes. Tap either language to change it, even while a translation is loading, and the screen translates again. Tap the service name above the language buttons to switch between **On device** and **Google Translate**. SnipSearch starts with the one you used last. Select translated words to search or copy them. Drag the language bar up or down if it covers something, or tap away from the text to send it to the other end of the screen. Tap the back arrow in the language bar to show the original and select images.
+Open SnipSearch over the screen you want to read. When recognition finishes, tap the translate button. It names the service it uses, such as **On device** or **Google Translate**. Hold it and slide to another service to switch. The target defaults to your phone's language. The source starts as **Detect**, and the language bar highlights languages other than your target. For example, **French +1** means it found French and one other language. Tap the source to see counts or search the list. If a language isn't downloaded yet, SnipSearch names it and shows a **Download** button. The screen translates by itself when the download finishes. Tap either language to change it, even while a translation is loading, and the screen translates again. Tap the service name above the language buttons to switch services. SnipSearch starts with the one you used last. Select translated words to search or copy them. Drag the language bar up or down if it covers something, or tap away from the text to send it to the other end of the screen. Tap the back arrow in the language bar to show the original and select images.
 
 **On device.** The first time you translate a language, tap **Download** in the language bar. To download languages ahead of time or delete them, open the SnipSearch app and tap **On-device translation**. There are 36 languages, SnipSearch can read the script of each on screen, and each one translates to and from English with Mozilla's Firefox Translations models. A language is a 43–106 MB download. After that, translation works without network access and the text never leaves your phone. **Detect** guesses the language of each block of text on its own. Blocks already in the target language, or in a language you haven't downloaded, stay as they are. Translating between two languages other than English, such as Spanish to German, goes through English, so download both.
 
 To try the demo, open SnipSearch over [Japanese Wikipedia's Mount Fuji article](https://ja.wikipedia.org/wiki/富士山) and translate it with **On device**. **Detect** finds the Japanese by itself and offers its download.
 
 **Google Translate.** You don't need to download a language, but it needs network access. The first time, confirm that you want to send the visible text to Google by tapping **Translate**. After that, translating or changing a language sends the text immediately. To be asked again, open SnipSearch and tap **Ask again** beside Google Translate. The screenshot stays on your phone. Google Translate uses Google's web service, which can change or rate-limit requests. If Google asks for verification, complete it in the embedded browser and tap **Retry**.
+
+**DeepL.** To use DeepL's official API with your own key, open SnipSearch and tap **DeepL API key**. The key is stored encrypted, and DeepL then appears beside the other services. It asks before the first time it sends screen text, like Google Translate. With a free key, DeepL may use the text to train its models.
 
 ## Privacy and security
 

@@ -2,8 +2,10 @@ package com.snipsearch.search
 
 import android.content.Context
 import android.icu.util.ULocale
+import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import com.snipsearch.R
+import com.snipsearch.storage.DeepLKeyStore
 import com.snipsearch.translation.ondevice.OnDeviceTranslation
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
@@ -47,7 +49,7 @@ internal data class TranslationRequest(val texts: List<String>, val source: Stri
     override fun toString() = "TranslationRequest(${texts.size} blocks)"
 
     private companion object {
-        val language = Regex("[a-z]{2,3}(-[A-Z]{2})?")
+        val language = Regex("[a-z]{2,3}(-([A-Z]{2}|[0-9]{3}))?")
     }
 }
 
@@ -62,6 +64,8 @@ internal sealed interface TranslationResult {
         val detectedSource get() = sources.maxByOrNull { it.value }?.key
         override fun toString() = "Success(${texts.size} blocks)"
     }
+    /** The service said no, or couldn't be reached. [message] tells the user what to do. */
+    data class Refused(@param:StringRes val message: Int) : TranslationResult
     data object Failed : TranslationResult
     data object Clearing : TranslationResult
     data object Cleared : TranslationResult
@@ -86,13 +90,31 @@ internal class TranslationProvider(
     val remote: Boolean,
     val sources: List<String> = TRANSLATION_LANGUAGES,
     val targets: List<String> = TRANSLATION_LANGUAGES,
+    @param:DrawableRes val icon: Int = if (remote) R.drawable.ic_translate else R.drawable.ic_on_device,
+    val brandIcon: Boolean = false,
+    @param:StringRes val caution: Int? = null,
     val create: (Context, CoroutineScope) -> ScreenTranslator,
 ) {
-    /** [preferred] when this provider offers it, otherwise the system language or English, otherwise its first target. */
-    fun target(preferred: String): String = preferred.takeIf { it in targets }
-        ?: systemTranslationTarget().takeIf { it in targets }
-        ?: "en".takeIf { it in targets }
-        ?: targets.first()
+    /** [preferred] when this provider offers it, otherwise another variant, the system language, English, or its first target. */
+    fun target(preferred: String, locale: Locale = Locale.getDefault()): String =
+        matchTarget(preferred, locale)
+            ?: matchTarget(systemTranslationTarget(locale), locale)
+            ?: matchTarget("en", locale)
+            ?: targets.first()
+
+    private fun matchTarget(tag: String, locale: Locale): String? {
+        if (tag in targets) return tag
+        val base = tag.substringBefore('-')
+        // Never swap Simplified and Traditional Chinese.
+        if (base == "zh") return null
+        val variants = targets.filter { it == base || it.startsWith("$base-") }
+        if (variants.isEmpty()) return null
+        val country = locale.country
+        if (country.isNotEmpty()) {
+            variants.firstOrNull { it == "$base-$country" }?.let { return it }
+        }
+        return variants.first()
+    }
 }
 
 internal object TranslationProviders {
@@ -100,12 +122,27 @@ internal object TranslationProviders {
         GoogleTranslate(context, scope)
     }
 
+    private val deepl = TranslationProvider(
+        "deepl",
+        R.string.translate_deepl,
+        remote = true,
+        sources = DEEPL_SOURCES,
+        targets = DEEPL_TARGETS,
+        icon = R.drawable.ic_service_deepl,
+        brandIcon = true,
+        caution = R.string.deepl_caution,
+    ) { context, scope ->
+        val keys = DeepLKeyStore(context)
+        DeepLTranslate(scope, { UploadNetworkCheck.hasInternetCapability(context) }, keys::read)
+    }
+
     /** The providers that receive screen text, and so need the user's agreement. */
-    val remote: List<TranslationProvider> = listOf(google)
+    fun remote(context: Context): List<TranslationProvider> =
+        if (DeepLKeyStore(context).saved) listOf(google, deepl) else listOf(google)
 
     /**
      * The providers the overlay offers, in order of preference. On-device translation comes first,
      * because screen text never leaves the phone. Without a language it needs, the overlay offers the download.
      */
-    fun available(context: Context): List<TranslationProvider> = listOf(OnDeviceTranslation.provider(context)) + remote
+    fun available(context: Context): List<TranslationProvider> = listOf(OnDeviceTranslation.provider(context)) + remote(context)
 }

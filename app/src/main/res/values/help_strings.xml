@@ -14,7 +14,7 @@
     <string name="practice_step_code">Hold the link chip to copy it.</string>
     <string name="practice_picture">Drawing of a striped lighthouse on a cliff by the sea</string>
     <string name="practice_code">QR code for %1$s</string>
-    <string name="practice_privacy">Nothing leaves your phone while you select and copy. Searching, translating with Google or opening the link does go online, as it would on any screen.</string>
+    <string name="practice_privacy">Nothing leaves your phone while you select and copy. Searching, opening the link and translating with an online service do go online, as they would on any screen.</string>
 
     <string name="help_title">How to use SnipSearch</string>
     <string name="help_section_gestures">Gestures</string>
@@ -31,7 +31,7 @@
     <string name="help_code_title">QR codes and barcodes</string>
     <string name="help_code_body">Tap a link to check its address before opening it. Hold a code to copy it. Tap grouped codes to choose one.</string>
     <string name="help_translate_title">Translate</string>
-    <string name="help_translate_body">Tap the translate button to translate the screen in place. Hold it to choose On device or Google Translate.</string>
+    <string name="help_translate_body">Tap the translate button to translate the screen in place. Hold it to choose another service.</string>
     <string name="help_back_title">Go back</string>
     <string name="help_back_body">Back goes through the page history, then returns to your selection. Back again or the X closes SnipSearch and deletes the captured screen.</string>
     <string name="help_section_sent">What is sent, and when</string>
@@ -43,6 +43,8 @@
     <string name="help_sent_image_body">Only the area inside the box goes to your image search engine when you tap Search.</string>
     <string name="help_sent_google_title">Google Translate</string>
     <string name="help_sent_google_body">The text on the screen goes to Google when you translate. SnipSearch asks the first time. After that, choosing Google, tapping Translate with Google or changing languages while using Google sends it right away. The picture stays on your phone.</string>
+    <string name="help_sent_deepl_title" translatable="false">DeepL</string>
+    <string name="help_sent_deepl_body">The text on the screen goes to DeepL, with your API key, when you translate. SnipSearch asks the first time. With a free key, DeepL may use the text to train its models.</string>
     <string name="help_sent_device_title">On-device translation</string>
     <string name="help_sent_device_body">Sends nothing. Downloading a language contacts Mozilla, or GitHub if that fails.</string>
     <string name="help_sent_browser_title">Links</string>
