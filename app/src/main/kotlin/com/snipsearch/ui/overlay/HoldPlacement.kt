@@ -23,6 +23,8 @@ internal class HoldSpacing(
  * 2. End-side fan: horizontal mirror of the start-side fan.
  * 3. Single row directly above [button].
  * 4. Single row directly below [button].
+ *
+ * With [column] a single column above or below [button] comes first, with the first choice nearest the button.
  */
 internal fun holdChoiceRects(
     sizes: List<IntSize>,
@@ -30,8 +32,10 @@ internal fun holdChoiceRects(
     area: Rect,
     spacing: HoldSpacing,
     rtl: Boolean,
+    column: Boolean = false,
 ): List<Rect> {
     if (sizes.isEmpty()) return emptyList()
+    if (column) columnBeside(sizes, button, area, spacing)?.let { return it }
     val startSide = if (rtl) 1 else -1
     return sideFan(sizes, button, area, spacing, startSide)
         ?: sideFan(sizes, button, area, spacing, -startSide)
@@ -81,6 +85,18 @@ private fun sideFan(
         y = bottom + gap
     }
     return rects
+}
+
+/** One column on the side of [button] with more room, reading outwards from it. Null if it is too tall for that side. */
+private fun columnBeside(sizes: List<IntSize>, button: Rect, area: Rect, spacing: HoldSpacing): List<Rect>? {
+    val above = button.top - area.top >= area.bottom - button.bottom
+    var edge = if (above) button.top - spacing.clearance else button.bottom + spacing.clearance
+    return sizes.map { size ->
+        val top = if (above) edge - size.height else edge
+        val left = (button.center.x - size.width / 2f).within(area.left, area.right - size.width)
+        edge = if (above) top - spacing.gap else top + size.height + spacing.gap
+        Rect(left, top, left + size.width, top + size.height).also { if (!it.inside(area)) return null }
+    }
 }
 
 /** Single row directly above or below [button], clamped horizontally inside [area] in reading order. */

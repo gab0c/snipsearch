@@ -27,14 +27,17 @@ internal fun languageName(tag: String, locale: Locale = Locale.getDefault()): St
 }
 
 /** The offered language closest to [locale], or English when the system language is not offered. */
-internal fun systemTranslationTarget(locale: Locale = Locale.getDefault()): String {
+internal fun systemTranslationTarget(locale: Locale = Locale.getDefault()): String = offeredLanguage(locale) ?: "en"
+
+/** The offered language closest to [locale], or null. */
+internal fun offeredLanguage(locale: Locale): String? {
     val tag = when (val language = locale.language) {
         "zh" -> if (locale.script == "Hant" || (locale.script.isEmpty() && locale.country in setOf("TW", "HK", "MO"))) "zh-TW" else "zh-CN"
         "iw" -> "he"
         "in" -> "id"
         else -> language
     }
-    return tag.takeIf { it in TRANSLATION_LANGUAGES } ?: "en"
+    return tag.takeIf { it in TRANSLATION_LANGUAGES }
 }
 
 /** One explicit screen translation. The block index is also its position in the response. */

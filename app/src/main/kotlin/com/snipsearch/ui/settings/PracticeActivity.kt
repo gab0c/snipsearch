@@ -61,7 +61,7 @@ class PracticeActivity : ComponentActivity() {
                 SettingsPage(stringResource(R.string.practice_title), onBack = ::finish) {
                     Column(Modifier.padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         if (roleHeld) {
-                            Text(stringResource(R.string.practice_open))
+                            SettingsExplanation(stringResource(R.string.practice_open))
                             Text(stringResource(guide.trigger.instruction), style = MaterialTheme.typography.titleMedium)
                             // Nothing says whether that shortcut is on, so name the way to turn it on and the tile.
                             val tile = when {
@@ -70,21 +70,17 @@ class PracticeActivity : ComponentActivity() {
                                 else -> null
                             }
                             for (other in listOfNotNull(tile, guide.hint)) {
-                                Text(stringResource(other), style = MaterialTheme.typography.bodySmall)
+                                Text(stringResource(other), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                             }
                         } else {
-                            Text(stringResource(R.string.practice_open_first))
+                            SettingsExplanation(stringResource(R.string.practice_open_first))
                             Button(
                                 onClick = { startActivity(Intent(this@PracticeActivity, SetupActivity::class.java)) },
                                 Modifier.defaultMinSize(minHeight = 48.dp),
                             ) { Text(stringResource(R.string.settings_card_button)) }
                         }
                         PracticePage()
-                        Text(
-                            stringResource(R.string.practice_privacy),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
+                        PrivacyNote(stringResource(R.string.practice_privacy))
                     }
                 }
             }

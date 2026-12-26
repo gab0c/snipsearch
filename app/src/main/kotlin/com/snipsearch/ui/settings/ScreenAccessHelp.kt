@@ -43,7 +43,7 @@ import com.snipsearch.ui.theme.appear
 internal fun ScreenAccessHelp(onOpenAssistantSettings: () -> Unit, onClose: () -> Unit) {
     HelpCard(R.string.screen_help_title, R.string.screen_help_body, onClose) {
         ReferencePhoto(R.drawable.setup_assistant_page, ScreenDataSwitch, R.string.setup_screen_photo)
-        OpensElsewhereButton(R.string.setup_screen_button, onClick = onOpenAssistantSettings)
+        OpensElsewhereButton(R.string.setup_screen_button, likely = true, onClick = onOpenAssistantSettings)
     }
 }
 
@@ -68,7 +68,7 @@ internal fun CaptureTimeoutHelp(onRetry: () -> Unit, onOpenAssistantSettings: ()
 internal fun AssistantNotReadyHelp(roleHeld: Boolean, onSetUp: () -> Unit, onClose: () -> Unit) {
     if (roleHeld) {
         HelpCard(R.string.not_ready_title, R.string.not_ready_starting, onClose) {
-            OpensElsewhereButton(R.string.setup_screen_button, onClick = onSetUp)
+            OpensElsewhereButton(R.string.setup_screen_button, likely = true, onClick = onSetUp)
         }
     } else {
         HelpCard(R.string.not_ready_title, R.string.not_ready_no_role, onClose) {

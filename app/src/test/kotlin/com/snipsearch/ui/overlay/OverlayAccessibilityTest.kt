@@ -15,11 +15,16 @@ import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -29,14 +34,22 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import com.snipsearch.R
 import com.snipsearch.extraction.DetectedEntity
 import com.snipsearch.extraction.EntityKind
 import com.snipsearch.extraction.PixelRegion
 import com.snipsearch.extraction.ScreenCode
+import com.snipsearch.search.ScreenTranslator
+import com.snipsearch.search.TranslationProvider
+import com.snipsearch.search.TranslationRequest
+import com.snipsearch.search.TranslationResult
 import com.snipsearch.ui.theme.SnipTheme
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -64,6 +77,7 @@ class OverlayAccessibilityTest {
         closeControlHasLabelRoleAndMinimumTouchTarget()
         selectionToolbarLabelsRolesAndCopyConfirmation()
         translateButtonExposesOtherServicesAsCustomActions()
+        theLanguageBarKeepsOneRowAtAnySizeAndNamesLanguagesInFull()
         qrLinkChipExposesCopyCustomActionAndBarcodeCopiesOnTap()
         cropBoxAndCornerHandlesExposeLabelsRolesTargetsAndNudgeActions()
         cropNodesStayOverTheirCornersInRightToLeftLayoutsAndSpeakAtTheEdge()
@@ -144,6 +158,46 @@ class OverlayAccessibilityTest {
             )
             assertTrue(actions.single().action())
             assertEquals("google", picked)
+        }
+    }
+
+    private fun theLanguageBarKeepsOneRowAtAnySizeAndNamesLanguagesInFull() {
+        val translator = object : ScreenTranslator {
+            override fun submit(request: TranslationRequest, callback: (TranslationResult) -> Unit) =
+                callback(TranslationResult.Success(request.texts, if (request.source == "auto") mapOf("zh-CN" to 3, "fr" to 1) else emptyMap()))
+            override fun close() = Unit
+        }
+        val provider = TranslationProvider("fake", R.string.translate_screen, remote = false) { _, _ -> translator }
+        for ((width, scale) in listOf(320 to 2f, 320 to 1f, 411 to 1.3f)) for (direction in LayoutDirection.entries) {
+            lateinit var state: ScreenTranslation
+            withMountedCompose({
+                val context = LocalContext.current
+                state = remember {
+                    ScreenTranslation(context, CoroutineScope(Dispatchers.Unconfined), listOf(provider)) { false }.apply {
+                        open(listOf(TranslationBlock("Travel notes", PixelRegion(20, 40, 180, 70))))
+                    }
+                }
+                CompositionLocalProvider(
+                    LocalLayoutDirection provides direction,
+                    LocalDensity provides Density(LocalDensity.current.density, scale),
+                ) { Box(Modifier.width(width.dp).fillMaxHeight()) { TranslationControls(state) } }
+            }) { activity, nodes ->
+                val case = "$width dp, text $scale, $direction"
+                val source = nodes.single { it.description == activity.getString(R.string.translate_source_detected, "Chinese (Simplified) and French") }
+                val target = nodes.single { it.description == activity.getString(R.string.translate_target, "English") }
+                val back = nodes.single { it.description == activity.getString(R.string.translate_exit) }
+                val row = listOf(source, target, back).map { it.boundsInWindow }.let { if (direction == LayoutDirection.Ltr) it else it.reversed() }
+                assertTrue("$case: $row", row.zipWithNext().all { (left, right) -> left.right <= right.left })
+                assertTrue("$case: $row", row.all { it.top < row[0].bottom && it.bottom > row[0].top })
+                assertEquals(case, source.boundsInWindow.height, target.boundsInWindow.height, 1f)
+                assertTrue(case, row.all { it.width >= 48 * activity.resources.displayMetrics.density - 1 })
+                assertEquals(
+                    listOf(activity.getString(R.string.translate_from_language, "Chinese (Simplified)"), activity.getString(R.string.translate_from_language, "French")),
+                    source.config[SemanticsActions.CustomActions].map { it.label },
+                )
+                assertTrue(source.config[SemanticsActions.CustomActions][1].action())
+                assertEquals("fr", state.source)
+            }
         }
     }
 

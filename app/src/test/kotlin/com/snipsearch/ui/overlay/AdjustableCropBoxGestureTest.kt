@@ -139,6 +139,34 @@ class AdjustableCropBoxGestureTest {
         send(MotionEvent.ACTION_UP, last)
     }
 
+    /**
+     * Presses [button], holds until its choices open, slides to [to] and lifts. The layer may not
+     * recompose in a stalled Robolectric frame clock, so [fallback] places the choices when it didn't.
+     */
+    private fun hold(view: View, host: HoldChoicesHost, button: Offset, fallback: List<Rect>, to: () -> Offset) {
+        val down = android.os.SystemClock.uptimeMillis()
+        fun send(action: Int, at: Offset) {
+            val event = MotionEvent.obtain(down, android.os.SystemClock.uptimeMillis(), action, at.x, at.y, 0)
+            view.dispatchTouchEvent(event)
+            event.recycle()
+            frames()
+        }
+        send(MotionEvent.ACTION_DOWN, button)
+        // Compose times a long press on the real clock, in two steps that each resume on the looper.
+        repeat(30) {
+            if (host.open == null) {
+                Thread.sleep(40)
+                frames()
+            }
+        }
+        val open = requireNotNull(host.open) { "choices open" }
+        if (open.rects.isEmpty()) open.rects = fallback
+        val target = to()
+        for (i in 1..6) send(MotionEvent.ACTION_MOVE, button + (target - button) * (i / 6f))
+        send(MotionEvent.ACTION_UP, target)
+        assertEquals("choices close", null, host.open)
+    }
+
     /** Sends one multi-pointer event; [pointers] lists (pointer id, position) in index order. */
     private fun touch(m: Mounted, down: Long, action: Int, pointers: List<Pair<Int, Offset>>) {
         val props = pointers.map { (id, _) ->
@@ -282,33 +310,9 @@ class AdjustableCropBoxGestureTest {
             drag(view, button, emptyList())
             assertEquals(listOf("tap"), picked)
 
-            /** Presses, holds until the choices open, slides to [to] and lifts. */
-            fun hold(to: () -> Offset) {
-                val down = android.os.SystemClock.uptimeMillis()
-                fun send(action: Int, at: Offset) {
-                    val event = MotionEvent.obtain(down, android.os.SystemClock.uptimeMillis(), action, at.x, at.y, 0)
-                    view.dispatchTouchEvent(event)
-                    event.recycle()
-                    frames()
-                }
-                send(MotionEvent.ACTION_DOWN, button)
-                // Compose times a long press on the real clock, in two steps that each resume on the looper.
-                repeat(30) {
-                    if (host.open == null) {
-                        Thread.sleep(40)
-                        frames()
-                    }
-                }
-                val open = requireNotNull(host.open) { "choices open" }
-                // The layer may not recompose in a stalled Robolectric frame clock, so supply fan rects only when empty.
-                if (open.rects.isEmpty()) {
-                    open.rects = List(3) { i -> Rect(button + Offset(-120 * d, (i - 1) * 80 * d - 35 * d), Size(80 * d, 70 * d)) }
-                }
-                val target = to()
-                for (i in 1..6) send(MotionEvent.ACTION_MOVE, button + (target - button) * (i / 6f))
-                send(MotionEvent.ACTION_UP, target)
-                assertEquals("choices close", null, host.open)
-            }
+            fun hold(to: () -> Offset) = hold(
+                view, host, button, List(3) { i -> Rect(button + Offset(-120 * d, (i - 1) * 80 * d - 35 * d), Size(80 * d, 70 * d)) }, to,
+            )
             hold { requireNotNull(host.open).rects[1].center }
             assertEquals(listOf("tap", "b"), picked)
             // Lifting on the button, or away from every choice, picks nothing and is no tap either.
@@ -374,10 +378,14 @@ class AdjustableCropBoxGestureTest {
             val provider = TranslationProvider("fake", R.string.translate_screen, false, listOf("en"), listOf("de")) { _, _ -> translator }
             val state = ScreenTranslation(activity, CoroutineScope(Dispatchers.Unconfined), listOf(provider)) { false }
             state.open(listOf(TranslationBlock("Travel notes", PixelRegion(20, 40, 180, 70))))
+            val host = HoldChoicesHost()
             activity.setContent {
                 SnipTheme {
-                    Box(Modifier.fillMaxSize().pointerInput(Unit) { awaitEachGesture { awaitFirstDown(); unclaimedDowns++ } }) {
-                        TranslationControls(state)
+                    CompositionLocalProvider(LocalHoldChoices provides host) {
+                        Box(Modifier.fillMaxSize().pointerInput(Unit) { awaitEachGesture { awaitFirstDown(); unclaimedDowns++ } }) {
+                            TranslationControls(state)
+                            HoldChoicesLayer(host)
+                        }
                     }
                 }
             }
@@ -390,6 +398,13 @@ class AdjustableCropBoxGestureTest {
             assertEquals(1f, state.controlsPosition)
             // The source language button, at the left of the bar's bottom row.
             val button = Offset(80 * d, view.height - 48 * d)
+            // Held first, the finger belongs to the choices: the bar stays, and lifting on one picks it.
+            val above = Rect(button - Offset(50 * d, 110 * d), Size(100 * d, 48 * d))
+            hold(view, host, button, listOf(above)) { button + Offset(0f, 8 * d) }
+            assertEquals("auto", state.source)
+            hold(view, host, button, listOf(above)) { requireNotNull(host.open).rects[0].center }
+            assertEquals("en", state.source)
+            assertEquals(1f, state.controlsPosition)
             drag(view, button, listOf(button - Offset(0f, 120 * d)))
             assertEquals(1, unclaimedDowns)
             assertTrue("moved to ${state.controlsPosition}", state.controlsPosition in 0.01f..0.99f)
