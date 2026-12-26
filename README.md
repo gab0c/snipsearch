@@ -18,12 +18,12 @@
 
 ## What it does
 
-- **Select and search any text.** Drag across words — even in images or apps that block selection — to search or copy them. Addresses open in maps, dates draft calendar events, and phone numbers, emails, coupons, and tracking codes get quick actions. Tap **…** when several actions match.
-- **Hold a button for more.** Hold **Search** to pick another search engine once, **Copy** for paragraph or line-break formatting, **Translate** to switch services, or a language to pick a likely one.
+- **Select and search any text.** Drag across words to search or copy them, even in images or in apps that block selection. Addresses open in a maps app, dates draft a calendar event, and phone numbers, emails, coupons, and tracking codes get their own buttons. Tap **…** when several actions match.
+- **Hold a button for more.** Hold **Search** to pick another search engine once, **Copy** to keep or remove line breaks, **Translate** to switch services, or a language to pick a likely one.
 - **[Translate in place](#translate-a-screen).** Read translations right over the original text. Translate offline on your phone with Mozilla's Firefox Translations models, or online with Google Translate or DeepL.
 - **Search or copy images.** Circle anything to crop it, then search with Google Lens, Bing Visual Search, or Yandex, or copy it to paste elsewhere.
-- **Read QR codes and barcodes.** Codes are decoded on your phone. Tap a link to open it (or hold or tap Copy to copy it), and tap other codes to copy them. Wi-Fi codes show only the network name. Crowded codes group into a numbered list.
-- **View results in place.** Results from Google, DuckDuckGo, Brave Search, or Startpage open over the frozen screen. Tapped links open in your browser, and Back returns to your selection.
+- **Read QR codes and barcodes.** Codes are decoded on your phone. Tap a link to open it, or hold it to copy. Tap other codes to copy them. Wi-Fi codes show only the network name. Crowded codes group into a numbered list.
+- **View results in place.** Results from Google, DuckDuckGo, Brave Search, or Startpage open over the frozen screen. Links you tap open in your browser, and Back returns to your selection.
 - **Open it your way.** Swipe up from a bottom corner, hold Home in 3-button navigation, or tap the Quick Settings tile. Includes a practice page and an offline **How to use SnipSearch** guide.
 
 ## How it works
@@ -60,7 +60,7 @@ flowchart LR
 
 ## Translate a screen
 
-Open SnipSearch and tap the translate button (hold it to switch services). SnipSearch remembers your last service, defaults the target to your phone's language, and starts the source on **Detect** (for example, **French +1** means French plus one other language).
+Open SnipSearch and tap the translate button, or hold it to switch services. SnipSearch remembers the service you used last and translates into your phone's language. **Detect** finds the languages on the screen: **French +1** means French and one more.
 
 - **Change languages.** Tap a language to search the full list, or hold it for up to three likely choices. You can change languages even while a translation is loading.
 - **Use translated text.** Select translated words to search or copy them. Drag the language bar out of the way, or tap away from text to move it to the other end. Tap the back arrow to show the original screen.
@@ -71,7 +71,7 @@ To try it, open SnipSearch over [Japanese Wikipedia's Mount Fuji article](https:
 
 **Google Translate.** No download required, but needs network access. SnipSearch asks before the first time it sends visible screen text to Google; after that, translating or changing languages sends text right away. The screenshot stays on your phone. Tap **Ask again** beside Google Translate in Settings to re-enable the prompt. Google's web service can rate-limit requests; if verification appears, complete it and tap **Try again**.
 
-**DeepL.** Add your own key in Settings under **DeepL API key** (stored encrypted). Like Google Translate, DeepL asks before the first time it sends screen text. With a free key, DeepL may use the text to train its models.
+**DeepL.** Add your own key in Settings under **DeepL API key** (stored encrypted). SnipSearch asks before the first time it sends screen text to DeepL. With a free key, DeepL may use the text to train its models.
 
 ## Privacy and security
 

@@ -8,7 +8,7 @@
     <string name="practice_open_first">Set SnipSearch as your digital assistant first.</string>
     <string name="practice_text">The lighthouse at Cape Rosewood was lit for the first time in 1874. Its lamp could be seen from ships twenty miles away.</string>
     <string name="practice_step_tap">Tap a word, or drag across a line.</string>
-    <string name="practice_step_copy">Tap Copy. Hold for paragraph or line breaks.</string>
+    <string name="practice_step_copy">Tap Copy. Hold it to keep or remove line breaks.</string>
     <string name="practice_step_search">Hold Search to pick another search engine.</string>
     <string name="practice_step_picture">Circle the lighthouse.</string>
     <string name="practice_step_code">Hold the link to copy it.</string>
@@ -23,13 +23,13 @@
     <string name="help_select_title">Select text</string>
     <string name="help_select_body">Tap a word or drag across text. Drag the ends to adjust. Tap outside to clear.</string>
     <string name="help_copy_title">Copy</string>
-    <string name="help_copy_body">Tap Copy. Hold for paragraph or line breaks.</string>
+    <string name="help_copy_body">Tap Copy. Hold it to keep or remove line breaks.</string>
     <string name="help_search_title">Search</string>
     <string name="help_search_body">Tap Search for your default search engine. Hold and slide to use another one once.</string>
     <string name="help_image_title">Search an image</string>
     <string name="help_image_body">Circle it, or tap an empty spot. Drag the corners, then tap Search or Copy.</string>
     <string name="help_code_title">QR codes and barcodes</string>
-    <string name="help_code_body">Tap a link to open it. Hold or tap Copy to copy it. Tap grouped codes to pick one.</string>
+    <string name="help_code_body">Tap a link to open it, or hold it to copy. Tap grouped codes to pick one.</string>
     <string name="help_translate_title">Translate</string>
     <string name="help_translate_body">Tap Translate to translate the screen in place. Hold it to switch services.</string>
     <string name="help_back_title">Go back</string>

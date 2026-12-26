@@ -51,7 +51,7 @@
     <string name="packs_failed_offline">No network access. Check your connection and SnipSearch’s Network permission.</string>
     <string name="packs_failed_space">Not enough storage.</string>
     <string name="packs_failed_network">Download failed.</string>
-    <string name="packs_failed_mismatch">Downloaded files didn’t match. Nothing installed.</string>
+    <string name="packs_failed_mismatch">The download was damaged, so nothing was installed.</string>
     <string name="translate_downloads">Download offline languages</string>
     <string name="translate_use_local">Translate on device</string>
     <string name="translate_needs_download">Download to translate offline:</string>
