@@ -39,4 +39,17 @@ class ClipboardCopyTest {
         // Without focus the clipboard can't be read back.
         assertTrue(clipWasWritten(1L, null, focused = false))
     }
+
+    @Test fun sensitiveCopySetsExtraWhilePreservingCopyMark() {
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        assertTrue(context.copyText("WIFI:S:Cafe;P:secret;;", sensitive = true))
+        val sensitiveExtras = clipboard.primaryClipDescription?.extras
+        assertTrue(sensitiveExtras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false) == true)
+        assertTrue((sensitiveExtras?.getLong("com.snipsearch.COPY", 0L) ?: 0L) != 0L)
+
+        assertTrue(context.copyText("Meeting Room B", sensitive = false))
+        val plainExtras = clipboard.primaryClipDescription?.extras
+        assertFalse(plainExtras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false) == true)
+        assertTrue((plainExtras?.getLong("com.snipsearch.COPY", 0L) ?: 0L) != 0L)
+    }
 }

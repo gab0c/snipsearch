@@ -97,7 +97,7 @@ class TextSearchCompositionTest {
             assertTrue(clear.isEnabled)
             assertEquals(!accepted, session.failed)
             val browser = descendants(sheet).filterIsInstance<Button>().single {
-                it.contentDescription == activity.getString(R.string.overlay_open_original_search)
+                it.contentDescription == activity.getString(R.string.overlay_open_browser)
             }
             assertTrue(browser.isShown)
             session.inspectWebView { assertEquals(accepted, it?.isShown == true) }

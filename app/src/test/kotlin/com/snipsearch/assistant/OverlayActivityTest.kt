@@ -137,6 +137,8 @@ class OverlayActivityTest {
         assertTrue(element.contains("""android:excludeFromRecents="true""""))
         // Each overlay is a new task; without this every closed one keeps a hidden recents entry.
         assertTrue(element.contains("""android:autoRemoveFromRecents="true""""))
+        // Keep IME state unchanged when WebView clears FLAG_ALT_FOCUSABLE_IM so IMMS does not send HIDE_UNSPECIFIED_WINDOW.
+        assertTrue(element.contains("""android:windowSoftInputMode="stateUnchanged|adjustResize""""))
     }
 
     @Test
