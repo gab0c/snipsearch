@@ -94,7 +94,7 @@ object EntityAndQrDetector {
             val bareLong = !match.value.startsWith('+') && longDigitRun.containsMatchIn(match.value)
             if (digits.length in 7..15 &&
                 !date.matches(match.value) &&
-                !beforeLine.trimEnd().endsWith('#') &&
+                !before.endsWith('#') &&
                 !identifier.containsMatchIn(before) &&
                 (!bareLong || phoneCue.containsMatchIn(beforeLine) || phoneCueAbove.containsMatchIn(before))
             ) {
