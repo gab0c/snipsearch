@@ -517,6 +517,8 @@ internal object SourceLanguageGuess {
         val score = HashMap<String, Int>()
         /** Separate words that point to the language. */
         val signals = HashMap<String, MutableSet<String>>()
+        /** Letters in words, not in file names, code and the like. */
+        var letters = 0
         /** Those among them in the word lists, or with a listed ending. */
         val words = HashMap<String, MutableSet<String>>()
         /** Languages with a word of their lists here. Accents and endings alone may be a loan, such as "crème brûlée". */
@@ -550,6 +552,7 @@ internal object SourceLanguageGuess {
         val seen = HashSet<String>()
         val letters = HashSet<Char>()
         val words = prose(text)
+        result.letters = words.sumOf { it.length }
         val shouting = words.none { word -> word.any(Char::isLowerCase) }
         words.forEachIndexed { i, original ->
             val word = original.lowercase(Locale.ROOT)
@@ -638,19 +641,26 @@ internal object SourceLanguageGuess {
         val offers = LinkedHashSet<String>()
         for (language in byScript.mapNotNull { it?.first }.toSet()) {
             val blocks = texts.indices.filter { byScript[it]?.first == language }
-            val written = blocks.sumOf { weights[it] }
             // Icons read as one to three characters, or as the same one over and over. A screen of short labels
             // has many different ones.
-            val clear = blocks.any { weights[it] >= SCRIPT_BLOCK && texts[it].filter(Char::isLetter).toSet().size >= 4 }
-            if (language != target && !(clear || written >= SCRIPT_SCREEN && 100 * written >= SCRIPT_SHARE * all)) continue
+            val different = blocks.associateWith { texts[it].filter(Char::isLetter).toSet() }
+            val labels = blocks.filter { different.getValue(it).size >= 2 }
+            val written = labels.sumOf { weights[it] }
+            val clear = blocks.any { weights[it] >= SCRIPT_BLOCK && different.getValue(it).size >= 4 }
+            val screen = written >= SCRIPT_SCREEN && 100 * written >= SCRIPT_SHARE * all && labels.flatMapTo(HashSet(), different::getValue).size >= 4
+            if (language != target && !clear && !screen) continue
             for (i in blocks) found[i] = language
-            if (written >= OFFER_WEIGHT && 100 * written >= OFFER_SHARE * all) offers += language
+            if (offered(labels.map(weights::get), all)) offers += language
         }
 
         latinLanguages(texts, texts.indices.filter { byScript[it] == null && scripts[it].latin > 0 }, weights, candidates, installed, target, found, offers)
         for (i in texts.indices) if (found[i] == null && weights[i] > 0) found[i] = target
         return Detection(found.toList(), offers - target)
     }
+
+    /** Whether blocks of these sizes deserve a download: one full sentence, or a good part of the screen. */
+    private fun offered(sizes: List<Int>, all: Int) = sizes.any { it >= OFFER_WEIGHT && 100 * it >= OFFER_SHARE * all } ||
+        sizes.sum() >= OFFER_WEIGHT && 100 * sizes.sum() >= SCREEN_SHARE * all
 
     /** Fills in [found] and [offers] for the blocks at [latin]. [weights] are every block's letters. */
     private fun latinLanguages(
@@ -694,18 +704,21 @@ internal object SourceLanguageGuess {
         }
         // A few stray Latin letters on a Japanese screen aren't English either.
         val foreignBase = base?.takeIf { it != target }
+        val prose = evidence.values.sumOf { it.letters }
         if (foreignBase != null && latin.none { evidence.getValue(it).shows(foreignBase, null) } &&
-            !(latin.sumOf(weights::get) >= SCRIPT_SCREEN && percent(latin, SCRIPT_SHARE))
+            !(prose >= SCRIPT_SCREEN && 100 * prose >= SCRIPT_SHARE * all)
         ) {
             for (i in latin) if (found[i] == base) found[i] = target
         }
         for (language in shown + listOfNotNull(foreignBase)) {
             val over = base.takeIf { it != language }
             val blocks = latin.filter { found[it] == language }
-            // One sentence, or a good part of the screen: not a few loan phrases in different messages.
-            val sentence = blocks.any { weights[it] >= OFFER_WEIGHT && lead(it, language, over) >= OFFER_LEAD }
-            val part = blocks.sumOf(weights::get) >= OFFER_WEIGHT && blocks.sumOf { lead(it, language, over).coerceAtLeast(0) } >= OFFER_LEAD
-            if (sentence && percent(blocks, OFFER_SHARE) || part && percent(blocks, SCREEN_SHARE)) offers += language
+            val sentences = blocks.filter { lead(it, language, over) >= OFFER_LEAD }
+            val total = blocks.sumOf { lead(it, language, over).coerceAtLeast(0) }
+            // A few loan phrases in different messages are neither.
+            if (offered(sentences.map(weights::get), all) || total >= OFFER_LEAD && percent(blocks, SCREEN_SHARE) && offered(blocks.map(weights::get), all)) {
+                offers += language
+            }
         }
     }
 

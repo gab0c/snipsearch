@@ -396,6 +396,21 @@ class TextSegmentationTest {
     }
 
     @Test
+    fun repeatedIconsFileNamesAndScatteredTitlesAreNoEvidence() {
+        val catalog = PackCatalog.languages.keys + "en"
+        val icons = SourceLanguageGuess.detect(listOf("Settings") + List(10) { "日" }, catalog)
+        assertEquals(setOf("en"), icons.languages.toSet())
+        assertTrue(icons.offers.isEmpty())
+        assertEquals(listOf("ja", "ja"), SourceLanguageGuess.guessEach(listOf("設定を開いてください", "report_final_v2.pdf"), catalog, target = "ja"))
+        // Song titles in a long English page: named and translated with a pack, but no reason for a download.
+        val page = List(8) { "We walked along the river for two hours before the rain came down on us again" }
+        val titles = SourceLanguageGuess.detect(page + listOf("你怎么知道", "认真你就输了", "晚上好朋友们", "今天天气好"), catalog)
+        assertEquals(setOf("en", "zh"), titles.languages.toSet())
+        assertTrue(titles.offers.isEmpty())
+        assertEquals(setOf("zh"), SourceLanguageGuess.detect(listOf("设置", "通知", "搜索", "声音和振动", "显示"), catalog).offers)
+    }
+
+    @Test
     fun tellsMalayFromIndonesianByTheWholeScreen() {
         val catalog = PackCatalog.languages.keys + "en"
         val malay = listOf("Tetapan telefon", "Benarkan apl ini untuk mengakses lokasi peranti anda", "Kata laluan", "Rangkaian dan internet")
