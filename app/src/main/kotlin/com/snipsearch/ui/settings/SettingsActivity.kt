@@ -42,6 +42,7 @@ import com.snipsearch.search.BuiltInProviders
 import com.snipsearch.search.PrivacyPreferences
 import com.snipsearch.search.SearchProviderConfig
 import com.snipsearch.search.TranslationProviders
+import com.snipsearch.storage.DeepLKeyStore
 import com.snipsearch.storage.ProviderSelectionStore
 import com.snipsearch.storage.SetupStore
 import com.snipsearch.storage.TranslationStore
@@ -54,6 +55,7 @@ internal data class SettingsStatus(
     val roleHeld: Boolean,
     val tileAdded: Boolean,
     val installedLanguages: Int,
+    val deepLKeySaved: Boolean,
     /** Remote translation services that may receive screen text without asking. */
     val consented: Set<String>,
     val cookiesStrict: Boolean,
@@ -130,7 +132,12 @@ class SettingsActivity : ComponentActivity() {
             else pluralStringResource(R.plurals.settings_packs_count, status.installedLanguages, status.installedLanguages),
             onClick = { openPage(TranslationLanguagesActivity::class.java) },
         )
-        for (provider in TranslationProviders.remote) {
+        SettingsRow(
+            stringResource(R.string.deepl_key_row),
+            stringResource(if (status.deepLKeySaved) R.string.deepl_key_added else R.string.deepl_key_not_added),
+            onClick = { openPage(DeepLActivity::class.java) },
+        )
+        for (provider in TranslationProviders.remote(this)) {
             ConsentRow(stringResource(provider.name), provider.id in status.consented) {
                 TranslationStore(this).withdraw(provider.id)
                 refresh()
@@ -171,7 +178,8 @@ class SettingsActivity : ComponentActivity() {
             roleHeld = isAssistantRoleHeld(),
             tileAdded = SetupStore(this).tileAdded,
             installedLanguages = languages.count { packs.state(it.code) == PackState.Installed },
-            consented = TranslationProviders.remote.map { it.id }.filterTo(mutableSetOf(), consent::confirmed),
+            deepLKeySaved = DeepLKeyStore(this).saved,
+            consented = TranslationProviders.remote(this).map { it.id }.filterTo(mutableSetOf(), consent::confirmed),
             cookiesStrict = cookies.strict,
             cookiesIdleMinutes = cookies.idleMinutes,
         )

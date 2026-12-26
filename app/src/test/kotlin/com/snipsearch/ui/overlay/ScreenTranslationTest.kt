@@ -242,4 +242,30 @@ class ScreenTranslationTest {
         other.choose(narrow)
         assertEquals(before, localFakes.size)
     }
+
+    @Test fun choosingDeepLWithoutConsentSendsNothingAndAgreeingSendsOnce() {
+        val localFakes = mutableListOf<Fake>()
+        val deeplFakes = mutableListOf<Fake>()
+        val store = TranslationStore(context)
+        val local = provider(remote = false, localFakes, id = "on-device")
+        val deepl = provider(remote = true, deeplFakes, id = "deepl")
+        val controller = ScreenTranslation(context, scope, listOf(local, deepl)) { true }
+        controller.open(blocks)
+        assertEquals(1, localFakes.size)
+
+        controller.choose(deepl)
+        assertTrue(controller.needsConsent)
+        assertFalse(store.confirmed("deepl"))
+        assertTrue(deeplFakes.isEmpty())
+
+        controller.submit()
+        assertFalse(controller.needsConsent)
+        assertTrue(store.confirmed("deepl"))
+        assertEquals(1, deeplFakes.size)
+        assertEquals(1, deeplFakes.single().requests.size)
+
+        deeplFakes.single().callback!!(TranslationResult.Refused(R.string.deepl_quota))
+        assertEquals(R.string.deepl_quota, controller.message)
+        assertFalse(controller.loading)
+    }
 }

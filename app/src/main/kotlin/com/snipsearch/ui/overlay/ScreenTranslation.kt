@@ -150,6 +150,7 @@ internal class ScreenTranslation(
         result = reply
         message = when (reply) {
             TranslationResult.Failed -> R.string.translate_failed
+            is TranslationResult.Refused -> reply.message
             TranslationResult.Clearing -> R.string.privacy_clearing
             TranslationResult.Cleared -> R.string.privacy_cleared
             TranslationResult.ClearFailed -> R.string.privacy_clear_failed

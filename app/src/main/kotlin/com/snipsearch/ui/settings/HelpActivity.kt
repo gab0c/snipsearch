@@ -57,6 +57,7 @@ internal enum class SentTopic(@StringRes val title: Int, @StringRes val body: In
     Text(R.string.help_sent_text_title, R.string.help_sent_text_body),
     Image(R.string.help_sent_image_title, R.string.help_sent_image_body),
     Google(R.string.help_sent_google_title, R.string.help_sent_google_body),
+    DeepL(R.string.help_sent_deepl_title, R.string.help_sent_deepl_body),
     OnDevice(R.string.help_sent_device_title, R.string.help_sent_device_body),
     Links(R.string.help_sent_browser_title, R.string.help_sent_browser_body),
 }

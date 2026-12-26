@@ -72,6 +72,23 @@
     <string name="settings_consent_given">Translate sends screen text to %1$s without asking</string>
     <string name="settings_consent_withdraw">Ask again</string>
     <string name="settings_consent_withdraw_label">Ask again before sending screen text to %1$s</string>
+    <string name="deepl_key_row">DeepL API key</string>
+    <string name="deepl_key_not_added">Not added</string>
+    <string name="deepl_key_added">Added</string>
+    <string name="deepl_intro">Use your own API key from DeepL. Checking it translates one word. With a free key, DeepL may use the text to train its models.</string>
+    <string name="deepl_open_keys">Get a DeepL API key</string>
+    <string name="deepl_keys_url" translatable="false">https://www.deepl.com/your-account/keys</string>
+    <string name="deepl_key_field">API key</string>
+    <string name="deepl_paste">Paste</string>
+    <string name="deepl_check_save">Check and save</string>
+    <string name="deepl_remove">Remove</string>
+    <string name="deepl_key_invalid">Enter a valid DeepL API key without spaces.</string>
+    <string name="deepl_clipboard_empty">Clipboard has no text.</string>
+    <string name="deepl_quota_saved">Key saved, though your DeepL quota is used up.</string>
+    <string name="deepl_check_rejected">DeepL didn\'t accept this key.</string>
+    <string name="deepl_check_failed">Couldn\'t check this key. Try again.</string>
+    <string name="deepl_save_failed">Couldn\'t save your DeepL key.</string>
+    <string name="deepl_checking">Checking key</string>
     <string name="settings_cookies_strict">Cleared every time SnipSearch closes</string>
     <plurals name="settings_cookies_keep">
         <item quantity="one">Cleared before the next search if unused for %d minute</item>

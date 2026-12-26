@@ -20,6 +20,10 @@ import androidx.compose.ui.semantics.getOrNull
 import com.snipsearch.R
 import com.snipsearch.search.BuiltInProviders
 import com.snipsearch.search.PrivacyPreferences
+import com.snipsearch.security.KeystoreSecretCipher
+import com.snipsearch.security.SecretBytes
+import com.snipsearch.security.SecretTestKeyBackend
+import com.snipsearch.storage.DeepLKeyStore
 import com.snipsearch.storage.ProviderSelectionStore
 import com.snipsearch.storage.SetupStore
 import com.snipsearch.storage.TranslationStore
@@ -127,6 +131,7 @@ class SettingsActivityTest {
         val pages = mapOf(
             R.string.settings_setup_row to SetupActivity::class.java,
             R.string.packs_title to TranslationLanguagesActivity::class.java,
+            R.string.deepl_key_row to DeepLActivity::class.java,
             R.string.privacy_title to PrivacySettingsActivity::class.java,
             R.string.help_title to HelpActivity::class.java,
             R.string.practice_title to PracticeActivity::class.java,
@@ -184,6 +189,37 @@ class SettingsActivityTest {
             assertFalse(nodes.any { add in it.texts })
             assertTrue(app.getString(R.string.settings_tile_added) in nodes.row(R.string.settings_tile_row).texts)
         } finally { controller.pause().stop().destroy() }
+    }
+
+    @Test fun deepLKeyRowFollowsSavedKeyAndShowsDeepLConsentWhenAdded() {
+        val app = RuntimeEnvironment.getApplication()
+        val cipher = KeystoreSecretCipher(
+            SecretTestKeyBackend(),
+            strongBoxAvailable = { false },
+        )
+        val keys = DeepLKeyStore(app, cipher)
+        val askDeepL = app.getString(R.string.settings_consent_withdraw_label, "DeepL")
+        SetupStore(app).setupShown = true
+        val controller = Robolectric.buildActivity(SettingsActivity::class.java).setup().visible()
+        try {
+            var nodes = controller.get().semantics()
+            assertTrue(app.getString(R.string.deepl_key_not_added) in nodes.row(R.string.deepl_key_row).texts)
+            assertFalse(nodes.any { it.description == askDeepL })
+
+            SecretBytes.adopt("test-key:fx".toByteArray()).use { keys.save(it) }
+            TranslationStore(app).confirm("deepl")
+            controller.recreate()
+            nodes = controller.get().semantics()
+            assertTrue(controller.get().status!!.deepLKeySaved)
+            assertTrue(app.getString(R.string.deepl_key_added) in nodes.row(R.string.deepl_key_row).texts)
+            assertTrue(nodes.any { it.description == askDeepL })
+
+            nodes.single { it.description == askDeepL }.click()
+            assertFalse(TranslationStore(app).confirmed("deepl"))
+        } finally {
+            keys.remove()
+            controller.pause().stop().destroy()
+        }
     }
 
     @Test fun anEngineRowNamesTheChoiceAndOpensToChangeIt() = withVisualCapability(true) { controller ->
