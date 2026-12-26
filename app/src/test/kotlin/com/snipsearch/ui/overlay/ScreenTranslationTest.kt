@@ -146,6 +146,27 @@ class ScreenTranslationTest {
         assertEquals(1f, controller.controlsPosition)
     }
 
+    @Test fun picksAreRememberedAndDetectedLanguagesStayInMemory() {
+        val fakes = mutableListOf<Fake>()
+        val controller = ScreenTranslation(context, scope, listOf(provider(remote = false, fakes))) { false }
+        controller.open(blocks)
+        fakes.last().callback!!(TranslationResult.Success(listOf("Travel notes"), mapOf("nl" to 2, "da" to 1)))
+        assertEquals(mapOf("nl" to 2, "da" to 1), controller.onScreen)
+        // They stay on offer while a source is set by hand.
+        controller.languages("da", "en")
+        fakes.last().callback!!(TranslationResult.Success(listOf("Travel notes"), mapOf("da" to 1)))
+        assertEquals(mapOf("nl" to 2, "da" to 1), controller.onScreen)
+        controller.languages("da", "fr")
+        controller.languages("auto", "fr")
+        assertEquals(listOf("da"), controller.picked(source = true))
+        assertEquals(listOf("fr"), controller.picked(source = false))
+
+        controller.close()
+        assertTrue(controller.onScreen.isEmpty())
+        assertEquals(listOf("da"), ScreenTranslation(context, scope, listOf(provider(remote = false, fakes))) { false }.picked(source = true))
+        assertFalse(context.getSharedPreferences("translation", Context.MODE_PRIVATE).all.values.any { "nl" in it.toString() })
+    }
+
     @Test fun goingOfflineBeforeARetryClosesTheTranslatorAndShowsWhy() {
         val fakes = mutableListOf<Fake>()
         TranslationStore(context).confirm("fake")

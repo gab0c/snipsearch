@@ -52,6 +52,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.isOutOfBounds
@@ -83,7 +84,8 @@ internal class HoldChoice(
     val name: String,
     /** What a screen reader offers on the button, a whole phrase such as "Search with Startpage". */
     val action: String,
-    val icon: @Composable () -> Unit,
+    /** Null when the name says it all, as for a language. */
+    val icon: (@Composable () -> Unit)?,
     val pick: () -> Unit,
 )
 
@@ -91,6 +93,7 @@ internal class HoldChoice(
 internal class OpenHold(
     val choices: List<HoldChoice>,
     val button: Rect,
+    val column: Boolean = false,
 ) {
     /** Set when the layer places the choices. */
     var rects by mutableStateOf(emptyList<Rect>())
@@ -113,12 +116,12 @@ internal class HoldChoicesHost {
     /** The layer that draws the choices; choices can't open before it is placed. */
     internal var layer: LayoutCoordinates? = null
 
-    fun show(button: LayoutCoordinates?, choices: List<HoldChoice>): OpenHold? {
+    fun show(button: LayoutCoordinates?, choices: List<HoldChoice>, column: Boolean = false): OpenHold? {
         val layer = layer?.takeIf { it.isAttached } ?: return null
         if (button == null || !button.isAttached || choices.isEmpty()) return null
         val topLeft = layer.localPositionOf(button, Offset.Zero)
         val bounds = Rect(topLeft, topLeft + Offset(button.size.width.toFloat(), button.size.height.toFloat()))
-        return OpenHold(choices, bounds).also { open = it }
+        return OpenHold(choices, bounds, column).also { open = it }
     }
 
     fun close(hold: OpenHold?) {
@@ -137,7 +140,8 @@ internal val LocalHoldChoices = staticCompositionLocalOf<HoldChoicesHost?> { nul
  * Each choice is also a custom accessibility action. With a keyboard, holding Enter, or Menu or
  * Shift+F10, opens the choices; the arrow keys move between them, Enter picks and Escape cancels.
  *
- * With a [label] the content's own semantics are replaced by it.
+ * With a [label] the content's own semantics are replaced by it. [inBar] is for a button on a bar that
+ * drags: the bar can take the finger until the choices open, and they open in a column over or under it.
  */
 @Composable
 internal fun HoldButton(
@@ -146,6 +150,7 @@ internal fun HoldButton(
     modifier: Modifier = Modifier,
     label: String? = null,
     shape: Shape = CircleShape,
+    inBar: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val host = LocalHoldChoices.current
@@ -156,7 +161,7 @@ internal fun HoldButton(
     val offered by rememberUpdatedState(choices)
     val keys = remember(host, haptics) {
         HoldKeys({ click() }, haptics, host) {
-            placed[0]?.let { host?.show(it, offered) }
+            placed[0]?.let { host?.show(it, offered, inBar) }
         }
     }
     DisposableEffect(keys) { onDispose(keys::cancel) }
@@ -189,15 +194,15 @@ internal fun HoldButton(
                     try {
                         val canHold = host != null && offered.isNotEmpty()
                         val released = if (canHold) {
-                            withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { awaitRelease(down.id) }
+                            withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { awaitRelease(down.id, inBar) }
                         } else {
-                            awaitRelease(down.id)
+                            awaitRelease(down.id, inBar)
                         }
                         if (released == true) {
                             completed = true
                             click()
                         } else if (released == null) {
-                            hold = host?.show(placed[0], offered)
+                            hold = host?.show(placed[0], offered, inBar)
                             val opened = hold ?: return@awaitEachGesture
                             val layers = host ?: return@awaitEachGesture
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -234,13 +239,19 @@ internal fun HoldButton(
     }
 }
 
-/** True once the finger lifts inside the button, false when it leaves or something else takes the gesture. */
-private suspend fun AwaitPointerEventScope.awaitRelease(id: PointerId): Boolean {
+/**
+ * True once the finger lifts inside the button, false when it leaves or something else takes the
+ * gesture. With [yields] a drag handler around the button may take it.
+ */
+private suspend fun AwaitPointerEventScope.awaitRelease(id: PointerId, yields: Boolean): Boolean {
     while (true) {
         val change = awaitPointerEvent().changes.firstOrNull { it.id == id } ?: return false
         if (change.isConsumed || change.isOutOfBounds(size, extendedTouchPadding)) return false
-        change.consume()
-        if (change.changedToUpIgnoreConsumed()) return true
+        val up = change.changedToUpIgnoreConsumed()
+        if (up || !yields) change.consume()
+        if (up) return true
+        // Whatever is around the button sees the move after it, so look again once they have.
+        if (yields && awaitPointerEvent(PointerEventPass.Final).changes.any { it.id == id && it.isConsumed }) return false
     }
 }
 
@@ -352,7 +363,7 @@ internal fun HoldChoicesLayer(host: HoldChoicesHost, modifier: Modifier = Modifi
         val tiles = measurables.map { it.measure(Constraints(maxWidth = widest.toInt())) }
         val rects = if (opened == null) emptyList() else holdChoiceRects(
             tiles.map { IntSize(it.width, it.height) }, opened.button, area,
-            spacing, layoutDirection == LayoutDirection.Rtl,
+            spacing, layoutDirection == LayoutDirection.Rtl, opened.column,
         )
         opened?.rects = rects
         layout(canvas.width, canvas.height) {
@@ -404,7 +415,9 @@ private fun ChoiceTile(choice: HoldChoice, hold: OpenHold, index: Int) {
     ) {
         Layout(
             content = {
-                Box(Modifier.size(PILL_HEIGHT), contentAlignment = Alignment.Center) { choice.icon() }
+                Box(Modifier.size(if (choice.icon == null) PILL_END else PILL_HEIGHT, PILL_HEIGHT), contentAlignment = Alignment.Center) {
+                    choice.icon?.invoke()
+                }
                 Text(
                     choice.name,
                     Modifier.padding(vertical = 6.dp),

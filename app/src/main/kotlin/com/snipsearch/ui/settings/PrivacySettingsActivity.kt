@@ -25,7 +25,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -55,15 +54,11 @@ class PrivacySettingsActivity : ComponentActivity() {
             var clearStatus by remember { mutableStateOf("") }
             SnipTheme {
                 SettingsPage(stringResource(R.string.privacy_title), onBack = ::finish) {
-                    Column(Modifier.padding(horizontal = 24.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Text(stringResource(R.string.privacy_intro))
+                    Column(Modifier.padding(start = 24.dp, top = 8.dp, end = 24.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        SettingsExplanation(stringResource(R.string.privacy_intro), more = listOf(stringResource(R.string.privacy_more)))
                         RetentionChoice(model, cookies)
-                        Text(
-                            stringResource(R.string.privacy_clear_heading),
-                            Modifier.padding(top = 8.dp).semantics { heading() },
-                            style = MaterialTheme.typography.titleLarge,
-                        )
-                        Text(stringResource(R.string.privacy_clear_body))
+                        SectionTitle(stringResource(R.string.privacy_clear_heading), Modifier.padding(top = 8.dp))
+                        Text(stringResource(R.string.privacy_clear_body), style = MaterialTheme.typography.bodyMedium)
                         val clearingMessage = stringResource(R.string.privacy_clearing)
                         val clearedMessage = stringResource(R.string.privacy_cleared)
                         val clearFailedMessage = stringResource(R.string.privacy_clear_failed)
@@ -89,7 +84,7 @@ class PrivacySettingsActivity : ComponentActivity() {
                             Text(
                                 clearStatus,
                                 Modifier.appear().semantics { liveRegion = LiveRegionMode.Polite },
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.bodyMedium,
                             )
                         }
                     }
@@ -123,8 +118,8 @@ private fun RetentionChoice(model: PrivacySettingsModel, cookies: CookieSessionM
     val groupState = stringResource(R.string.settings_group_selected, chosen)
     val selectedState = stringResource(R.string.settings_selected)
     val notSelectedState = stringResource(R.string.settings_not_selected)
-    Text(title, Modifier.padding(top = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-    Text(stringResource(R.string.privacy_switch_clears), style = MaterialTheme.typography.bodyMedium)
+    SectionTitle(title)
+    WarningNote(stringResource(R.string.privacy_switch_clears))
     Column(
         Modifier.selectableGroup().semantics {
             contentDescription = title

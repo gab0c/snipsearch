@@ -75,10 +75,15 @@ internal fun SettingsFrame(title: String, onBack: (() -> Unit)?, body: @Composab
 }
 
 @Composable
-internal fun SettingsSection(title: String) {
+internal fun SettingsSection(title: String) =
+    SectionTitle(title, Modifier.padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 4.dp))
+
+/** [SettingsSection] for a column that sets its own margins. */
+@Composable
+internal fun SectionTitle(title: String, modifier: Modifier = Modifier) {
     Text(
         title,
-        Modifier.padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 4.dp).semantics { heading() },
+        modifier.semantics { heading() },
         color = MaterialTheme.colorScheme.primary,
         style = MaterialTheme.typography.titleSmall,
     )

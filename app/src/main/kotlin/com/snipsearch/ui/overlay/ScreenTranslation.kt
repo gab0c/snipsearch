@@ -16,8 +16,8 @@ import com.snipsearch.storage.TranslationStore
 import kotlinx.coroutines.CoroutineScope
 
 /**
- * Screen words and replies belong to one composition. Only the target, the provider of the last
- * submission and consent survive a dismissal.
+ * Screen words and replies belong to one composition. Only the target, the languages picked by hand,
+ * the provider of the last submission and consent survive a dismissal.
  */
 internal class ScreenTranslation(
     private val context: Context,
@@ -52,6 +52,9 @@ internal class ScreenTranslation(
         private set
     var message by mutableStateOf<Int?>(null)
         private set
+    /** Languages found by the last automatic detection, by block count. They stay while a source is set by hand. */
+    var onScreen by mutableStateOf<Map<String, Int>>(emptyMap())
+        private set
     /** Where the language bar sits between the top (0) and the bottom (1). It stays there until the translation closes. */
     var controlsPosition by mutableFloatStateOf(1f)
         private set
@@ -75,11 +78,13 @@ internal class ScreenTranslation(
     }
 
     /**
-     * A language change cancels any request in flight. It translates again only for a local provider or
+     * The user picked a language. That cancels any request in flight. It translates again only for a local provider or
      * a remote one the user already confirmed; it never authorizes a remote provider by itself.
      */
     fun languages(from: String, to: String) {
         if (from == source && to == target) return
+        if (from != source) store.addPicked(from, source = true)
+        if (to != target) store.addPicked(to, source = false)
         reset()
         source = from
         target = to
@@ -98,6 +103,9 @@ internal class ScreenTranslation(
         target = next.target(target)
         if (!blocks.isNullOrEmpty() && (!next.remote || store.confirmed(next.id))) submit()
     }
+
+    /** Languages picked by hand on earlier screens too, the latest first. */
+    fun picked(source: Boolean) = store.picked(source)
 
     /** Moves the bar by a fraction of its travel, following a finger. */
     fun dragControls(delta: Float) {
@@ -148,6 +156,7 @@ internal class ScreenTranslation(
     private fun finish(reply: TranslationResult) {
         loading = false
         result = reply
+        if (reply is TranslationResult.Success && source == "auto") onScreen = reply.sources
         message = when (reply) {
             TranslationResult.Failed -> R.string.translate_failed
             TranslationResult.Clearing -> R.string.privacy_clearing
@@ -168,6 +177,7 @@ internal class ScreenTranslation(
     fun close() {
         reset()
         blocks = null
+        onScreen = emptyMap()
         source = "auto"
         controlsPosition = 1f
     }

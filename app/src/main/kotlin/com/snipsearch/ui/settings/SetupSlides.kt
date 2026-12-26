@@ -123,7 +123,7 @@ internal fun SetupSlideContent(
 @Composable
 private fun ColumnScope.RoleSlide(roleHeld: Boolean, onOpenAssistantSettings: () -> Unit, active: Boolean) {
     ReferencePhoto(R.drawable.setup_assistant_page, RoleRow, R.string.setup_role_photo, Modifier.align(Alignment.CenterHorizontally), active = active)
-    Text(stringResource(R.string.setup_role_body))
+    SettingsExplanation(stringResource(R.string.setup_role_body))
     Row(
         Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
         verticalAlignment = Alignment.CenterVertically,
@@ -147,8 +147,9 @@ private fun ColumnScope.RoleSlide(roleHeld: Boolean, onOpenAssistantSettings: ()
 @Composable
 private fun ColumnScope.ScreenDataSlide(onOpenAssistantSettings: () -> Unit, active: Boolean) {
     ReferencePhoto(R.drawable.setup_assistant_page, ScreenDataSwitch, R.string.setup_screen_photo, Modifier.align(Alignment.CenterHorizontally), active = active)
-    Text(stringResource(R.string.setup_screen_body))
-    Text(stringResource(R.string.setup_screen_note), style = MaterialTheme.typography.bodySmall)
+    SettingsExplanation(stringResource(R.string.setup_screen_body), stringResource(R.string.setup_screen_privacy))
+    LearnMore(listOf(stringResource(R.string.setup_screen_other)), label = R.string.setup_screen_missing)
+    Text(stringResource(R.string.setup_screen_note), style = MaterialTheme.typography.bodyMedium)
     OpensElsewhereButton(R.string.setup_screen_button, onClick = onOpenAssistantSettings)
 }
 
@@ -167,7 +168,7 @@ private fun ColumnScope.TileSlide(active: Boolean) {
         framed = false,
         active = active,
     )
-    Text(stringResource(R.string.setup_tile_body))
+    SettingsExplanation(stringResource(R.string.setup_tile_body))
     if (tile.canRequest) Text(stringResource(R.string.setup_tile_steps))
     tile.message?.let {
         Text(
@@ -189,7 +190,7 @@ private fun ColumnScope.OpenSlide(guide: OpenGuide, active: Boolean, onPractice:
     OpenGestureIllustration(guide.trigger, active, Modifier.align(Alignment.CenterHorizontally))
     if (guide.trigger != SetupTrigger.Tile) Bullet(guide.trigger.instruction)
     Bullet(R.string.setup_open_tile)
-    guide.hint?.let { Text(stringResource(it), style = MaterialTheme.typography.bodySmall) }
+    guide.hint?.let { Text(stringResource(it), style = MaterialTheme.typography.bodyMedium) }
     if (onPractice != null) {
         OutlinedButton(onPractice, Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)) {
             Text(stringResource(R.string.practice_offer))
