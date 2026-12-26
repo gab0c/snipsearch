@@ -641,16 +641,16 @@ internal object SourceLanguageGuess {
         val offers = LinkedHashSet<String>()
         for (language in byScript.mapNotNull { it?.first }.toSet()) {
             val blocks = texts.indices.filter { byScript[it]?.first == language }
-            // Icons read as one to three characters, or as the same one over and over. A screen of short labels
-            // has many different ones.
-            val different = blocks.associateWith { texts[it].filter(Char::isLetter).toSet() }
-            val labels = blocks.filter { different.getValue(it).size >= 2 }
-            val written = labels.sumOf { weights[it] }
-            val clear = blocks.any { weights[it] >= SCRIPT_BLOCK && different.getValue(it).size >= 4 }
-            val screen = written >= SCRIPT_SCREEN && 100 * written >= SCRIPT_SHARE * all && labels.flatMapTo(HashSet(), different::getValue).size >= 4
+            // Icons read as one to three characters, or as the same one over and over. Short labels and replies have
+            // many different ones, and more than one of them has two. A repeated block counts once.
+            val different = blocks.distinctBy(texts::get).associateWith { texts[it].filter(Char::isLetter).toSet() }
+            val sizes = different.keys.map(weights::get)
+            val clear = different.any { (block, letters) -> weights[block] >= SCRIPT_BLOCK && letters.size >= 4 }
+            val screen = sizes.sum() >= SCRIPT_SCREEN && 100 * sizes.sum() >= SCRIPT_SHARE * all &&
+                different.values.flatten().toSet().size >= 6 && different.values.count { it.size >= 2 } >= 2
             if (language != target && !clear && !screen) continue
             for (i in blocks) found[i] = language
-            if (offered(labels.map(weights::get), all)) offers += language
+            if (offered(sizes, all)) offers += language
         }
 
         latinLanguages(texts, texts.indices.filter { byScript[it] == null && scripts[it].latin > 0 }, weights, candidates, installed, target, found, offers)
@@ -728,7 +728,7 @@ internal object SourceLanguageGuess {
     private val SPACES = Regex("\\s+")
     private val NOT_LETTERS = Regex("[^\\p{L}]+")
     /** A digit, a symbol names and code use, a file ending or address, or a capital inside a word. */
-    private val NOT_PROSE = Regex("""[\p{N}_/\\=<>{}()\[\]|:;@]|\.\p{Ll}|\p{Ll}\p{Lu}""")
+    private val NOT_PROSE = Regex("""[\p{N}_/\\=<>{}()\[\]|:;@]|\.\p{Ll}|\.\p{Lu}{2,}$|\p{Ll}\p{Lu}""")
 
     /** Letters a block needs to show another language, unless it is a good part of the screen. */
     private const val CLEAR_WEIGHT = 18

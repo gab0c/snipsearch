@@ -401,7 +401,12 @@ class TextSegmentationTest {
         val icons = SourceLanguageGuess.detect(listOf("Settings") + List(10) { "日" }, catalog)
         assertEquals(setOf("en"), icons.languages.toSet())
         assertTrue(icons.offers.isEmpty())
-        assertEquals(listOf("ja", "ja"), SourceLanguageGuess.guessEach(listOf("設定を開いてください", "report_final_v2.pdf"), catalog, target = "ja"))
+        for (file in listOf("report_final_v2.pdf", "Screenshot.PNG")) {
+            assertEquals(listOf("ja", "ja"), SourceLanguageGuess.guessEach(listOf("設定を開いてください", file), catalog, target = "ja"))
+        }
+        assertEquals("ja", SourceLanguageGuess.guessEach(listOf("Screenshot.PNG"), catalog, target = "ja").single())
+        val replies = SourceLanguageGuess.guessEach(listOf("在吗", "在", "好", "收到", "行", "嗯", "谢谢"), catalog)
+        assertEquals(setOf("zh"), replies.toSet())
         // Song titles in a long English page: named and translated with a pack, but no reason for a download.
         val page = List(8) { "We walked along the river for two hours before the rain came down on us again" }
         val titles = SourceLanguageGuess.detect(page + listOf("你怎么知道", "认真你就输了", "晚上好朋友们", "今天天气好"), catalog)
