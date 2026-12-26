@@ -189,7 +189,7 @@ internal class ScreenCodeScans(
 
 private const val TAG = "SnipCodes"
 
-/** The link inspector also offers Copy, so each symbol only needs one entry. */
+/** Offer one action per distinct payload in a selection. Grouped symbols retain their own rows. */
 internal fun List<ScreenCode>.toEntities(): List<DetectedEntity> = map { code ->
     if (code.webUrl != null) DetectedEntity(EntityKind.URL, code.entity.value) else code.entity
 }.distinct()

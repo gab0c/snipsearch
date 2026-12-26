@@ -29,7 +29,7 @@
     <string name="help_image_title">Search a picture</string>
     <string name="help_image_body">Circle it, or tap where there is no text. Drag the corners, then tap Search or Copy.</string>
     <string name="help_code_title">QR codes and barcodes</string>
-    <string name="help_code_body">Tap a link to check its address before opening it. Hold a code to copy it. Tap grouped codes to choose one.</string>
+    <string name="help_code_body">Tap a link to open it. Tap the copy icon or hold the link to copy it. Tap grouped codes to choose one.</string>
     <string name="help_translate_title">Translate</string>
     <string name="help_translate_body">Tap the translate button to translate the screen in place. Hold it to choose On device or Google Translate.</string>
     <string name="help_back_title">Go back</string>

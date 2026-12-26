@@ -61,4 +61,21 @@ class EntityActionsTest {
         assertEquals("https://example.org/Path", intent.dataString)
         assertEquals("HTTPS://example.org/Path", link.value)
     }
+
+    @Test fun maskedCodesCopyAsSensitiveWhileOrdinaryTextDoesNot() {
+        val clipboard = app.getSystemService(android.content.ClipboardManager::class.java)
+        app.actOn(DetectedEntity(EntityKind.QR_CODE, "WIFI:T:WPA;S:Cafe;P:pass123;;"), {}, {}, {})
+        assertEquals(
+            true,
+            clipboard.primaryClipDescription?.extras?.getBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, false),
+        )
+        assertEquals("WIFI:T:WPA;S:Cafe;P:pass123;;", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+
+        app.actOn(DetectedEntity(EntityKind.QR_CODE, "Meeting Room B"), {}, {}, {})
+        assertEquals(
+            false,
+            clipboard.primaryClipDescription?.extras?.getBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, false),
+        )
+        assertEquals("Meeting Room B", clipboard.primaryClip?.getItemAt(0)?.text?.toString())
+    }
 }

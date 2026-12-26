@@ -84,7 +84,7 @@ class ResultsSheetTest {
             sheet.findViewsWithText(it, activity.getString(text), View.FIND_VIEWS_WITH_TEXT)
         }.filter { it.isShown }
         fun refresh() {
-            sheet.updateContent(0xff202124.toInt(), 0xffffffff.toInt(), 0xff9ccbff.toInt())
+            sheet.updateContent(SheetThemeColors.DefaultDark)
             size(sheet.width, sheet.height)
         }
         fun fail(code: Int) {
@@ -102,7 +102,7 @@ class ResultsSheetTest {
 
     private fun browserButton(sheet: ResultsSheet): Button {
         val views = arrayListOf<View>()
-        sheet.findViewsWithText(views, sheet.context.getString(R.string.overlay_open_original_search), View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION)
+        sheet.findViewsWithText(views, sheet.context.getString(R.string.overlay_open_browser), View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION)
         return views.single() as Button
     }
 
@@ -135,10 +135,13 @@ class ResultsSheetTest {
         val artwork = ColorDrawable(0xffdd0011.toInt())
         f.sheet.setBrowserIcon(artwork)
         for (surface in listOf(0xff101010.toInt(), 0xffffffff.toInt())) {
-            f.sheet.updateContent(surface, 0xffeeeeee.toInt(), 0xff336699.toInt())
+            val colors = SheetThemeColors(surface, 0xffeeeeee.toInt(), 0xff888888.toInt(), 0xff336699.toInt(), 0xffffffff.toInt())
+            f.sheet.updateContent(colors)
             for (button in listOf(back, browser, clear)) {
-                val shape = (button.background as RippleDrawable).getDrawable(0) as GradientDrawable
-                assertNotEquals(surface, shape.color!!.defaultColor)
+                val ripple = button.background as RippleDrawable
+                // Standard borderless icon buttons carry only a ripple mask and no filled circle/pill background.
+                assertEquals(1, ripple.numberOfLayers)
+                assertEquals(android.R.id.mask, ripple.getId(0))
             }
             assertSame(artwork, browser.compoundDrawablesRelative[0])
             assertSame(icons[2], browser.compoundDrawablesRelative[2])
@@ -309,10 +312,10 @@ class ResultsSheetTest {
         assertEquals(com.snipsearch.R.drawable.ic_clear_session, shadowOf(clear.drawable).createdFromResId)
         val density = f.activity.resources.displayMetrics.density
         assertTrue(clear.width >= (48 * density).toInt() - 1 && clear.height >= (48 * density).toInt() - 1)
-        f.sheet.updateContent(0xff101010.toInt(), 0xffeeeeee.toInt(), 0xff336699.toInt())
-        assertEquals(0xff336699.toInt(), clear.imageTintList?.defaultColor)
-        f.sheet.updateContent(0xffffffff.toInt(), 0xff000000.toInt(), 0xffaa3300.toInt())
-        assertEquals(0xffaa3300.toInt(), clear.imageTintList?.defaultColor)
+        f.sheet.updateContent(SheetThemeColors(0xff101010.toInt(), 0xffeeeeee.toInt(), 0xff445566.toInt(), 0xff336699.toInt(), 0xffffffff.toInt()))
+        assertEquals(0xff445566.toInt(), clear.imageTintList?.defaultColor)
+        f.sheet.updateContent(SheetThemeColors(0xffffffff.toInt(), 0xff000000.toInt(), 0xff774422.toInt(), 0xffaa3300.toInt(), 0xffffffff.toInt()))
+        assertEquals(0xff774422.toInt(), clear.imageTintList?.defaultColor)
         f.session.close()
     }
 
@@ -329,7 +332,7 @@ class ResultsSheetTest {
             f.idle()
             assertTrue(f.page.touches.isEmpty())
             assertEquals(400f, f.sheet.sheetOffset, .01f)
-            f.sheet.updateContent(0xff101010.toInt(), 0xffeeeeee.toInt(), 0xff336699.toInt())
+            f.sheet.updateContent(SheetThemeColors(0xff101010.toInt(), 0xffeeeeee.toInt(), 0xffaaaaaa.toInt(), 0xff336699.toInt(), 0xffffffff.toInt()))
             f.size(1000, 600)
             assertEquals(240f, f.sheet.sheetOffset, .01f)
             assertEquals(1, f.page.loads)
@@ -644,8 +647,8 @@ class ResultsSheetTest {
             var dismissals = 0
             val sheet = ResultsSheet(activity, session) { dismissals++ }
             val views = arrayListOf<View>()
-            sheet.findViewsWithText(views, "Back to selection", View.FIND_VIEWS_WITH_TEXT)
-            val back = views.filterIsInstance<android.widget.Button>().single()
+            sheet.findViewsWithText(views, activity.getString(R.string.overlay_back_to_selection), View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION)
+            val back = views.filterIsInstance<android.widget.ImageButton>().single()
             assertEquals(View.VISIBLE, back.visibility)
             back.performClick()
             assertEquals(0, dismissals)
@@ -707,22 +710,28 @@ class ResultsSheetTest {
 
     @Test fun aFailureNamesItsCauseAndOnlyOneMeansOffline() {
         val messages = mapOf(
-            android.webkit.WebViewClient.ERROR_TIMEOUT to R.string.overlay_search_timeout,
-            android.webkit.WebViewClient.ERROR_HOST_LOOKUP to R.string.overlay_search_unreachable,
-            android.webkit.WebViewClient.ERROR_CONNECT to R.string.overlay_search_unreachable,
-            android.webkit.WebViewClient.ERROR_UNKNOWN to R.string.overlay_search_unavailable,
+            android.webkit.WebViewClient.ERROR_TIMEOUT to (R.string.overlay_search_timeout to R.string.overlay_search_retry_hint),
+            android.webkit.WebViewClient.ERROR_HOST_LOOKUP to (R.string.overlay_search_unreachable to R.string.overlay_search_retry_hint),
+            android.webkit.WebViewClient.ERROR_CONNECT to (R.string.overlay_search_unreachable to R.string.overlay_search_retry_hint),
+            android.webkit.WebViewClient.ERROR_UNKNOWN to (R.string.overlay_search_unavailable to null),
         )
-        for ((code, message) in messages) {
+        for ((code, expected) in messages) {
+            val (titleRes, hintRes) = expected
             val f = Fixture()
             f.fail(code)
-            val text = f.activity.getString(message, "Google")
-            assertTrue(text, views(f.sheet).filterIsInstance<android.widget.TextView>().any { it.isShown && it.text.toString() == text })
+            val title = f.activity.getString(titleRes, "Google")
+            assertTrue(title, views(f.sheet).filterIsInstance<android.widget.TextView>().any { it.isShown && it.text.toString() == title })
+            if (hintRes != null) {
+                val hint = f.activity.getString(hintRes)
+                assertTrue(hint, views(f.sheet).filterIsInstance<android.widget.TextView>().any { it.isShown && it.text.toString() == hint })
+            }
             f.session.close()
         }
         val offline = Fixture()
         offline.online = false
         offline.fail(android.webkit.WebViewClient.ERROR_TIMEOUT)
         assertEquals(1, offline.texts(R.string.overlay_search_offline).size)
+        assertEquals(1, offline.texts(R.string.overlay_search_offline_hint).size)
         offline.session.close()
     }
 
@@ -732,9 +741,11 @@ class ResultsSheetTest {
         f.fail(android.webkit.WebViewClient.ERROR_CONNECT)
         f.idle()
         assertEquals("nothing is sent again by itself", 1, f.page.loads)
-        // Beside Retry: the original search in the browser, and the way back.
-        assertEquals(1, f.texts(R.string.overlay_open_original_search).size)
-        assertEquals(1, f.texts(R.string.overlay_back_to_selection).size)
+        // Body has Retry alone; back and browser stay in the header.
+        val bodyButtons = views(f.sheet).filterIsInstance<Button>().filter { it.isShown && it.parent !== f.header }
+        assertEquals(listOf(f.activity.getString(R.string.overlay_retry)), bodyButtons.map { it.text.toString() })
+        assertTrue("the background keeps the label's side padding", bodyButtons.single().run { paddingLeft > paddingTop })
+        assertEquals(View.VISIBLE, browserButton(f.sheet).visibility)
 
         f.online = false
         f.texts(R.string.overlay_retry).single().performClick()
@@ -754,29 +765,59 @@ class ResultsSheetTest {
         f.session.close()
     }
 
+    @Test fun openInBrowserHandsOffTheCurrentNavigatedPage() {
+        val f = Fixture()
+        val navigated = "https://www.google.com/search?q=refined&tbm=nws"
+        f.page.loadUrl(navigated)
+        f.page.alpha = 1f
+        f.refresh()
+        browserButton(f.sheet).performClick()
+        val intent = shadowOf(f.activity).nextStartedActivity
+        assertEquals(navigated, intent.dataString)
+        assertEquals(1, f.dismissals)
+    }
+
+    @Test fun dispatchApplyWindowInsetsStripsImeForEmbeddedWebView() {
+        val f = Fixture()
+        var receivedImeBottom = -1
+        f.page.setOnApplyWindowInsetsListener { _, insets ->
+            receivedImeBottom = insets.getInsets(WindowInsets.Type.ime()).bottom
+            insets
+        }
+        f.sheet.dispatchApplyWindowInsets(
+            WindowInsets.Builder()
+                .setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, 900))
+                .build(),
+        )
+        assertEquals(0, receivedImeBottom)
+        f.session.close()
+    }
+
     @Test fun everyWayOutOfAFailureIsReachableInAShortReducedSheetAtDoubleTextSize() {
-        val f = Fixture(webAvailable = false, fontScale = 2f)
-        f.size(400, 420)
+        val f = Fixture(fontScale = 2f)
+        f.fail(android.webkit.WebViewClient.ERROR_CONNECT)
+        f.size(400, 320)
         f.sheet.settle(ResultsPaneMode.REDUCED, animate = false)
         f.refresh()
-        val last = f.texts(R.string.overlay_back_to_selection).single()
-        fun bottom() = IntArray(2).also(last::getLocationInWindow)[1] + last.height
+        val retry = f.texts(R.string.overlay_retry).single()
+        fun bottom() = IntArray(2).also(retry::getLocationInWindow)[1] + retry.height
         val screen = IntArray(2).also(f.sheet::getLocationInWindow)[1] + f.sheet.height
-        assertTrue("the last button starts below the screen: ${bottom()} > $screen", bottom() > screen)
-        // Dragging up scrolls the message instead of moving the sheet, until the last button shows.
+        assertTrue("retry starts below the short reduced sheet: ${bottom()} > $screen", bottom() > screen)
+        // Dragging up scrolls the failure content instead of moving the sheet, until Retry shows.
         var drags = 0
         while (bottom() > screen && drags++ < 20) {
-            f.touch(MotionEvent.ACTION_DOWN, 400f, x = 390f)
-            f.touch(MotionEvent.ACTION_MOVE, 370f, x = 390f)
-            f.touch(MotionEvent.ACTION_MOVE, 300f, x = 390f)
-            f.touch(MotionEvent.ACTION_UP, 300f, x = 390f)
+            f.touch(MotionEvent.ACTION_DOWN, 300f, x = 390f)
+            f.touch(MotionEvent.ACTION_MOVE, 270f, x = 390f)
+            f.touch(MotionEvent.ACTION_MOVE, 200f, x = 390f)
+            f.touch(MotionEvent.ACTION_UP, 200f, x = 390f)
             f.idle()
         }
         assertTrue("${bottom()} <= $screen", bottom() <= screen)
         assertEquals(ResultsPaneMode.REDUCED, f.sheet.mode)
-        assertTrue(last.performClick())
+        assertTrue(retry.performClick())
         f.idle()
-        assertFalse(f.session.isOpen)
+        assertFalse(f.session.failed)
+        f.session.close()
     }
 
     @Test fun aSheetTooShortToReadOpensExpandedAndResizingKeepsTheSamePage() {

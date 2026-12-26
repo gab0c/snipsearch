@@ -61,7 +61,8 @@ internal fun Context.actOn(
             val url = EntityAndQrDetector.webUrl(entity.value) ?: return
             if (BrowserLinkLauncher.open(this, Uri.parse(url))) onExternalAction()
         }
-        EntityKind.COUPON, EntityKind.TRACKING, EntityKind.QR_CODE, EntityKind.BARCODE -> onCopied(copyText(entity.value))
+        EntityKind.COUPON, EntityKind.TRACKING -> onCopied(copyText(entity.value))
+        EntityKind.QR_CODE, EntityKind.BARCODE -> onCopied(copyText(entity.value, sensitive = isSensitiveCodePayload(entity)))
         else -> {
             val intent = entity.externalIntent() ?: return
             try {

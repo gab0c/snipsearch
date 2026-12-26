@@ -523,4 +523,21 @@ class TextSearchSessionTest {
         assertNull(session.target)
     }
 
+    @Test fun browserTargetFollowsCurrentSafePageAndFallsBackToOriginalSearch() {
+        val session = TextSearchSession(context, cookies = immediateCookies(), online = { true })
+        session.submit("guide", com.snipsearch.search.BuiltInProviders.BRAVE)
+        val original = session.target
+        assertEquals(original, session.browserTarget)
+        val web = requireNotNull(session.webView)
+        web.alpha = 1f
+        val news = "https://search.brave.com/news?q=guide"
+        web.loadUrl(news)
+        assertEquals(news, session.browserTarget)
+        for (url in listOf("https://search.brave.com/go/v1/opaqueToken", "https://user:pass@example.org/", "about:blank")) {
+            web.loadUrl(url)
+            assertEquals(original, session.browserTarget)
+        }
+        session.close()
+        assertNull(session.browserTarget)
+    }
 }

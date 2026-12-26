@@ -22,8 +22,8 @@
 - **Hold a button for more.** Hold **Search** and slide to another search engine to use it once, **Copy** to copy wrapped lines as one paragraph, or the translate button to pick the service.
 - **[Translate in place](#translate-a-screen).** Read translated text right where it appeared on the screen. Translate on the phone with Mozilla's Firefox Translations models once you download a language, or with Google Translate.
 - **Search or copy part of an image.** Circle something to crop it, adjust the box, then search it with Google Lens, Bing Visual Search or Yandex, or copy it to paste somewhere else.
-- **Open QR codes and barcodes.** Codes on screen are decoded on the phone and labeled with a chip. Tap a link to inspect the full address before opening it, or hold a chip to copy. Other codes copy on a tap. Wi-Fi chips show only the network name. Overlapping chips share a list.
-- **See results without leaving the screen.** Results from Google, DuckDuckGo, Brave Search or Startpage open in a sheet over the frozen screen. Results you tap open in your browser. Back returns to your selection.
+- **Open QR codes and barcodes.** Codes on screen are decoded on the phone and labeled with a chip. Tap a link to open it, or use the copy icon or a long press to copy it. Tap other codes to copy their contents. Wi-Fi chips show only the network name. Crowded codes share a numbered list.
+- **See results without leaving the screen.** Results from Google, DuckDuckGo, Brave Search or Startpage open in a sheet over the frozen screen. Results you tap open in your browser, and the browser button opens the page you are on. Back returns to your selection.
 - **Open it your way.** Swipe up from a bottom corner in gesture navigation, touch and hold Home in 3-button navigation, or tap the Quick Settings tile. Setup ends with an optional practice page, and Settings has an offline **How to use SnipSearch** page.
 
 ## How it works

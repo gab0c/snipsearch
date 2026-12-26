@@ -1,24 +1,40 @@
 package com.snipsearch.ui.overlay
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -29,33 +45,29 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import com.snipsearch.R
 import com.snipsearch.extraction.DetectedEntity
 import com.snipsearch.extraction.EntityAndQrDetector
 import com.snipsearch.extraction.EntityKind
-import java.net.URI
 
 @Composable
 private fun DetectedEntity.label(): String = when (kind) {
-    EntityKind.URL -> stringResource(R.string.overlay_inspect_link, linkHost(value))
+    EntityKind.URL -> stringResource(R.string.overlay_open_destination, requireNotNull(EntityAndQrDetector.webUrl(value)))
     EntityKind.EMAIL -> stringResource(R.string.overlay_email, value)
     EntityKind.PHONE -> stringResource(R.string.overlay_dial, value)
     EntityKind.ADDRESS -> stringResource(R.string.overlay_map, value)
     EntityKind.DATE_TIME -> stringResource(R.string.overlay_calendar, value)
     EntityKind.COUPON -> stringResource(R.string.overlay_copy_coupon, value)
     EntityKind.TRACKING -> stringResource(R.string.overlay_copy_tracking, value)
-    EntityKind.QR_CODE, EntityKind.BARCODE -> codeDescription(this)
+    EntityKind.QR_CODE, EntityKind.BARCODE -> codeCopyLabel(this)
 }
 
-internal fun linkHost(value: String): String {
-    val uri = URI(requireNotNull(EntityAndQrDetector.webUrl(value)))
-    return uri.host + if (uri.scheme == "http") " · HTTP" else ""
-}
-
-/** One secondary slot even for a whole page of contacts. A single link also gets inspection. */
+/** One secondary slot even for a whole page of contacts. A single link opens directly on tap. */
 @Composable
 internal fun EntityActions(
     entities: List<DetectedEntity>,
@@ -70,59 +82,124 @@ internal fun EntityActions(
     DescribedIconButton(
         label = single?.label() ?: stringResource(R.string.overlay_more_actions, actions.size),
         onClick = {
-            if (single == null || single.kind == EntityKind.URL) show = true
+            if (single == null) show = true
             else context.actOn(single, onExternalAction, onCopied)
         },
     ) { ActionIcon(single?.kind) }
     if (show) ActionList(actions, onExternalAction, onCopied) { show = false }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ActionList(
     actions: List<DetectedEntity>,
     onExternalAction: () -> Unit,
     onCopied: (Boolean) -> Unit,
+    numbered: Boolean = false,
+    canOpen: (String) -> Boolean = { true },
     dismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    Dialog(onDismissRequest = dismiss) {
-        Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-            Column(Modifier.padding(vertical = 12.dp)) {
-                LazyColumn(Modifier.weight(1f, fill = false)) {
-                    items(actions) { entity ->
-                        val link = entity.kind == EntityKind.URL
-                        val copyOnly = entity.kind in listOf(EntityKind.QR_CODE, EntityKind.BARCODE, EntityKind.COUPON, EntityKind.TRACKING)
-                        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                ActionIcon(entity.kind)
-                                Text(if (link) linkHost(entity.value) else entity.label(), style = MaterialTheme.typography.titleMedium)
-                            }
-                            if (link) {
-                                Text(
-                                    requireNotNull(EntityAndQrDetector.webUrl(entity.value)),
-                                    Modifier.padding(top = 8.dp),
-                                    style = MaterialTheme.typography.bodyMedium.copy(textDirection = TextDirection.Ltr),
-                                )
-                            }
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                                TextButton(onClick = {
-                                    onCopied(context.copyText(entity.value))
-                                    dismiss()
-                                }) { Text(stringResource(android.R.string.copy)) }
-                                if (!copyOnly) {
-                                    TextButton(onClick = {
-                                        dismiss()
-                                        context.actOn(entity, onExternalAction, onCopied)
-                                    }) { Text(stringResource(if (link) R.string.overlay_open_link else R.string.overlay_use_action)) }
-                                }
-                            }
-                        }
-                        HorizontalDivider()
-                    }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    ModalBottomSheet(
+        onDismissRequest = dismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        dragHandle = { BottomSheetDefaults.DragHandle() },
+        contentWindowInsets = { WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal) },
+    ) {
+        LazyColumn(
+            Modifier.fillMaxWidth().padding(bottom = 16.dp),
+        ) {
+            itemsIndexed(actions) { index, entity ->
+                if (index > 0) {
+                    HorizontalDivider(
+                        Modifier.padding(horizontal = 16.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                    )
                 }
-                TextButton(onClick = dismiss, modifier = Modifier.align(Alignment.End).padding(end = 16.dp)) {
-                    Text(stringResource(android.R.string.cancel))
-                }
+                ActionRow(
+                    entity = entity,
+                    number = if (numbered) index + 1 else null,
+                    canOpen = canOpen,
+                    onAction = {
+                        dismiss()
+                        context.actOn(entity, onExternalAction, onCopied)
+                    },
+                    onCopy = {
+                        val code = entity.kind == EntityKind.QR_CODE || entity.kind == EntityKind.BARCODE
+                        onCopied(context.copyText(entity.value, sensitive = code && isSensitiveCodePayload(entity)))
+                        dismiss()
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** Grouped codes and selected entities share the same primary and copy targets. */
+@Composable
+private fun ActionRow(
+    entity: DetectedEntity,
+    number: Int?,
+    canOpen: (String) -> Boolean,
+    onAction: () -> Unit,
+    onCopy: () -> Unit,
+) {
+    val isCode = entity.kind == EntityKind.QR_CODE || entity.kind == EntityKind.BARCODE
+    val copyOnly = isCode || entity.kind == EntityKind.COUPON || entity.kind == EntityKind.TRACKING
+    val url = if (entity.kind == EntityKind.URL) EntityAndQrDetector.webUrl(entity.value) else null
+    val link = url?.let { remember(it) { linkDisplay(it) } }
+    val label = entity.label()
+    val spoken = if (number == null) label else "$number. $label"
+    val primary = when {
+        copyOnly -> Modifier.clickable(role = Role.Button, onClick = onCopy)
+        url == null -> Modifier.clickable(role = Role.Button, onClick = onAction)
+        canOpen(url) -> Modifier.combinedClickable(
+            role = Role.Button,
+            onClickLabel = stringResource(R.string.overlay_open_link),
+            onLongClickLabel = stringResource(R.string.overlay_copy_link),
+            onLongClick = onCopy,
+            onClick = onAction,
+        )
+        else -> Modifier
+    }
+    Row(
+        Modifier.fillMaxWidth().height(IntrinsicSize.Min).heightIn(min = 56.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            Modifier.weight(1f).fillMaxHeight().defaultMinSize(minHeight = 56.dp)
+                .then(primary)
+                .semantics(mergeDescendants = true) { contentDescription = spoken }
+                .padding(start = 16.dp, end = if (copyOnly) 16.dp else 8.dp, top = 12.dp, bottom = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (number != null) RowNumberBadge(number)
+            val info = if (isCode) remember(entity) { classifyCodePayload(entity) } else null
+            if (info != null) {
+                CodeChipIcon(iconForPayload(info.kind, entity.kind), MaterialTheme.colorScheme.onSurfaceVariant)
+            } else ActionIcon(entity.kind)
+            val text = Modifier.weight(1f).clearAndSetSemantics {}
+            if (link != null) WrappedLinkAddress(link, text)
+            else Text(if (info != null) codeDescription(entity, info) else label, text, style = MaterialTheme.typography.bodyLarge)
+            if (copyOnly) CodeCopyIcon(MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (!copyOnly) {
+            val copyLabel = if (link == null) stringResource(R.string.overlay_copy_value, entity.value)
+                else stringResource(R.string.overlay_copy_link_to, link.host)
+            VerticalDivider(Modifier.height(24.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            Box(
+                Modifier.fillMaxHeight().defaultMinSize(minWidth = 56.dp, minHeight = 56.dp)
+                    .clickable(role = Role.Button, onClick = onCopy)
+                    .semantics { contentDescription = copyLabel }
+                    .padding(end = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                CodeCopyIcon(MaterialTheme.colorScheme.onSurface)
             }
         }
     }

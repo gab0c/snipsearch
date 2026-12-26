@@ -141,7 +141,7 @@
             android:resumeWhilePausing="true"
             android:screenOrientation="locked"
             android:configChanges="colorMode|density|fontScale|fontWeightAdjustment|grammaticalGender|keyboard|keyboardHidden|layoutDirection|locale|mcc|mnc|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode"
-            android:windowSoftInputMode="adjustResize"
+            android:windowSoftInputMode="stateUnchanged|adjustResize"
             android:theme="@style/Theme.SnipSearch.Session" />
 
         <activity android:name=".ui.settings.SetupActivity"

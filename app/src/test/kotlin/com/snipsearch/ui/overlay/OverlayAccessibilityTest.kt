@@ -1,8 +1,14 @@
 package com.snipsearch.ui.overlay
 
 import android.app.Activity
+import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.pm.ApplicationInfo
+import android.content.pm.ResolveInfo
 import android.content.res.Configuration
+import android.net.Uri
 import android.os.Looper
 import android.view.LayoutInflater
 import android.view.View
@@ -64,7 +70,9 @@ class OverlayAccessibilityTest {
         closeControlHasLabelRoleAndMinimumTouchTarget()
         selectionToolbarLabelsRolesAndCopyConfirmation()
         translateButtonExposesOtherServicesAsCustomActions()
-        qrLinkChipExposesCopyCustomActionAndBarcodeCopiesOnTap()
+        qrLinkChipWithoutBrowserLeavesLinkInertAndCopyEnabled()
+        singleLinkBesideSelectedTextOpensDirectlyWithoutInspectDialog()
+        qrLinkChipTwoPartActionsAndMaskedNonLinkCodes()
         cropBoxAndCornerHandlesExposeLabelsRolesTargetsAndNudgeActions()
         cropNodesStayOverTheirCornersInRightToLeftLayoutsAndSpeakAtTheEdge()
         resultsSheetHeaderFailureAndLoadingSemanticsAndLargeFontLayout()
@@ -147,16 +155,105 @@ class OverlayAccessibilityTest {
         }
     }
 
-    private fun qrLinkChipExposesCopyCustomActionAndBarcodeCopiesOnTap() {
-        val url = "https://example.org/very-long-link-for-accessibility-check"
+    private fun singleLinkBesideSelectedTextOpensDirectlyWithoutInspectDialog() {
+        var externalActions = 0
+        val url = "http://example.org/docs/guide?ref=1"
+        val entities = listOf(DetectedEntity(EntityKind.URL, url))
+        withMountedCompose({
+            SelectionActionsBubble(
+                entities = entities,
+                engine = SearchEngine.DUCKDUCKGO,
+                engines = SearchEngine.text,
+                onSearch = {},
+                onCopy = {},
+                onExternalAction = { externalActions++ },
+                onCopied = {},
+            )
+        }, beforeMount = ::registerSyntheticBrowser) { activity, nodes ->
+            val linkButton = nodes.single {
+                it.description == activity.getString(R.string.overlay_open_destination, url)
+            }
+            assertEquals(Role.Button, linkButton.config.getOrNull(SemanticsProperties.Role))
+            assertTrue(requireNotNull(linkButton.config[SemanticsActions.OnClick].action).invoke())
+            assertEquals(1, externalActions)
+            assertEquals(url, shadowOf(activity).nextStartedActivity?.dataString)
+        }
+    }
+
+    private fun qrLinkChipTwoPartActionsAndMaskedNonLinkCodes() {
+        val url = "http://example.org/very-long-link-for-accessibility-check?secret=ignored"
         val barcode = "0123456789012"
-        val viewport = CropViewport(IntSize(1080, 2340), IntSize(1080, 2340))
+        val viewport = CropViewport(IntSize(1080, 2340), IntSize(320, 460))
         val codes = listOf(
             ScreenCode(DetectedEntity(EntityKind.QR_CODE, url), PixelRegion(100, 300, 300, 500)),
-            ScreenCode(DetectedEntity(EntityKind.QR_CODE, "WIFI:S:Cafe;P:private;;"), PixelRegion(100, 1100, 300, 1300)),
-            ScreenCode(DetectedEntity(EntityKind.QR_CODE, "otpauth://totp/user?secret=private"), PixelRegion(100, 1500, 300, 1700)),
-            ScreenCode(DetectedEntity(EntityKind.BARCODE, barcode), PixelRegion(100, 700, 300, 900)),
+            ScreenCode(DetectedEntity(EntityKind.QR_CODE, "WIFI:S:Cafe;P:private;;"), PixelRegion(100, 700, 300, 900)),
+            ScreenCode(DetectedEntity(EntityKind.QR_CODE, "otpauth://totp/user?secret=private"), PixelRegion(100, 1100, 300, 1300)),
+            ScreenCode(DetectedEntity(EntityKind.QR_CODE, "Meeting Room B"), PixelRegion(100, 1500, 300, 1700)),
+            ScreenCode(DetectedEntity(EntityKind.BARCODE, barcode), PixelRegion(100, 1900, 300, 2100)),
         )
+        var copiedCallbacks = 0
+        var externalActions = 0
+        withMountedCompose({
+            ScreenCodeLinkLayer(
+                codes = codes,
+                viewport = viewport,
+                onExternalAction = { externalActions++ },
+                modifier = Modifier.fillMaxSize(),
+                onCopied = { if (it) copiedCallbacks++ },
+            )
+        }, beforeMount = ::registerSyntheticBrowser) { activity, nodes ->
+            val minPx = (48f * activity.resources.displayMetrics.density).toInt()
+            // Link side opens directly; sibling copy button copies the original URL.
+            val linkNode = nodes.single { it.description == activity.getString(R.string.overlay_open_destination, url) }
+            assertEquals(Role.Button, linkNode.config.getOrNull(SemanticsProperties.Role))
+            assertEquals(activity.getString(R.string.overlay_open_link), linkNode.config.getOrNull(SemanticsActions.OnClick)?.label)
+            assertEquals(activity.getString(R.string.overlay_copy_link), linkNode.config.getOrNull(SemanticsActions.OnLongClick)?.label)
+            assertTrue(linkNode.boundsInRoot.width >= minPx - 1 && linkNode.boundsInRoot.height >= minPx - 1)
+            assertTrue("No HTTP label anywhere on chips", nodes.none { it.config.toString().contains("HTTP") })
+
+            val copyNode = nodes.single { it.description == activity.getString(R.string.overlay_copy_link_to, "example.org") }
+            assertEquals(Role.Button, copyNode.config.getOrNull(SemanticsProperties.Role))
+            assertTrue(copyNode.boundsInRoot.width >= minPx - 1 && copyNode.boundsInRoot.height >= minPx - 1)
+            assertTrue(linkNode.boundsInRoot.right < copyNode.boundsInRoot.left)
+            assertTrue(requireNotNull(copyNode.config[SemanticsActions.OnClick].action).invoke())
+            val clipboard = activity.getSystemService(ClipboardManager::class.java)
+            assertEquals(url, clipboard?.primaryClip?.getItemAt(0)?.text?.toString())
+            assertEquals(false, clipboard?.primaryClipDescription?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false))
+            assertEquals(1, copiedCallbacks)
+
+            assertTrue(requireNotNull(linkNode.config[SemanticsActions.OnClick].action).invoke())
+            assertEquals(1, externalActions)
+            assertEquals(url, shadowOf(activity).nextStartedActivity?.dataString)
+
+            // Wi-Fi and login codes stay masked (never "Hidden") and copy with EXTRA_IS_SENSITIVE.
+            val wifiNode = nodes.single { it.description == activity.getString(R.string.overlay_copy_wifi, "Cafe") }
+            assertTrue(requireNotNull(wifiNode.config[SemanticsActions.OnClick].action).invoke())
+            assertEquals(true, clipboard?.primaryClipDescription?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false))
+            assertEquals(2, copiedCallbacks)
+
+            assertTrue(nodes.any { it.description == activity.getString(R.string.overlay_copy_value, activity.getString(R.string.overlay_login_code)) })
+            assertTrue(nodes.any { it.description == activity.getString(R.string.overlay_copy_value, "Meeting Room B") })
+            assertTrue(nodes.none { it.config.toString().contains("private") })
+            assertTrue(nodes.none { it.config.toString().contains("Hidden") })
+
+            val barcodeNode = nodes.single { it.description == activity.getString(R.string.overlay_copy_barcode_value, barcode) }
+            assertEquals(Role.Button, barcodeNode.config.getOrNull(SemanticsProperties.Role))
+            assertTrue(barcodeNode.boundsInRoot.width >= minPx - 1 && barcodeNode.boundsInRoot.height >= minPx - 1)
+            assertTrue(requireNotNull(barcodeNode.config[SemanticsActions.OnClick].action).invoke())
+            assertEquals(barcode, clipboard?.primaryClip?.getItemAt(0)?.text?.toString())
+            assertEquals(3, copiedCallbacks)
+
+            assertTrue(requireNotNull(linkNode.config[SemanticsActions.OnLongClick].action).invoke())
+            assertEquals(url, clipboard?.primaryClip?.getItemAt(0)?.text?.toString())
+            assertEquals(4, copiedCallbacks)
+            assertEquals(1, externalActions)
+        }
+    }
+
+    private fun qrLinkChipWithoutBrowserLeavesLinkInertAndCopyEnabled() {
+        val url = "https://example.org/docs"
+        val viewport = CropViewport(IntSize(1080, 2340), IntSize(1080, 2340))
+        val codes = listOf(ScreenCode(DetectedEntity(EntityKind.QR_CODE, url), PixelRegion(100, 300, 300, 500)))
         var copiedCallbacks = 0
         withMountedCompose({
             ScreenCodeLinkLayer(
@@ -167,29 +264,12 @@ class OverlayAccessibilityTest {
                 onCopied = { if (it) copiedCallbacks++ },
             )
         }) { activity, nodes ->
-            val minPx = (48f * activity.resources.displayMetrics.density).toInt()
-            val linkNode = nodes.single { it.description == activity.getString(R.string.overlay_code_link_description, "example.org") }
-            assertEquals(Role.Button, linkNode.config.getOrNull(SemanticsProperties.Role))
-            assertEquals(activity.getString(R.string.overlay_inspect_link, "example.org"), linkNode.config.getOrNull(SemanticsActions.OnClick)?.label)
-            assertEquals(activity.getString(R.string.overlay_copy_link), linkNode.config.getOrNull(SemanticsActions.OnLongClick)?.label)
-            assertTrue(linkNode.boundsInRoot.width >= minPx - 1 && linkNode.boundsInRoot.height >= minPx - 1)
-            val copyCustom = linkNode.config.getOrNull(SemanticsActions.CustomActions)
-                .orEmpty()
-                .single { it.label == activity.getString(R.string.overlay_copy_link) }
-            assertTrue(copyCustom.action())
-            val clipboard = activity.getSystemService(ClipboardManager::class.java)
-            assertEquals(url, clipboard?.primaryClip?.getItemAt(0)?.text?.toString())
+            // Link label is present for reading but has no OnClick action when no browser exists.
+            val inertLink = nodes.single { it.description == url }
+            assertEquals(null, inertLink.config.getOrNull(SemanticsActions.OnClick))
+            val copyNode = nodes.single { it.description == activity.getString(R.string.overlay_copy_link_to, "example.org") }
+            assertTrue(requireNotNull(copyNode.config[SemanticsActions.OnClick].action).invoke())
             assertEquals(1, copiedCallbacks)
-
-            assertTrue(nodes.any { it.description == activity.getString(R.string.overlay_wifi, "Cafe") })
-            assertTrue(nodes.any { it.description == activity.getString(R.string.overlay_auth_code) })
-            assertTrue(nodes.none { it.config.toString().contains("private") })
-            val barcodeNode = nodes.single { it.description == activity.getString(R.string.overlay_code_barcode_description, barcode) }
-            assertEquals(Role.Button, barcodeNode.config.getOrNull(SemanticsProperties.Role))
-            assertTrue(barcodeNode.boundsInRoot.width >= minPx - 1 && barcodeNode.boundsInRoot.height >= minPx - 1)
-            assertTrue(requireNotNull(barcodeNode.config[SemanticsActions.OnClick].action).invoke())
-            assertEquals(barcode, clipboard?.primaryClip?.getItemAt(0)?.text?.toString())
-            assertEquals(2, copiedCallbacks)
         }
     }
 
@@ -275,7 +355,8 @@ class OverlayAccessibilityTest {
             override val loading get() = loadingState
             override val target get() = "https://example.org/?q=test"
             override val browserLabel get() = R.string.overlay_open_browser
-            override fun problem(context: android.content.Context) = SheetProblem("Synthetic problem", listOf(SheetAction(R.string.overlay_retry) {}))
+            override fun problem(context: android.content.Context) =
+                SheetProblem("Synthetic problem", "Check your connection.", listOf(SheetAction(R.string.overlay_retry) {}))
             override val canClearSession get() = true
             override fun clearSession(onComplete: (Boolean) -> Unit) = onComplete(true)
             override fun noteInteraction() = Unit
@@ -331,15 +412,16 @@ class OverlayAccessibilityTest {
         assertEquals(activity.getString(R.string.overlay_results_loading), statusView.text.toString())
 
         loadingState = false
-        sheet.updateContent(0xff202124.toInt(), 0xffffffff.toInt(), 0xff9ccbff.toInt())
+        sheet.updateContent(SheetThemeColors.DefaultDark)
         assertEquals(activity.getString(R.string.overlay_results_loaded), statusView.text.toString())
 
         failedState = true
-        sheet.updateContent(0xff202124.toInt(), 0xffffffff.toInt(), 0xff9ccbff.toInt())
-        val failureMessages = arrayListOf<View>()
-        sheet.findViewsWithText(failureMessages, "Synthetic problem", View.FIND_VIEWS_WITH_TEXT)
-        val failureMessage = failureMessages.single()
-        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, failureMessage.accessibilityLiveRegion)
+        sheet.updateContent(SheetThemeColors.DefaultDark)
+        val failureLiveRegions = descendants(sheet).filter {
+            it.contentDescription?.toString() == "Synthetic problem. Check your connection."
+        }.toList()
+        val failureRegion = failureLiveRegions.single()
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, failureRegion.accessibilityLiveRegion)
         val retry = arrayListOf<View>().also { sheet.findViewsWithText(it, activity.getString(R.string.overlay_retry), View.FIND_VIEWS_WITH_TEXT) }.single() as Button
         val minPx = (48f * activity.resources.displayMetrics.density).toInt()
         assertTrue(retry.minWidth >= minPx && retry.minHeight >= minPx)
@@ -374,13 +456,30 @@ class OverlayAccessibilityTest {
         assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, notice.accessibilityLiveRegion)
     }
 
+    private fun registerSyntheticBrowser(activity: ComponentActivity) {
+        val info = ResolveInfo().apply {
+            activityInfo = ActivityInfo().apply {
+                packageName = "example.browser"
+                name = "example.browser.Main"
+                exported = true
+                applicationInfo = ApplicationInfo().apply { packageName = "example.browser" }
+            }
+        }
+        for (scheme in listOf("http", "https")) {
+            val probe = Intent(Intent.ACTION_VIEW, Uri.parse("$scheme://example.invalid/")).addCategory(Intent.CATEGORY_BROWSABLE)
+            shadowOf(activity.packageManager).setResolveInfosForIntent(probe, listOf(info))
+        }
+    }
+
     private fun withMountedCompose(
         content: @Composable () -> Unit,
+        beforeMount: (ComponentActivity) -> Unit = {},
         verify: (ComponentActivity, List<SemanticsNode>) -> Unit,
     ) {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
         val activity = controller.get()
         try {
+            beforeMount(activity)
             activity.setContent { SnipTheme { content() } }
             repeat(8) {
                 Snapshot.sendApplyNotifications()
