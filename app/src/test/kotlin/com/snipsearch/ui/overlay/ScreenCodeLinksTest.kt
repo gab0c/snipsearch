@@ -103,7 +103,7 @@ class ScreenCodeLinksTest {
             "550e8400-e29b-41d4-a716-446655440000",
             "a8f9c2e4b107d3f6a9e2c5b8d104f7a3",
             "9fK2mPqR7xL4nV8wB3cZ6tY1",
-            "AB3D9-K7QM2-X4TP8-W6NR5-Z1HV0",
+            "BCDFG-HJKMN-K7QM2-X4TP8-W6NR5",
         )) {
             val info = classifyCodePayload(DetectedEntity(EntityKind.QR_CODE, token))
             assertEquals(token, CodePayloadKind.TOKEN, info.kind)

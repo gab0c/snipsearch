@@ -158,7 +158,12 @@ private fun isTokenPayload(trimmed: String): Boolean {
     val hasDigit = trimmed.any(Char::isDigit)
     val classes = listOf(hasUpper, hasLower, hasDigit).count { it }
     if (classes < 2) return false
-    // Slugs join whole words and numbers. Tokens and grouped keys mix letters and digits inside their runs.
+    // Product and recovery keys come in groups of one length.
+    val groups = trimmed.split('-')
+    if (hasDigit && groups.size >= 4 &&
+        groups.all { it.length == groups[0].length && it.all(Char::isLetterOrDigit) }
+    ) return true
+    // Slugs join whole words and numbers. Tokens mix letters and digits inside their runs.
     val mixedLength = alphanumericRun.findAll(trimmed).map { it.value }
         .filter { run -> run.any(Char::isDigit) && run.any(Char::isLetter) }.sumOf { it.length }
     if (mixedLength >= 16) return true
