@@ -47,6 +47,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.snipsearch.R
@@ -75,15 +76,7 @@ internal fun TranslateButton(provider: Int, services: List<TranslateService>, on
                 val name = stringResource(service.name)
                 HoldChoice(
                     name, stringResource(R.string.translate_screen_with, name),
-                    {
-                        if (service.brandIcon) {
-                            Box(Modifier.background(Color.White, CircleShape).padding(6.dp)) {
-                                Image(painterResource(service.icon), null, Modifier.size(24.dp))
-                            }
-                        } else {
-                            Icon(painterResource(service.icon), null, Modifier.size(24.dp))
-                        }
-                    },
+                    { ServiceIcon(service.icon, service.brandIcon, 6.dp) },
                     service.pick,
                 )
             },
@@ -94,6 +87,16 @@ internal fun TranslateButton(provider: Int, services: List<TranslateService>, on
                 Text(stringResource(provider), style = MaterialTheme.typography.labelLarge)
             }
         }
+    }
+}
+
+/** A service's own mark keeps its colors on a white disc; the others take the text color. */
+@Composable
+private fun ServiceIcon(@DrawableRes icon: Int, brand: Boolean, rim: Dp) {
+    if (brand) {
+        Box(Modifier.background(Color.White, CircleShape).padding(rim)) { Image(painterResource(icon), null, Modifier.size(24.dp)) }
+    } else {
+        Icon(painterResource(icon), null, Modifier.size(24.dp))
     }
 }
 
@@ -287,7 +290,7 @@ private fun TranslationStatus(state: ScreenTranslation) {
     if (result.missing.isNotEmpty()) {
         LanguageDownloads(
             result.missing, remember(context) { OnDeviceTranslation.downloads(context) },
-            openSettings = ::downloads, onReady = state::submit,
+            openSettings = ::downloads, onReady = { state.resume(result) },
         )
     }
 }
@@ -312,7 +315,7 @@ private fun DragHandle(move: () -> Unit) {
     }
 }
 
-/** Offered only when several providers exist. Picking one translates again, or asks first for an unconfirmed remote one. */
+/** The other services, when there are any. Picking one translates again, or asks first for an unconfirmed remote one. */
 @Composable
 private fun ProviderChoice(state: ScreenTranslation) {
     var expanded by remember { mutableStateOf(false) }
@@ -327,13 +330,11 @@ private fun ProviderChoice(state: ScreenTranslation) {
             Icon(painterResource(R.drawable.ic_expand_more), null, Modifier.padding(start = 4.dp).size(18.dp))
         }
         DropdownMenu(expanded, { expanded = false }) {
-            for (provider in state.providers) {
+            for (provider in state.providers.filter { it !== state.provider }) {
                 DropdownMenuItem(
                     text = { Text(stringResource(provider.name)) },
                     onClick = { expanded = false; state.choose(provider) },
-                    leadingIcon = if (provider === state.provider) {
-                        { Icon(painterResource(R.drawable.ic_check), null) }
-                    } else null,
+                    leadingIcon = { ServiceIcon(provider.icon, provider.brandIcon, 2.dp) },
                 )
             }
         }

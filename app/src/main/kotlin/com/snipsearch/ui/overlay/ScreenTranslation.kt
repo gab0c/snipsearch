@@ -99,8 +99,10 @@ internal class ScreenTranslation(
         if (next === provider || next !in providers) return
         reset()
         provider = next
-        if (source != "auto" && source !in next.sources) source = "auto"
-        target = next.target(target)
+        if (source != "auto") source = offeredTag(source, next.sources) ?: "auto"
+        // A service without regions, such as plain English, must not undo a British one picked for another.
+        val pick = if (target in next.targets) target else picked(source = false).firstOrNull { it in next.targets && sameLanguage(it, target) }
+        target = pick ?: next.target(target)
         if (!blocks.isNullOrEmpty() && (!next.remote || store.confirmed(next.id))) submit()
     }
 
@@ -123,6 +125,15 @@ internal class ScreenTranslation(
         client.clearSession { if (translator === client) finish(it) }
     }
 
+    /**
+     * Translates again by itself once a download that [stopped] waited for is installed. By then the user may have
+     * moved to another service, which only a tap may send text to.
+     */
+    fun resume(stopped: TranslationResult) {
+        if (result === stopped && !needsConsent) submit()
+    }
+
+    /** The user's own tap on Translate, which also agrees to a remote service the bar has just described. */
     fun submit() {
         val paragraphs = blocks ?: return
         if (loading || clearing || paragraphs.isEmpty()) return

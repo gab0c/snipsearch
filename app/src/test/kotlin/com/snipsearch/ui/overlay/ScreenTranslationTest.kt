@@ -264,6 +264,45 @@ class ScreenTranslationTest {
         assertEquals(before, localFakes.size)
     }
 
+    @Test fun aDownloadThatFinishesAfterSwitchingServicesSendsNothing() {
+        val localFakes = mutableListOf<Fake>()
+        val remoteFakes = mutableListOf<Fake>()
+        val local = provider(remote = false, localFakes, id = "local")
+        val remote = provider(remote = true, remoteFakes, id = "remote")
+        val controller = ScreenTranslation(context, scope, listOf(local, remote)) { true }
+        controller.open(blocks)
+        val stopped = TranslationResult.Success(listOf("Travel notes"), missing = setOf("fr"))
+        localFakes.single().callback!!(stopped)
+        controller.choose(remote)
+        controller.resume(stopped)
+        assertTrue(remoteFakes.isEmpty())
+        assertFalse(TranslationStore(context).confirmed("remote"))
+        // Still on the same service, it translates by itself.
+        controller.choose(local)
+        localFakes.last().callback!!(stopped)
+        controller.resume(stopped)
+        assertEquals(3, localFakes.sumOf { it.requests.size })
+    }
+
+    @Test fun switchingServicesKeepsAPickedRegionAndChineseSource() {
+        val fakes = mutableListOf<Fake>()
+        val regional = provider(false, fakes, id = "regional", sources = listOf("en", "zh"), targets = listOf("en-US", "en-GB", "zh-CN", "zh-TW"))
+        val plain = provider(false, fakes, id = "plain", sources = listOf("en", "zh-CN", "zh-TW"), targets = listOf("en", "zh-CN"))
+        val controller = ScreenTranslation(context, scope, listOf(regional, plain)) { true }
+        controller.languages("auto", "en-GB")
+        controller.choose(plain)
+        assertEquals("en", controller.target)
+        controller.languages("zh-TW", "en")
+        controller.choose(regional)
+        assertEquals("zh" to "en-GB", controller.source to controller.target)
+        // The other Chinese is another language, not a region.
+        controller.languages("en", "zh-TW")
+        controller.languages("en", "zh-CN")
+        controller.languages("en", "zh-TW")
+        controller.choose(plain)
+        assertFalse(controller.target.startsWith("zh"))
+    }
+
     @Test fun choosingDeepLWithoutConsentSendsNothingAndAgreeingSendsOnce() {
         val localFakes = mutableListOf<Fake>()
         val deeplFakes = mutableListOf<Fake>()

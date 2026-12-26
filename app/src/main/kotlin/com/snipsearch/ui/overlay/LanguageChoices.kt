@@ -28,12 +28,9 @@ internal fun languageMenu(
     val screen = if (from) offered(onScreen.entries.sortedByDescending { it.value }.map { it.key }) else emptyList()
     val suggested = offered(if (from) picked + installed else picked + system + "en" + installed) - screen.toSet()
     val current = if (from) source else target
-    // With one language found, Detect already uses it, and translating into it would change nothing.
-    val read = if (source == "auto") onScreen.keys.singleOrNull() else source
-    val other = if (from) target else read
-    val held = (screen + suggested).filter {
-        it != current && !(from && source == "auto" && it == read) && (other == null || !sameLanguage(it, other))
-    }
+    // Translating into the only language found would change nothing.
+    val other = if (from) target else if (source == "auto") onScreen.keys.singleOrNull() else source
+    val held = (screen + suggested).filter { it != current && (other == null || !sameLanguage(it, other)) }
     val detect = if (from && source != "auto") listOf("auto") else emptyList()
     return LanguageMenu((detect + held).take(MAX_HELD), screen, suggested.take(MAX_SUGGESTED))
 }
@@ -42,11 +39,13 @@ private const val MAX_HELD = 3
 private const val MAX_SUGGESTED = 5
 
 /** [tag] or, when the provider names its regions differently, another form of the same language. */
-private fun offeredTag(tag: String, options: List<String>): String? =
+internal fun offeredTag(tag: String, options: List<String>): String? =
     tag.takeIf { it in options } ?: options.firstOrNull { sameLanguage(it, tag) }
+        // Some services read any Chinese under one name.
+        ?: tag.substringBefore('-').takeIf { it in options }
 
 /** Simplified and Traditional Chinese count as two languages. */
-private fun sameLanguage(a: String, b: String) =
+internal fun sameLanguage(a: String, b: String) =
     a == b || (a.substringBefore('-') == b.substringBefore('-') && !a.startsWith("zh"))
 
 /** A language's name split at its qualifier, as in "Chinese" and "Simplified", so each fits on a line of its own. */

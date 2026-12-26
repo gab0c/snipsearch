@@ -25,8 +25,8 @@ class LanguageChoicesTest {
             listOf("auto", "es", "ja"),
             menu(true, source = "fr", target = "de", onScreen = found, picked = listOf("fr", "de", "ja")).held,
         )
-        // The only language found is what Detect already uses.
-        assertEquals(listOf("ru"), menu(true, onScreen = mapOf("fr" to 4), installed = listOf("en", "ru")).held)
+        // Detect only names a language it found little of. Picking it offers its download.
+        assertEquals(listOf("fr", "ru"), menu(true, onScreen = mapOf("fr" to 4), installed = listOf("en", "ru")).held)
         // Nothing likely: only the list is left.
         assertEquals(emptyList<String>(), menu(true).held)
     }
@@ -45,6 +45,8 @@ class LanguageChoicesTest {
         // Another region of the same language is still another choice; Traditional Chinese is not Simplified.
         assertEquals(listOf("en-GB"), menu(false, target = "en-US", options = regional, picked = listOf("en-GB", "zh-TW")).held)
         assertEquals(emptyList<String>(), menu(true, target = "en-US", options = listOf("en", "zh-CN"), picked = listOf("zh-TW")).held)
+        // A service that reads any Chinese under one name covers both.
+        assertEquals(listOf("zh"), menu(true, target = "en-US", options = listOf("en", "zh"), picked = listOf("zh-TW")).held)
     }
 
     @Test fun theListPutsLikelyLanguagesFirstWithoutRepeatingThem() {
