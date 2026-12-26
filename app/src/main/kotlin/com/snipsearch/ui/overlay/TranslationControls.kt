@@ -15,6 +15,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.window.Dialog
 import com.snipsearch.search.languageName
+import com.snipsearch.translation.ondevice.OnDeviceTranslation
 import com.snipsearch.ui.settings.TranslationLanguagesActivity
 import java.text.Collator
 import androidx.annotation.StringRes
@@ -238,10 +239,11 @@ private fun TranslationStatus(state: ScreenTranslation) {
         else -> stringResource(R.string.translate_unchanged)
     }
     if (message != null) Text(message, notice, style = MaterialTheme.typography.bodyMedium)
-    for (tag in result.missing) {
-        TextButton(onClick = { downloads(tag) }, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
-            Text(stringResource(R.string.translate_missing, languageName(tag)))
-        }
+    if (result.missing.isNotEmpty()) {
+        LanguageDownloads(
+            result.missing, remember(context) { OnDeviceTranslation.downloads(context) },
+            openSettings = ::downloads, onReady = state::submit,
+        )
     }
 }
 

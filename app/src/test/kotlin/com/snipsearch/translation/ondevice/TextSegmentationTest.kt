@@ -1,6 +1,7 @@
 package com.snipsearch.translation.ondevice
 
 import java.io.File
+import com.snipsearch.translation.packs.PackCatalog
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -196,6 +197,68 @@ class TextSegmentationTest {
         assertEquals("el", guess("Ρυθμίσεις απορρήτου", setOf("el", "en")))
         assertEquals(SourceLanguageGuess.UNKNOWN, guess("Настройки", setOf("de", "en")))
         assertNull(guess("text", emptySet()))
+    }
+
+    @Test
+    fun namesEveryLatinLanguageTheCatalogHas() {
+        val catalog = PackCatalog.languages.keys + "en"
+        val screens = mapOf(
+            "ca" to "Aquesta aplicació no pot fer això, però també hi ha altres opcions",
+            "cs" to "Tato aplikace může být použita také bez připojení, které není nutné",
+            "da" to "Det er ikke muligt at åbne siden, men du kan prøve igen",
+            "de" to "Die Einstellungen sind nicht verfügbar und das ist gut",
+            "es" to "La aplicación no está disponible, pero puede probar con otra cuenta",
+            "et" to "See leht ei ole saadaval, kuid seda võib uuesti avada",
+            "fi" to "Tämä sivu ei ole käytettävissä, mutta voit yrittää myös myöhemmin",
+            "fr" to "La page est disponible pour vous dans les paramètres",
+            "hu" to "Ez az oldal nem érhető el, de később még meg lehet nyitni",
+            "id" to "Halaman ini tidak bisa dibuka karena akun kamu sudah dihapus",
+            "it" to "La pagina non è disponibile, ma può essere aperta con un altro account",
+            "lt" to "Šis puslapis yra nepasiekiamas, bet jis gali būti atidarytas vėliau",
+            "lv" to "Šī lapa nav pieejama, bet to var atvērt arī vēlāk",
+            "ms" to "Halaman ini tidak boleh dibuka kerana akaun awak telah dipadam",
+            "nl" to "Deze pagina is niet beschikbaar, maar je kan het later nog een keer proberen",
+            "pl" to "Ta strona nie jest dostępna, ale może być otwarta przez inne konto",
+            "pt" to "A página não está disponível, mas você pode tentar com uma outra conta",
+            "ro" to "Pagina nu este disponibilă, dar poate fi deschisă mai târziu",
+            "sk" to "Táto stránka nie je dostupná, ale môže byť otvorená aj neskôr, keď sa vrátite",
+            "sl" to "Ta stran ni na voljo, vendar jo lahko odprete tudi pozneje",
+            "sv" to "Sidan är inte tillgänglig, men du kan försöka igen från ett annat konto",
+            "tr" to "Bu sayfa için bir hesap gerekli, ancak daha sonra da açılabilir",
+            "vi" to "Trang này không có sẵn, nhưng bạn có thể mở lại khi đã đăng nhập",
+        )
+        for ((language, text) in screens) assertEquals(text, language, SourceLanguageGuess.guessEach(listOf(text), catalog).single())
+    }
+
+    @Test
+    fun tellsRussianUkrainianAndBulgarianApart() {
+        val all = setOf("ru", "uk", "bg", "en")
+        val texts = listOf("Это новые настройки", "Налаштування приватності", "Това са новите настройки", "Акаунт")
+        assertEquals(listOf("ru", "uk", "bg", "ru"), SourceLanguageGuess.guessEach(texts, all))
+        val labels = listOf("У вас нет доступа", "Скидки до 50%", "Да", "При входе", "До завтра", "Настройки")
+        assertEquals(labels.map { "ru" }, SourceLanguageGuess.guessEach(labels, all, installed = setOf("ru")))
+        val sparse = listOf("1 час назад", "Новости для вас")
+        assertEquals(listOf("ru", "ru"), SourceLanguageGuess.guessEach(sparse, all, installed = setOf("ru")))
+        for ((language, label) in listOf("uk" to "Новини для вас", "bg" to "Избрано за вас")) {
+            assertEquals(label, language, SourceLanguageGuess.guessEach(listOf(label), all, installed = setOf(language)).single())
+        }
+        // A label that could be any of them follows the screen, then an installed language.
+        val ukrainian = listOf("Акаунт", "Що це і як його видалити", "Новини для вас", "Не зараз")
+        assertEquals(ukrainian.map { "uk" }, SourceLanguageGuess.guessEach(ukrainian, all, installed = setOf("ru")))
+        assertEquals("bg", SourceLanguageGuess.guessEach(listOf("Акаунт"), all, installed = setOf("bg")).single())
+    }
+
+    @Test
+    fun prefersAnInstalledLanguageOnlyWhenTheEvidenceIsClose() {
+        val catalog = PackCatalog.languages.keys + "en"
+        val labels = listOf("See all", "Go back", "Men", "So far so good", "What’s new", "9:41 AM", "An hour ago", "Upgrade Pro")
+        assertEquals(labels.map { "en" }, SourceLanguageGuess.guessEach(labels, catalog))
+        // "La casa del sol" is Spanish and Catalan alike.
+        assertEquals("es", SourceLanguageGuess.guessEach(listOf("La casa del sol"), catalog, installed = setOf("es")).single())
+        assertEquals("ca", SourceLanguageGuess.guessEach(listOf("La casa del sol"), catalog, installed = setOf("ca")).single())
+        assertEquals("ca", SourceLanguageGuess.guessEach(listOf("Aquesta casa és molt gran però també hi ha més"), catalog, installed = setOf("es")).single())
+        // Being installed is no evidence by itself.
+        assertEquals("en", SourceLanguageGuess.guessEach(listOf("Play all"), catalog, installed = setOf("es")).single())
     }
 
     @Test

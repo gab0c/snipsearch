@@ -2,7 +2,6 @@ package com.snipsearch.ui.overlay
 
 import android.app.assist.AssistStructure
 import android.content.Context
-import android.content.Intent
 import android.graphics.Bitmap
 import android.icu.text.Bidi
 import android.graphics.Paint
@@ -112,7 +111,6 @@ import com.snipsearch.extraction.ScreenCode
 import com.snipsearch.search.SearchProviderConfig
 import com.snipsearch.search.TranslationProviders
 import com.snipsearch.storage.ProviderSelectionStore
-import com.snipsearch.ui.settings.TranslationLanguagesActivity
 import com.snipsearch.extraction.ocr.OcrCoordinator
 import com.snipsearch.extraction.ocr.OcrScanSnapshot
 import com.snipsearch.extraction.ocr.SessionOcrRunner
@@ -221,12 +219,10 @@ internal fun OverlayScreen(
     val search = rememberTextSearchSession(onHandoff = onDismiss)
     val visual = remember(sessionContext) { VisualSearchSession(sessionContext, onDismiss = onDismiss) }
     val translation = remember(screenshot, sessionContext) {
-        TranslationProviders.available(sessionContext).takeIf { it.isNotEmpty() }?.let {
-            ScreenTranslation(sessionContext, copyScope, it)
-        }
+        ScreenTranslation(sessionContext, copyScope, TranslationProviders.available(sessionContext))
     }
-    DisposableEffect(translation) { onDispose { translation?.close() } }
-    val searchResultsVisible = search.isOpen || visual.isOpen || translation?.verification != null
+    DisposableEffect(translation) { onDispose { translation.close() } }
+    val searchResultsVisible = search.isOpen || visual.isOpen || translation.verification != null
     LaunchedEffect(searchResultsVisible) {
         onSearchResultsVisibilityChanged(searchResultsVisible)
         if (searchResultsVisible) messages.clear()
@@ -351,13 +347,13 @@ internal fun OverlayScreen(
             val textMode = imageSelection == null
             val ocrLoading = textMode && !ocrComplete && !visual.isOpen
 
-            val cropViewportDescription = if (crop == null && imageSelection != null && !search.isOpen && !visual.isOpen && translation?.isOpen != true) {
+            val cropViewportDescription = if (crop == null && imageSelection != null && !search.isOpen && !visual.isOpen && !translation.isOpen) {
                 stringResource(R.string.overlay_screenshot_crop_mode)
             } else {
                 null
             }
             val translated by animateFloatAsState(
-                if (translation?.success != null) 1f else 0f, tween(FADE_MILLIS), label = "translation",
+                if (translation.success != null) 1f else 0f, tween(FADE_MILLIS), label = "translation",
             )
             ImageViewport(
                 source,
@@ -368,7 +364,7 @@ internal fun OverlayScreen(
                 dimAlpha = { emphasis() * (1f - translated) },
                 uncoveredTop = liveStatusBar,
             ) { viewport ->
-                if (translation != null && translation.isOpen) {
+                if (translation.isOpen) {
                     translation.success?.let { reply ->
                         val blocks = translation.blocks.orEmpty()
                         val labels = remember(source, blocks, reply.texts) { translatedLabels(source, blocks, reply.texts) }
@@ -442,7 +438,7 @@ internal fun OverlayScreen(
                         viewport = viewport,
                         ocrLines = ocrLines,
                         ocrComplete = ocrComplete,
-                        translation = translation?.takeUnless { service ->
+                        translation = translation.takeUnless { service ->
                             // A crop's corner handles stay reachable under the button.
                             region != null && translateBounds?.let { button ->
                                 viewport.toCanvas(region).inflate(with(LocalDensity.current) { CROP_HANDLE_REACH_DP.dp.toPx() }).overlaps(button)
@@ -581,7 +577,7 @@ internal fun OverlayScreen(
             )
         }
         if (search.isOpen) TextSearchPane(search, onDismiss, Modifier.align(Alignment.BottomCenter))
-        if (translation != null && translation.isOpen && !search.isOpen) TranslationControls(translation)
+        if (translation.isOpen && !search.isOpen) TranslationControls(translation)
         if (!searchResultsVisible) {
             CloseButton(
                 onClose,
@@ -760,17 +756,9 @@ internal fun BoxScope.TextSelection(
         }
         TranslateButton(
             translation.name,
-            services = TranslationProviders.all.map { service ->
-                TranslateService(service.name, if (service.remote) R.drawable.ic_translate else R.drawable.ic_on_device) {
-                    val provider = translation.providers.firstOrNull { it.id == service.id }
-                    if (provider != null) {
-                        translation.openWith(provider, visibleBlocks())
-                    } else {
-                        // No language is downloaded yet. Opening the downloads closes the overlay.
-                        context.startActivity(
-                            Intent(context, TranslationLanguagesActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                        )
-                    }
+            services = translation.providers.map { provider ->
+                TranslateService(provider.name, if (provider.remote) R.drawable.ic_translate else R.drawable.ic_on_device) {
+                    translation.openWith(provider, visibleBlocks())
                 }
             },
             onClick = { translation.open(visibleBlocks()) },

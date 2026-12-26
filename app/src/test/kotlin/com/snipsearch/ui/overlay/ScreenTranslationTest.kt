@@ -9,6 +9,7 @@ import com.snipsearch.search.TranslationProvider
 import com.snipsearch.search.TranslationRequest
 import com.snipsearch.search.TranslationResult
 import com.snipsearch.storage.TranslationStore
+import com.snipsearch.translation.packs.PackState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -108,6 +109,17 @@ class ScreenTranslationTest {
         assertTrue(fakes[0].closed)
         assertNull(controller.message)
         assertEquals("de", fakes[1].requests.single().target)
+    }
+
+    @Test fun aFinishedDownloadTriggersTranslationOnceNothingElseIsPending() {
+        val downloading = PackState.Downloading(1, 2)
+        assertFalse(readyToTranslate(listOf(PackState.Available)))
+        assertFalse(readyToTranslate(listOf(downloading)))
+        assertFalse(readyToTranslate(listOf(PackState.Installed, downloading)))
+        assertFalse(readyToTranslate(listOf(PackState.Installed, PackState.Queued)))
+        assertFalse(readyToTranslate(listOf(PackState.Failed(PackState.Reason.Network))))
+        assertTrue(readyToTranslate(listOf(PackState.Installed)))
+        assertTrue(readyToTranslate(listOf(PackState.Installed, PackState.Available)))
     }
 
     @Test fun theBarStaysWhereItIsDraggedUntilTheTranslationCloses() {

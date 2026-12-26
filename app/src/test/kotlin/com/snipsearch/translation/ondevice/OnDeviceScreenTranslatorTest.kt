@@ -1,5 +1,6 @@
 package com.snipsearch.translation.ondevice
 
+import com.snipsearch.search.TRANSLATION_LANGUAGES
 import com.snipsearch.search.TranslationRequest
 import com.snipsearch.search.TranslationResult
 import com.snipsearch.translation.packs.PackCatalog
@@ -181,6 +182,21 @@ class OnDeviceScreenTranslatorTest {
     }
 
     @Test
+    fun browserAddressesDoNotOfferPacksOrInfluenceNearbyLabels() {
+        val (translator, _) = translator()
+        val blocks = listOf("ja.wikipedia.org/wiki/富士山", "https://ja.wikipedia.org", "Menu", "富士山は日本の山です")
+        translator.translate("auto", "en", *blocks.toTypedArray())
+        assertEquals(TranslationResult.Success(blocks, mapOf("ja" to 1), setOf("ja")), results.removeLast())
+
+        translator.translate("auto", "en", "www.books.com.tw", "Menu", "這個網頁無法開啟")
+        assertEquals(setOf("zh-TW"), (results.removeLast() as TranslationResult.Success).missing)
+        translator.translate("auto", "en", "www.aftonbladet.se", "Sidan är inte tillgänglig")
+        assertEquals(setOf("sv"), (results.removeLast() as TranslationResult.Success).missing)
+        translator.translate("auto", "en", "ja.wikipedia.org", "See on väga ilus ja hea")
+        assertEquals(setOf("et"), (results.removeLast() as TranslationResult.Success).missing)
+    }
+
+    @Test
     fun missingOnlyReportsCataloguedDownloadableLanguages() {
         assertFalse("ga" in PackCatalog.languages)
         translator("de-en").first.translate("auto", "en", "Tá sé go maith")
@@ -291,17 +307,33 @@ class OnDeviceScreenTranslatorTest {
     }
 
     @Test
-    fun providerOffersOnlyTheLanguagesItsPacksCover() {
-        val provider = OnDeviceTranslation.provider(models("de-en", "en-de", "ru-en", "ja-en"))!!
-        assertEquals(listOf("en", "de", "ja", "ru"), provider.sources)
-        assertEquals(listOf("en", "de"), provider.targets)
-        assertFalse(provider.remote)
-        assertEquals(listOf("ru"), OnDeviceTranslation.provider(models("ru-en"))!!.sources)
-        // zh is Simplified Chinese and zh_hant Traditional.
-        assertEquals(listOf("zh-CN"), OnDeviceTranslation.provider(models("zh-en"))!!.sources)
-        assertEquals(listOf("zh-TW"), OnDeviceTranslation.provider(models("zh_hant-en"))!!.sources)
-        assertEquals(listOf("zh-TW"), OnDeviceTranslation.provider(models("en-zh_hant"))!!.targets)
-        assertEquals(null, OnDeviceTranslation.provider(models()))
+    fun providerKeepsAllDownloadableLanguagesAndTheSavedTargetAfterTheFirstInstall() {
+        val downloadable = TRANSLATION_LANGUAGES.filter { it != "ga" }
+        for (packs in listOf(models(), models("ja-en", "en-ja"))) {
+            val provider = OnDeviceTranslation.provider(packs)
+            assertEquals(downloadable, provider.sources)
+            assertEquals(downloadable, provider.targets)
+            assertEquals("fr", provider.target("fr"))
+            assertFalse(provider.remote)
+        }
+    }
+
+    @Test
+    fun namesEveryLanguageAScreenNeedsMostUsedFirst() {
+        translator().first.translate("auto", "fr", "Настройки", "設定を開いてください", "もう一度お試しください")
+        val reply = results.removeLast() as TranslationResult.Success
+        assertEquals(listOf("ja", "fr", "ru"), reply.missing.toList())
+        assertEquals(listOf("Настройки", "設定を開いてください", "もう一度お試しください"), reply.texts)
+        translator("ja-en", "en-ja").first.translate("auto", "fr", "設定を開いてください")
+        assertEquals(setOf("fr"), (results.removeLast() as TranslationResult.Success).missing)
+    }
+
+    @Test
+    fun namesALanguageCloseToAnInstalledOneInsteadOfMistranslatingIt() {
+        translator("ru-en", "en-ru").first.translate("auto", "en", "Налаштування приватності")
+        assertEquals(setOf("uk"), (results.removeLast() as TranslationResult.Success).missing)
+        translator("ru-en", "en-ru").first.translate("auto", "en", "Акаунт")
+        assertTrue((results.removeLast() as TranslationResult.Success).missing.isEmpty())
     }
 
     @Test

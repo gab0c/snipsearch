@@ -103,7 +103,7 @@ internal fun packLanguages(locale: Locale = Locale.getDefault()): List<PackLangu
         )
     }.sortedWith(compareBy(Collator.getInstance(locale)) { it.name })
 
-private val PackState.pending get() = this == PackState.Queued || this is PackState.Downloading
+internal val PackState.pending get() = this == PackState.Queued || this is PackState.Downloading
 
 @Composable
 private fun LanguagePacksScreen(downloads: PackDownloads, focus: String?) {
@@ -182,12 +182,13 @@ private fun Modifier.highlightLanguage(focus: Boolean): Modifier {
     )
 }
 
+/** One language's size, progress or failure, and the button that acts on it. */
 @Composable
-private fun LanguageRow(
+internal fun LanguageRow(
     language: PackLanguage,
     state: PackState,
     downloads: PackDownloads,
-    focus: Boolean,
+    focus: Boolean = false,
     onStartDownload: () -> Unit,
 ) {
     val context = LocalContext.current

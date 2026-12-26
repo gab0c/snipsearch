@@ -350,28 +350,99 @@ internal object SourceLanguageGuess {
         "en" to setOf("the", "and", "of", "to", "is", "in", "you", "your", "for", "with", "this", "that", "are", "on",
             "not", "it", "be", "as", "at", "by", "from", "or", "have", "was", "will", "can", "a", "no", "i", "do",
             // Common interface labels around a comment in another language.
-            "reply", "replies", "comments", "share", "settings", "search", "follow", "following", "posted"),
+            "reply", "replies", "comments", "share", "settings", "search", "follow", "following", "posted",
+            "see", "go", "so", "men", "man", "tie", "hi", "am", "an", "per", "plus", "pro", "her", "war",
+            // Apostrophes split contractions and possessives into words, as in "I’d" and "What’s".
+            "s", "d"),
         "de" to setOf("der", "die", "das", "und", "ist", "nicht", "mit", "sie", "ein", "eine", "zu", "auf", "für", "den",
-            "ich", "sich", "von", "des", "dem", "im", "es", "auch", "wird", "oder", "sind"),
-        "fr" to setOf("le", "la", "les", "et", "est", "des", "une", "pour", "dans", "vous", "pas", "que", "du", "sur",
-            "avec", "de", "en", "un", "au", "il", "ce", "qui", "par", "plus", "sont"),
-        "es" to setOf("el", "la", "los", "las", "y", "es", "una", "para", "que", "por", "con", "del", "su", "como",
-            "está", "de", "en", "un", "lo", "no", "se", "al", "más", "pero", "hay", "muy"),
+            "ich", "sich", "von", "des", "dem", "im", "es", "auch", "wird", "oder", "sind", "als", "an", "aber",
+            "wie", "bei", "nach", "aus", "nur", "noch", "einen", "wenn", "man", "hat", "dass", "über", "kann", "war"),
+        "fr" to setOf("le", "la", "les", "et", "est", "des", "une", "pour", "dans", "vous", "pas", "que", "du", "sur", "avec",
+            "de", "en", "un", "au", "il", "ce", "qui", "par", "plus", "sont", "à", "a", "ou", "ne", "se", "mais",
+            "ont", "été", "être", "cette", "aux", "l", "d", "qu", "n", "si", "son", "ces", "comme", "tout"),
+        "es" to setOf("el", "la", "los", "las", "y", "es", "una", "para", "que", "por", "con", "del", "su", "como", "está",
+            "de", "en", "un", "lo", "no", "se", "al", "más", "pero", "hay", "muy", "a", "o", "son", "este", "esta",
+            "sus", "fue", "también", "ser", "cuando", "sin", "sobre", "hasta", "ya", "si", "puede"),
         "it" to setOf("il", "la", "che", "di", "e", "è", "per", "una", "non", "con", "del", "della", "sono", "gli", "le",
-            "un", "in", "si", "da", "al", "lo", "ha", "anche", "più"),
-        "pt" to setOf("o", "a", "os", "as", "e", "é", "um", "uma", "para", "que", "com", "não", "do", "da", "em", "de",
-            "no", "na", "se", "por", "mais", "dos", "das", "ao"),
-        "nl" to setOf("de", "het", "een", "en", "is", "van", "niet", "met", "voor", "op", "dat", "je", "zijn", "te",
-            "in", "die", "er", "ook", "aan", "maar", "om", "als", "bij", "wordt"),
-        "pl" to setOf("i", "w", "nie", "się", "na", "jest", "to", "z", "do", "że", "co", "jak", "ale", "dla", "od",
-            "po", "tak", "przez", "oraz"),
-        "cs" to setOf("a", "je", "se", "na", "v", "to", "že", "s", "z", "do", "pro", "jak", "ale", "není", "k", "by",
-            "jsou", "jako", "tak"),
-        "sv" to setOf("och", "är", "att", "det", "som", "en", "på", "för", "med", "inte", "av", "till", "jag", "den",
-            "i", "har", "om", "ett", "kan"),
+            "un", "in", "si", "da", "al", "lo", "ha", "anche", "più", "a", "i", "o", "l", "ma", "come", "dei",
+            "nel", "alla", "questo", "delle", "se", "ci", "quando", "essere", "hanno", "era", "molto", "su"),
+        "pt" to setOf("o", "a", "os", "as", "e", "é", "um", "uma", "para", "que", "com", "não", "do", "da", "em", "de", "no",
+            "na", "se", "por", "mais", "dos", "das", "ao", "são", "ou", "como", "foi", "você", "sua", "seu", "mas",
+            "também", "quando", "isso", "tem", "ele", "pode", "está", "muito"),
+        "nl" to setOf("de", "het", "een", "en", "is", "van", "niet", "met", "voor", "op", "dat", "je", "zijn", "te", "in",
+            "die", "er", "ook", "aan", "maar", "om", "als", "bij", "wordt", "naar", "deze", "door", "dit", "hij",
+            "kan", "nog", "uit", "tot", "geen", "dan", "zich", "heeft", "veel"),
+        "pl" to setOf("i", "w", "nie", "się", "na", "jest", "to", "z", "do", "że", "co", "jak", "ale", "dla", "od", "po",
+            "tak", "przez", "oraz", "a", "o", "są", "za", "ma", "lub", "może", "tego", "być", "który", "które",
+            "tylko", "już", "jeśli", "go"),
+        "cs" to setOf("a", "je", "se", "na", "v", "to", "že", "s", "z", "do", "pro", "jak", "ale", "není", "k", "by", "jsou",
+            "jako", "tak", "o", "i", "ve", "za", "si", "po", "od", "které", "nebo", "může", "být", "také", "byl",
+            "až", "když", "už", "jeho", "která"),
+        "sv" to setOf("och", "är", "att", "det", "som", "en", "på", "för", "med", "inte", "av", "till", "jag", "den", "i",
+            "har", "om", "ett", "kan", "de", "sig", "var", "från", "du", "men", "så", "han", "eller", "när", "ska",
+            "vid", "även", "över", "också", "mycket", "finns", "mer", "man"),
         "tr" to setOf("ve", "bir", "bu", "için", "de", "da", "ile", "çok", "ne", "mi", "değil", "olarak", "daha", "gibi",
-            "en", "var", "ama"),
+            "en", "var", "ama", "ya", "olan", "her", "sonra", "kadar", "mı", "şu", "ancak", "veya", "o"),
+        "ca" to setOf("el", "la", "els", "les", "de", "del", "dels", "i", "a", "amb", "que", "per", "una", "un", "és", "no",
+            "es", "són", "com", "més", "al", "però", "també", "hi", "seva", "aquest", "aquesta", "va", "ser", "ha",
+            "pot", "quan", "si", "molt", "d", "l", "s", "o", "se", "seu", "entre", "fins", "això", "estat", "fer",
+            "cap", "perquè", "només"),
+        "da" to setOf("og", "er", "en", "et", "af", "på", "til", "de", "det", "den", "som", "der", "med", "kan", "har",
+            "blev", "ikke", "om", "sig", "men", "være", "jeg", "han", "hun", "også", "du", "eller", "fra", "var",
+            "skal", "vi", "hvad", "når", "i", "at", "for", "så", "dette", "efter", "vil", "hvor", "hvis", "meget",
+            "havde", "ved", "nogle", "deres", "man", "bliver"),
+        "et" to setOf("ja", "on", "ei", "see", "et", "kui", "ning", "ka", "oli", "mis", "või", "oma", "seda", "ma", "sa",
+            "nad", "selle", "kuid", "aga", "võib", "nii", "mida", "pole", "väga", "olla", "ta", "kes", "üle",
+            "nagu", "siis", "kus", "ainult", "üks", "kõik", "rohkem", "palju", "saab", "nende"),
+        "fi" to setOf("ja", "on", "ei", "se", "että", "oli", "tai", "ovat", "sen", "joka", "mutta", "kuin", "kun", "myös",
+            "hän", "voi", "olla", "jos", "ne", "ole", "niin", "mikä", "minä", "tämä", "kanssa", "vain", "jotka",
+            "jälkeen", "koska", "sekä", "hyvin", "ennen", "siitä", "usein", "kuten", "mukaan", "yksi", "tässä",
+            "sitä", "eli", "eivät", "mitä"),
+        "hu" to setOf("a", "az", "és", "hogy", "nem", "egy", "is", "van", "volt", "ez", "meg", "de", "vagy", "csak", "ha",
+            "mint", "el", "ki", "még", "már", "lehet", "amely", "azt", "fel", "több", "nagyon", "olyan", "kell",
+            "úgy", "ami", "minden", "után", "sok", "így", "ezt", "át", "nagy", "mert", "vannak"),
+        "id" to setOf("yang", "dan", "di", "dari", "untuk", "dengan", "ini", "pada", "tidak", "itu", "adalah", "ke", "atau",
+            "akan", "ada", "bisa", "karena", "bahwa", "oleh", "saya", "kamu", "anda", "sudah", "telah", "juga",
+            "lebih", "mereka", "tetapi", "dalam", "orang", "dapat", "saat", "hal", "seperti", "memiliki", "hanya",
+            "bagian", "saja", "jika", "lainnya", "kami", "kita"),
+        "ms" to setOf("yang", "dan", "di", "dari", "untuk", "dengan", "ini", "pada", "tidak", "itu", "adalah", "ke", "atau",
+            "akan", "ada", "boleh", "kerana", "bahawa", "oleh", "saya", "awak", "anda", "sudah", "telah", "juga",
+            "lebih", "mereka", "tetapi", "ialah", "daripada", "mempunyai", "dalam", "orang", "dapat", "seperti",
+            "hanya", "jika", "kami", "kita", "selepas", "semasa", "apabila", "walaupun", "tiada", "bahagian",
+            "mana", "paling"),
+        "lt" to setOf("ir", "yra", "kad", "į", "iš", "su", "tai", "kaip", "bet", "o", "ne", "nuo", "per", "apie", "buvo",
+            "ar", "arba", "jis", "ji", "aš", "gali", "savo", "po", "dėl", "tik", "kai", "būti", "labai", "jie",
+            "jei", "taip", "pat", "kurie", "daug", "iki", "prie", "nes", "dar", "reikia", "tačiau", "jų"),
+        "lv" to setOf("un", "ir", "no", "ar", "uz", "ka", "kas", "par", "tas", "vai", "kā", "lai", "bija", "to", "pēc", "bet",
+            "arī", "ja", "nav", "es", "viņš", "var", "tiek", "ļoti", "pie", "tā", "ko", "tikai", "tās", "būt",
+            "gan", "vairāk", "vēl", "kad", "tam", "tie", "šo", "jūs"),
+        "ro" to setOf("de", "și", "în", "a", "la", "cu", "pe", "că", "nu", "este", "o", "un", "din", "mai", "pentru", "care",
+            "sunt", "au", "să", "se", "ce", "dar", "sau", "fost", "fi", "ca", "am", "foarte", "al", "ale", "după",
+            "poate", "dacă", "când", "lui", "va", "acest", "iar", "mult", "vă", "cel", "sunteți"),
+        "sk" to setOf("a", "je", "sa", "na", "v", "to", "že", "s", "z", "do", "nie", "pre", "ako", "ale", "som", "alebo",
+            "sú", "aj", "ktoré", "keď", "bol", "by", "čo", "si", "už", "od", "veľmi", "po", "o", "ktorý", "ktorá",
+            "za", "ak", "môže", "tiež", "viac", "pri", "pred", "bola", "bolo", "až", "podľa", "cez", "len", "iba",
+            "vo", "k", "byť", "i"),
+        "sl" to setOf("in", "je", "se", "na", "v", "da", "za", "z", "so", "ki", "ne", "ali", "kot", "pa", "bi", "tudi", "sem",
+            "ni", "kako", "še", "po", "to", "lahko", "bil", "od", "do", "zelo", "si", "s", "ko", "če", "več", "iz",
+            "tako", "pri", "ga", "bo", "vendar", "zato", "kjer", "le", "ter", "ta", "sta", "med"),
+        "vi" to setOf("và", "của", "là", "có", "không", "cho", "một", "được", "với", "các", "này", "những", "người", "trong",
+            "đã", "để", "khi", "tôi", "bạn", "như", "từ", "thì", "đến", "ở", "vào", "ra", "về", "bị", "sẽ", "đó",
+            "nhiều", "nhất", "trên", "hoặc", "cũng", "phải", "khác", "tại"),
     )
+
+    // The same for the languages written in Cyrillic, with the letters only one of them uses.
+    private val CYRILLIC_WORDS = mapOf(
+        "ru" to setOf("и", "в", "не", "на", "что", "это", "как", "с", "по", "из", "он", "от", "для", "или", "его", "был",
+            "она", "к", "за", "но", "мы", "вы", "все", "также", "их", "у", "до", "про", "да", "при", "ли", "нет", "вас",
+            "они", "когда", "чтобы", "могут", "если", "время", "час", "было", "так", "то", "после", "во", "о"),
+        "uk" to setOf("і", "в", "у", "не", "на", "що", "це", "як", "з", "та", "до", "від", "для", "або", "є", "він", "за",
+            "але", "також", "й", "ми", "ви", "про", "який", "його", "вас", "при", "вони", "коли", "щоб", "час", "може", "так"),
+        "bg" to setOf("и", "в", "не", "на", "е", "да", "се", "от", "за", "с", "това", "са", "като", "ще", "по", "или", "си",
+            "но", "към", "при", "че", "има", "които", "беше", "ли", "вас", "до", "през", "най", "много", "може", "след", "могат", "който",
+            "трябва", "време", "час", "което", "те", "ако", "около", "когато", "така", "някои", "често", "която", "той"),
+    )
+    private val CYRILLIC_LETTERS = mapOf("ru" to "ыэё", "uk" to "іїєґ")
 
     /** Letters that point to a few languages, which is what a short label often has instead of common words. */
     private val LETTERS = mapOf(
@@ -379,12 +450,16 @@ internal object SourceLanguageGuess {
         'ü' to listOf("de", "tr", "hu", "et"), 'ñ' to listOf("es"), '¿' to listOf("es"), '¡' to listOf("es"),
         'ç' to listOf("fr", "pt", "tr", "ca"), 'è' to listOf("fr", "it", "ca"), 'ê' to listOf("fr", "pt"),
         'à' to listOf("fr", "it", "pt", "ca"), 'ã' to listOf("pt"), 'õ' to listOf("pt", "et"), 'å' to listOf("sv", "da"),
-        'ø' to listOf("da"), 'æ' to listOf("da"), 'ł' to listOf("pl"), 'ą' to listOf("pl"), 'ę' to listOf("pl"),
+        'ø' to listOf("da"), 'æ' to listOf("da"), 'ł' to listOf("pl"), 'ą' to listOf("pl", "lt"), 'ę' to listOf("pl", "lt"),
         'ś' to listOf("pl"), 'ż' to listOf("pl"), 'ź' to listOf("pl"), 'ř' to listOf("cs"), 'ů' to listOf("cs"),
         'ě' to listOf("cs"), 'ğ' to listOf("tr"), 'ı' to listOf("tr"), 'ş' to listOf("tr", "ro"), 'ș' to listOf("ro"),
         'ț' to listOf("ro"), 'ă' to listOf("ro", "vi"), 'ő' to listOf("hu"), 'ű' to listOf("hu"), 'ā' to listOf("lv"),
         'ē' to listOf("lv"), 'ī' to listOf("lv"), 'ū' to listOf("lv", "lt"), 'ė' to listOf("lt"), 'ų' to listOf("lt"),
         'đ' to listOf("vi"), 'ơ' to listOf("vi"), 'ư' to listOf("vi"),
+        'č' to listOf("cs", "sk", "sl", "lt", "lv"), 'š' to listOf("cs", "sk", "sl", "lt", "lv"), 'ž' to listOf("cs", "sk", "sl", "lt", "lv"),
+        'ý' to listOf("cs", "sk"), 'ť' to listOf("cs", "sk"), 'ň' to listOf("cs", "sk"), 'ľ' to listOf("sk"), 'ô' to listOf("sk", "fr", "pt", "vi"),
+        'į' to listOf("lt"), 'ļ' to listOf("lv"), 'ķ' to listOf("lv"), 'ņ' to listOf("lv"), 'ģ' to listOf("lv"),
+        'ò' to listOf("it", "ca"), 'î' to listOf("ro", "fr"), 'â' to listOf("ro", "fr", "pt", "vi"),
         // Acute vowels set Spanish, Portuguese and others apart from English, German and Dutch.
         'á' to listOf("es", "pt", "cs", "sk", "hu", "vi", "ga"), 'é' to listOf("fr", "es", "pt", "it", "cs", "sk", "hu", "ca", "vi", "ga"),
         'í' to listOf("es", "pt", "cs", "sk", "hu", "ca", "vi", "ga"), 'ó' to listOf("es", "pt", "pl", "sk", "hu", "ca", "vi", "ga"),
@@ -443,9 +518,10 @@ internal object SourceLanguageGuess {
 
     /**
      * Each block's language among [candidates], [UNKNOWN] when its writing system matches none of them, or
-     * null when it has no letters. Han without kana counts as Japanese when another block has kana.
+     * null when it has no letters. Han without kana counts as Japanese when another block has kana. Where the
+     * evidence is close, languages in [installed] win over ones that would need a download first.
      */
-    fun guessEach(texts: List<String>, candidates: Collection<String>): List<String?> {
+    fun guessEach(texts: List<String>, candidates: Collection<String>, installed: Set<String> = emptySet()): List<String?> {
         if (candidates.isEmpty()) return texts.map { null }
         val scripts = texts.map(::scripts)
         val japanese = scripts.any { it.kana > 0 }
@@ -459,14 +535,22 @@ internal object SourceLanguageGuess {
         }
         val screenBest = screen.values.maxOrNull()
         val screenLeaders = screen.filterValues { it == screenBest }.keys
-        val screenLatin = screenLeaders.firstOrNull { it == "en" } ?: screenLeaders.minOrNull()
+        // Ties go to an installed language, then to the one the whole screen has the most evidence of.
+        val total = HashMap<String, Int>().apply { for (block in evidence) for ((code, count) in block) merge(code, count, Int::plus) }
+        val closest = compareBy<String>({ it !in installed }, { -(total[it] ?: 0) }, { LATIN_ORDER.getValue(it) })
+        val screenLatin = screenLeaders.firstOrNull { it == "en" } ?: screenLeaders.minWithOrNull(closest)
             ?: latinCandidates.firstOrNull { it == "en" } ?: latinCandidates.firstOrNull()
+        val cyrillic = texts.map(::cyrillicEvidence)
+        val cyrillicScreen = CYRILLIC.associateWith { language -> cyrillic.sumOf { it.getValue(language) } }
         val persianScreen = texts.sumOf(::persianSigns) > texts.sumOf(::arabicSigns)
         val traditionalScreen = texts.sumOf(::traditionalForms) > texts.sumOf(::simplifiedForms)
         return texts.indices.map { i ->
             val s = scripts[i]
             val (languages, count) = listOf(
-                CYRILLIC to s.cyrillic,
+                CYRILLIC.sortedWith(
+                    compareByDescending<String> { cyrillic[i].getValue(it) }
+                        .thenByDescending(cyrillicScreen::getValue).thenBy { it !in installed },
+                ) to s.cyrillic,
                 listOf("el") to s.greek,
                 listOf("ja") to s.kana + if (s.kana > 0 || japanese) s.han else 0,
                 chinese(texts[i], traditionalScreen) to if (s.kana == 0 && !japanese) s.han else 0,
@@ -482,17 +566,34 @@ internal object SourceLanguageGuess {
                 s.latin == 0 -> null
                 else -> {
                     // The screen's language gets a point, so one shared letter doesn't move a block away from it,
-                    // and wins ties: "de" alone could be Spanish, French or Dutch.
-                    val scores = HashMap(evidence[i]).apply { screenLatin?.let { merge(it, 1, Int::plus) } }
+                    // and wins ties: "de" alone could be Spanish, French or Dutch. An installed language the block
+                    // has evidence of gets one too, so a close call doesn't ask for a download.
+                    val scores = HashMap(evidence[i]).apply {
+                        screenLatin?.let { merge(it, 1, Int::plus) }
+                        for (language in installed) computeIfPresent(language) { _, score -> score + 1 }
+                    }
                     val best = scores.values.maxOrNull()
                     val leaders = scores.filterValues { it == best }.keys
-                    if (leaders.isEmpty() || screenLatin in leaders) screenLatin else leaders.min()
+                    if (leaders.isEmpty() || screenLatin in leaders) screenLatin else leaders.minWith(closest)
                 }
             }
         }
     }
 
+    /** Each common word counts twice, and so does having a letter the others lack. */
+    private fun cyrillicEvidence(text: String): Map<String, Int> {
+        val lower = text.lowercase(Locale.ROOT)
+        val words = lower.split(Regex("[^\\p{L}]+"))
+        return CYRILLIC.associateWith { language ->
+            val letters = CYRILLIC_LETTERS[language].orEmpty()
+            2 * words.count { it in CYRILLIC_WORDS.getValue(language) } + if (lower.any { it in letters }) 2 else 0
+        }
+    }
+
     private val CYRILLIC = listOf("ru", "uk", "bg")
+
+    /** Breaks the ties that are left between Latin languages, starting with the ones more people read. */
+    private val LATIN_ORDER = FUNCTION_WORDS.keys.withIndex().associate { (index, language) -> language to index }.withDefault { Int.MAX_VALUE }
 
     private val DENSE = setOf("ja", "zh", "zh_hant", "ko")
 
