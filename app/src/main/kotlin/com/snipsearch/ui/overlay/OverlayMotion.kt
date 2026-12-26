@@ -33,27 +33,37 @@ internal class OverlayMotion {
     /** Set once the overlay should fade out; the host then calls its `onExited`. */
     var exiting by mutableStateOf(false)
         private set
-    /** A back swipe is in progress. */
+    /** A back swipe that will close the overlay is in progress. */
     var backActive by mutableStateOf(false)
         private set
-    /** How far the back swipe has gone, from 0 to 1. */
+    /** How far that back swipe has gone, from 0 to 1. */
     var backProgress by mutableFloatStateOf(0f)
+        private set
+
+    /** What the back swipe in progress will do, fixed when it starts so its feedback stays true. */
+    var backLevel = BackLevel.OVERLAY
         private set
 
     // Once the overlay is fading out, a further swipe changes nothing.
     fun onBackStarted() {
         if (exiting) return
-        backActive = true
+        backLevel = resultsSheet?.backLevel() ?: BackLevel.OVERLAY
+        backActive = backLevel == BackLevel.OVERLAY
         backProgress = 0f
     }
 
+    /** The overlay ducks if it will close, and the sheet sinks if only the results will. */
     fun onBackProgressed(progress: Float) {
-        if (backActive && !exiting) backProgress = progress.coerceIn(0f, 1f)
+        if (exiting) return
+        if (backActive) backProgress = progress.coerceIn(0f, 1f)
+        else if (backLevel == BackLevel.RESULTS) resultsSheet?.previewClose(progress)
     }
 
-    /** The swipe was abandoned: the dim and border come back. */
+    /** The swipe was abandoned: the dim, border and sheet come back. */
     fun onBackCancelled() {
         if (exiting) return
+        if (backLevel == BackLevel.RESULTS) resultsSheet?.cancelClosePreview()
+        backLevel = BackLevel.OVERLAY
         backActive = false
         backProgress = 0f
     }
@@ -99,8 +109,10 @@ internal class OverlayMotion {
 
 /**
  * Routes one predictive back gesture to the overlay it started on. A gesture that began before a
- * repeated show replaced the overlay neither ducks nor closes the new one. A Back without a
- * gesture, such as three-button Back, also goes through the current sheet first.
+ * repeated show replaced the overlay neither ducks nor closes the new one. Back goes one level at a
+ * time: the results page's history, then the results, then the overlay. A swipe does what its
+ * feedback showed, even if the results page changed or closed under it. A Back without a gesture,
+ * such as three-button Back, takes the same levels.
  */
 internal class OverlayBackGesture(
     private val current: () -> OverlayMotion,
@@ -128,10 +140,12 @@ internal class OverlayBackGesture(
         started = null
         val motion = current()
         if (gesture != null && gesture !== motion) return
-        if (!motion.exiting && motion.resultsSheet?.goBack() == true) {
-            motion.onBackCancelled()
-        } else {
-            close()
+        val sheet = motion.resultsSheet
+        when {
+            motion.exiting -> close()
+            gesture != null && motion.backLevel == BackLevel.RESULTS -> sheet?.closeResults()
+            sheet?.goBack() == true -> motion.onBackCancelled()
+            gesture == null || motion.backLevel == BackLevel.OVERLAY -> close()
         }
     }
 }

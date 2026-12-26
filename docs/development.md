@@ -76,7 +76,7 @@ done
 adb_phone settings get secure voice_interaction_service  # com.snipsearch/.assistant.SnipVoiceInteractionService
 ```
 
-If the screenshot and structure settings are `0`, the overlay hides immediately, as it does on a protected screen.
+If the screenshot and structure settings are `0`, SnipSearch shows how to turn on screen access instead of the overlay.
 
 ### Share the phones between agents
 
@@ -116,7 +116,7 @@ Keep the Pixel display awake (`interactiveVerified=True`) while timed trials exe
 
 ### Try on-device translation
 
-Open SnipSearch's Settings, then **Languages for on-device translation**, and download a language. Every build type offers the same catalog; packs live in the app's no-backup storage, so reinstalling over an existing build keeps them, and uninstalling deletes them. With at least one language, the translation bar's provider menu offers **On device** next to Google Translate. The overlay starts with the provider used last, otherwise On device when its packs offer the saved target language. It logs one timing line per submission under the `SnipTranslate` tag, with sentence and block counts but no text; downloads log under `SnipPacks`.
+Open SnipSearch's Settings, then **On-device translation**, and download a language, or translate a screen **On device** and tap **Download** in the language bar. Every build type offers the same catalog; packs live in the app's no-backup storage, so reinstalling over an existing build keeps them, and uninstalling deletes them. The overlay starts with the provider used last, otherwise **On device** when its catalog includes the saved target. The menus include languages you can download even if another pack is already installed. It logs one timing line per submission under the `SnipTranslate` tag, with sentence and block counts but no text; downloads log under `SnipPacks`.
 
 When Mozilla ships new models, regenerate the catalog and review the diff:
 
@@ -163,7 +163,7 @@ For subsequent test builds, keep using the same debug keystore so Android can in
 ### Prepare the phone
 
 1. Build and install the `dogfood` APK (see above) rather than `debug`, so overlay and sheet animations run at compiled speed.
-2. Confirm SnipSearch is the active digital assistant with screenshot and structure access enabled, and download **Japanese** in **Settings → Languages for on-device translation**.
+2. Confirm SnipSearch is the active digital assistant with screenshot and structure access enabled, and download **Japanese** in **Settings → On-device translation**.
 3. Clear notifications and avoid screens with personal data or location banners. Enable **Developer options → Show taps** (or overlay a touch dot in post) so taps and drags are visible at README width.
 
 ### Scenes and captions
@@ -173,7 +173,7 @@ Record clean public pages for four short clips (all shown on a `1080×2340` port
 1. **Select text → search** — bottom-corner swipe over a MoMA *Physichromie 21* article, drag-select a phrase, tap **Search**, and show the results sheet.
 2. **Circle an image → copy or search** — lasso the artwork on the same page, tap **Copy**, then **Search** with Google Lens.
 3. **QR codes, decoded on-device** — open the overlay over Wikipedia’s QR code article and tap the decoded link chip.
-4. **Translate on-device** — open the overlay over [Japanese Wikipedia’s Mount Fuji article](https://ja.wikipedia.org/wiki/富士山), tap **On device** (Japanese → English), and hold on the translated result long enough to read without zooming.
+4. **Translate on-device** — open the overlay over [Japanese Wikipedia’s Mount Fuji article](https://ja.wikipedia.org/wiki/富士山), wait for recognition, tap **On device** (**Detect** → English), and hold on the translated result long enough to read without zooming.
 
 Capture raw MP4 takes with `adb shell screenrecord` (or `agent-device` recording). For reproducible swipe, drag, and lasso paths, scripted touch events can be played through Android’s built-in `hid` virtual touchscreen command over `adb`. Keep raw takes, `ffmpeg`, and caption fonts in a local cache outside the repository (such as `~/.cache/snipsearch-readme-demo/`).
 

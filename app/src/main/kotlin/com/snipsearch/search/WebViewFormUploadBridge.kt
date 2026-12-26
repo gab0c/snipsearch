@@ -367,16 +367,24 @@ class WebViewFormUploadBridge(
         }
     }
 
+    /** Whether [goBack] has an earlier results page to show. Main thread only. */
+    fun canGoBack(): Boolean = backTarget() != null
+
+    /** The page and grant to go back with. Never the upload bootstrap or the multipart POST. */
+    private fun backTarget(): Pair<WebView, CookieSessionManager.Session>? {
+        val (web, request, session) = synchronized(lock) {
+            if (closed || phase != Phase.SUBMITTED) return null
+            Triple(ownedWebView ?: return null, activeRequest ?: return null, cookieSession ?: return null)
+        }
+        if (!session.allowed || !web.canGoBack()) return null
+        val history = web.copyBackForwardList()
+        val previous = history.getItemAtIndex(history.currentIndex - 1) ?: return null
+        return if (resultsPage(previous.url, request) == null) null else web to session
+    }
+
     /** Never navigate back into the upload bootstrap or the multipart POST. Main thread only. */
     fun goBack(): Boolean {
-        val (web, request, session) = synchronized(lock) {
-            if (closed || phase != Phase.SUBMITTED) return false
-            Triple(ownedWebView ?: return false, activeRequest ?: return false, cookieSession ?: return false)
-        }
-        if (!session.allowed || !web.canGoBack()) return false
-        val history = web.copyBackForwardList()
-        val previous = history.getItemAtIndex(history.currentIndex - 1) ?: return false
-        if (resultsPage(previous.url, request) == null) return false
+        val (web, session) = backTarget() ?: return false
         session.noteInteraction() // Expiry can revoke the submission.
         synchronized(lock) {
             if (closed || phase != Phase.SUBMITTED || ownedWebView !== web ||
@@ -628,11 +636,7 @@ class WebViewFormUploadBridge(
         errorCode: Int = WebViewClient.ERROR_UNKNOWN,
     ) {
         if (request?.isForMainFrame != true) return
-        val reason = if (!isNetworkAvailable() || errorCode in NETWORK_FAILURE_ERROR_CODES) {
-            UploadFailureReason.OFFLINE
-        } else {
-            UploadFailureReason.LOAD_ERROR
-        }
+        val reason = UploadFailureReason.ofPageError(errorCode, isNetworkAvailable())
 
         var nextState: UploadBridgeState? = null
         synchronized(lock) {
@@ -907,14 +911,5 @@ class WebViewFormUploadBridge(
             val registeredBlob: RegisteredUploadBlob,
             val bootstrapState: UploadBridgeState,
         ) : PrepareOutcome
-    }
-
-    companion object {
-        private val NETWORK_FAILURE_ERROR_CODES = setOf(
-            WebViewClient.ERROR_CONNECT,
-            WebViewClient.ERROR_HOST_LOOKUP,
-            WebViewClient.ERROR_IO,
-            WebViewClient.ERROR_TIMEOUT,
-        )
     }
 }

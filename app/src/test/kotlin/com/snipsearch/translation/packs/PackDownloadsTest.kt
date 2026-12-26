@@ -40,12 +40,36 @@ class PackDownloadsTest {
     private fun runAll() { while (queue.isNotEmpty()) queue.removeFirst().run() }
 
     @Test
+    fun cancelAfterTheFinalReadAndCancelAQueuedLanguage() {
+        downloads.download("de")
+        downloads.download("uk")
+        respond = { url ->
+            assertTrue(downloads.state("de") is PackState.Downloading)
+            assertEquals(PackState.Queued, downloads.state("uk"))
+            PackDownloader.Response(object : ByteArrayInputStream(bytesFor(url)) {
+                override fun close() {
+                    if (requested.size == 6) {
+                        downloads.cancel("uk")
+                        downloads.cancel("de")
+                    }
+                }
+            }, -1)
+        }
+        runAll()
+        assertEquals(6, requested.size)
+        assertEquals(PackState.Available, downloads.state("de"))
+        assertEquals(PackState.Available, downloads.state("uk"))
+        assertTrue(store.pairs.isEmpty())
+        assertEquals(0, installedChanges)
+    }
+
+    @Test
     fun downloadsBothDirectionsOfALanguage() {
         var changes = 0
         downloads.observe { changes++ }
         assertEquals(PackState.Available, downloads.state("de"))
         downloads.download("de")
-        assertTrue(downloads.state("de") is PackState.Downloading)
+        assertEquals(PackState.Queued, downloads.state("de"))
         runAll()
         assertEquals(PackState.Installed, downloads.state("de"))
         assertEquals(setOf("de-en", "en-de"), store.pairs)

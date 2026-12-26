@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="page_back">Back</string>
+
+    <string name="practice_title">Practice</string>
+    <string name="practice_offer">Try a sample page</string>
+    <string name="practice_open">Open SnipSearch here and try the blue steps.</string>
+    <string name="practice_open_first">Set SnipSearch as your digital assistant first.</string>
+    <string name="practice_text">The lighthouse at Cape Rosewood was lit for the first time in 1874. Its lamp could be seen from ships twenty miles away.</string>
+    <string name="practice_step_tap">Tap a word, or drag across a line.</string>
+    <string name="practice_step_copy">Tap Copy. Hold it to join wrapped lines or keep them.</string>
+    <string name="practice_step_search">Hold Search to pick another search engine.</string>
+    <string name="practice_step_picture">Circle the lighthouse.</string>
+    <string name="practice_step_code">Hold the link to copy it.</string>
+    <string name="practice_picture">Drawing of a striped lighthouse on a cliff by the sea</string>
+    <string name="practice_code">QR code for %1$s</string>
+    <string name="practice_privacy">Selecting and copying stay on your phone. Searching, opening the link, and online translation go online.</string>
+
+    <string name="help_title">How to use SnipSearch</string>
+    <string name="help_section_gestures">Gestures</string>
+    <string name="help_open_title">Open it</string>
+    <string name="help_open_tile">Or tap the Quick Settings tile. Hold it for settings.</string>
+    <string name="help_select_title">Select text</string>
+    <string name="help_select_body">Tap a word or drag across text. Drag the ends to adjust. Tap outside to clear.</string>
+    <string name="help_copy_title">Copy</string>
+    <string name="help_copy_body">Tap Copy. Hold it to join wrapped lines or keep them.</string>
+    <string name="help_search_title">Search</string>
+    <string name="help_search_body">Tap Search for your default search engine. Hold and slide to use another one once.</string>
+    <string name="help_image_title">Search an image</string>
+    <string name="help_image_body">Circle it, or tap an empty spot. Drag the corners, then tap Search or Copy.</string>
+    <string name="help_code_title">QR codes and barcodes</string>
+    <string name="help_code_body">Tap a link to open it, or hold it to copy. Tap grouped codes to pick one.</string>
+    <string name="help_translate_title">Translate</string>
+    <string name="help_translate_body">Tap Translate to translate the screen in place. Hold it to switch services.</string>
+    <string name="help_back_title">Go back</string>
+    <string name="help_back_body">Back steps through page history, then returns to your selection. Back again or X closes SnipSearch and deletes the screen capture.</string>
+    <string name="help_section_sent">What is sent, and when</string>
+    <string name="help_sent_nothing_title">Nothing on its own</string>
+    <string name="help_sent_nothing_body">Opening, selecting, copying, and reading codes stay on your phone.</string>
+    <string name="help_sent_text_title">Text search</string>
+    <string name="help_sent_text_body">Selected text goes to your search engine only when you search.</string>
+    <string name="help_sent_image_title">Image search</string>
+    <string name="help_sent_image_body">Only the selected area goes to your search engine, and only when you search.</string>
+    <string name="help_sent_google_title">Google Translate</string>
+    <string name="help_sent_google_body">Screen text goes to Google when you translate. SnipSearch asks the first time. After that, translating, switching to Google, or changing languages sends text right away. The image stays on your phone.</string>
+    <string name="help_sent_deepl_title" translatable="false">DeepL</string>
+    <string name="help_sent_deepl_body">Screen text and your API key go to DeepL when you translate. SnipSearch asks the first time. With a free key, DeepL may use the text to train its models.</string>
+    <string name="help_sent_device_title">On-device translation</string>
+    <string name="help_sent_device_body">Sends nothing. Downloading a language contacts Mozilla, or GitHub if that fails.</string>
+    <string name="help_sent_browser_title">Links</string>
+    <string name="help_sent_browser_body">Open in your browser only when you tap them.</string>
+
+    <string name="about_title">About</string>
+    <string name="about_version">Version</string>
+    <string name="about_version_value">%1$s (%2$d)</string>
+    <string name="about_build">Build</string>
+    <string name="about_build_release">Release</string>
+    <string name="about_build_dogfood">Dogfood (test build, not release-signed)</string>
+    <string name="about_build_debug">Debug (slower development build)</string>
+    <string name="about_source">Source code</string>
+    <string name="about_source_url" translatable="false">https://github.com/gab0c/snipsearch</string>
+    <string name="about_no_browser">No app can open this link</string>
+    <string name="about_licenses">Licenses and credits</string>
+    <string name="about_app_license">Apache License 2.0</string>
+    <string name="about_ocr">Text recognition models</string>
+    <string name="about_ocr_credit">PP-OCRv6, PP-OCRv5 and fine-tuned models based on PaddleOCR, Apache License 2.0</string>
+    <string name="about_translation">Translation models</string>
+    <string name="about_translation_credit">Firefox Translations by Mozilla, Mozilla Public License 2.0</string>
+    <string name="about_onnx" translatable="false">ONNX Runtime</string>
+    <string name="about_onnx_credit">Microsoft, MIT License</string>
+    <string name="about_onnx_notices">ONNX Runtime third-party notices</string>
+    <string name="about_onnx_notices_credit">Libraries inside ONNX Runtime</string>
+    <string name="about_zxing" translatable="false">ZXing</string>
+    <string name="about_zxing_credit">QR codes and barcodes. ZXing authors, Apache License 2.0</string>
+    <string name="about_androidx" translatable="false">Jetpack Compose, AndroidX</string>
+    <string name="about_androidx_credit">The Android Open Source Project, Apache License 2.0</string>
+    <string name="about_kotlin" translatable="false">Kotlin, kotlinx.coroutines</string>
+    <string name="about_kotlin_credit">JetBrains and contributors, Apache License 2.0</string>
+    <string name="about_trademarks">Trademarks</string>
+    <string name="about_trademarks_body">Search engine names and logos are trademarks of their respective owners. SnipSearch is not affiliated with or endorsed by them.</string>
+</resources>

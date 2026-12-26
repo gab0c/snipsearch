@@ -26,6 +26,24 @@ class TranslationStoreTest {
         assertTrue(restored.confirmed("a"))
         assertFalse(restored.confirmed("b"))
         assertEquals("zh-CN", restored.target)
+
+        restored.confirm("b")
+        restored.withdraw("a")
+        assertFalse(TranslationStore(context).confirmed("a"))
+        assertTrue(TranslationStore(context).confirmed("b"))
+        assertEquals("zh-CN", TranslationStore(context).target)
+
+        restored.target = "es-419"
+        assertEquals("es-419", TranslationStore(context).target)
+    }
+
+    @Test fun theLastPicksPersistPerSideAsTagsOnly() {
+        val store = TranslationStore(context)
+        assertEquals(emptyList<String>(), store.picked(source = true))
+        for (tag in listOf("fr", "de", "zh-CN", "auto", "some screen text", "es-419", "fr", "ja", "ko")) store.addPicked(tag, source = true)
+        store.addPicked("it", source = false)
+        assertEquals(listOf("ko", "ja", "fr", "es-419", "zh-CN"), TranslationStore(context).picked(source = true))
+        assertEquals(listOf("it"), TranslationStore(context).picked(source = false))
     }
 
     @Test fun defaultTargetFollowsTheSystemLanguage() {

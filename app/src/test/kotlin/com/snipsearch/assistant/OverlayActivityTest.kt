@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Rect
 import android.view.View
 import android.view.WindowInsetsController
+import android.view.accessibility.AccessibilityManager
 import android.view.WindowManager.LayoutParams
 import android.webkit.WebView
 import androidx.compose.ui.platform.ComposeView
@@ -28,6 +29,7 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.ConscryptMode
 import org.robolectric.annotation.LooperMode
 import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowToast
 import org.robolectric.util.ReflectionHelpers.ClassParameter
 import java.io.File
 
@@ -135,6 +137,8 @@ class OverlayActivityTest {
         assertTrue(element.contains("""android:excludeFromRecents="true""""))
         // Each overlay is a new task; without this every closed one keeps a hidden recents entry.
         assertTrue(element.contains("""android:autoRemoveFromRecents="true""""))
+        // Keep IME state unchanged when WebView clears FLAG_ALT_FOCUSABLE_IM so IMMS does not send HIDE_UNSPECIFIED_WINDOW.
+        assertTrue(element.contains("""android:windowSoftInputMode="stateUnchanged|adjustResize""""))
     }
 
     @Test
@@ -204,7 +208,30 @@ class OverlayActivityTest {
         assertTrue(shadowOf(session).isWindowVisible)
     }
 
-    private fun shownSession(): SnipVoiceInteractionSession {
+    @Test
+    fun aRefusedActivityLaunchSaysSoAndLetsTheCaptureGo() {
+        val session = createdSession()
+        shadowOf(session).setStartAssistantActivityException(SecurityException())
+        session.gesture()
+        assertEquals(app.getString(R.string.session_open_failed), ShadowToast.getTextOfLatestToast())
+        val late = capture()
+        session.onHandleScreenshot(late)
+        assertTrue(late.isRecycled)
+    }
+
+    @Test
+    fun theProtectedNoticeFollowsTheAccessibilityTimeoutWithinBounds() {
+        val timeouts = shadowOf(app.getSystemService(AccessibilityManager::class.java))
+        val session = createdSession()
+        for ((chosen, shownFor) in listOf(0 to 2_500L, 10_000 to 10_000L, 120_000 to 30_000L)) {
+            timeouts.setNonInteractiveUiTimeout(chosen)
+            assertEquals(shownFor, session.protectedNoticeMillis())
+        }
+    }
+
+    private fun shownSession(): SnipVoiceInteractionSession = createdSession().apply { gesture() }
+
+    private fun createdSession(): SnipVoiceInteractionSession {
         val session = SnipVoiceInteractionSession(
             app,
             PowerButtonPolicy(),
@@ -212,9 +239,11 @@ class OverlayActivityTest {
         )
         sessions += session
         shadowOf(session).create()
-        session.show(InvocationRouter.bundleFor(InvocationRouter.INVOCATION_TYPE_GESTURE), SnipVoiceInteractionService.CAPTURE_FLAGS)
         return session
     }
+
+    private fun SnipVoiceInteractionSession.gesture() =
+        show(InvocationRouter.bundleFor(InvocationRouter.INVOCATION_TYPE_GESTURE), SnipVoiceInteractionService.CAPTURE_FLAGS)
 
     private fun started(intent: Intent): ActivityController<OverlayActivity> =
         Robolectric.buildActivity(OverlayActivity::class.java, intent).create().start()

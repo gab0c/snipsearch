@@ -4,7 +4,6 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.content.Context
@@ -52,17 +51,35 @@ internal object CopiedImageStore {
 
     private val lock = Any()
     private var entry: Entry? = null
+    /** An image whose link is just being put on the clipboard. */
+    private var staged: Entry? = null
     private val random = SecureRandom()
 
     /**
-     * Takes ownership of [png], drops any earlier image, and returns the token that reads it. An
-     * inexact alarm on the elapsed-time clock then runs [CopiedImageExpiry].
+     * Takes ownership of [png] and hands [publish] the token that reads it. Once published, any
+     * earlier image is dropped and an inexact alarm on the elapsed-time clock runs
+     * [CopiedImageExpiry]. If [publish] returns false, [png] is dropped instead, and the earlier
+     * image stays, because the clipboard still links to it. Returns the token, or null.
      */
-    fun put(context: Context, png: ByteArray, now: Long = SystemClock.elapsedRealtime()): String {
+    fun put(
+        context: Context,
+        png: ByteArray,
+        now: Long = SystemClock.elapsedRealtime(),
+        publish: (String) -> Boolean = { true },
+    ): String? {
         val token = ByteArray(16).also(random::nextBytes).joinToString("") { "%02x".format(it) }
+        val next = Entry(token, png, now + LIFETIME_MS)
+        // Android can load its preview of the link before the clipboard call returns.
+        synchronized(lock) { staged = next }
+        val published = publish(token)
         synchronized(lock) {
+            staged = null
+            if (!published) {
+                MemoryScrubber.zero(png)
+                return null
+            }
             entry?.let { MemoryScrubber.zero(it.bytes) }
-            entry = Entry(token, png, now + LIFETIME_MS)
+            entry = next
         }
         // One alarm, replaced by each copy; a late one only clears an image past its own hour.
         context.getSystemService(AlarmManager::class.java)?.setWindow(
@@ -101,6 +118,7 @@ internal object CopiedImageStore {
     }
 
     private fun current(token: String, now: Long): Entry? {
+        staged?.let { if (it.token == token) return it }
         val held = entry ?: return null
         if (now >= held.expiresAt) {
             MemoryScrubber.zero(held.bytes)
@@ -242,6 +260,7 @@ internal suspend fun copyImageToClipboard(
     context: Context,
     pixels: Bitmap,
     label: String,
+    isFocused: () -> Boolean = { true },
     isLatest: () -> Boolean,
 ): ImageCopy = withContext(NonCancellable) {
     val png = try {
@@ -258,12 +277,10 @@ internal suspend fun copyImageToClipboard(
         MemoryScrubber.zero(png)
         return@withContext ImageCopy.SUPERSEDED
     }
-    val clipboard = context.getSystemService(ClipboardManager::class.java)
-    if (clipboard == null) {
-        MemoryScrubber.zero(png)
-        return@withContext ImageCopy.FAILED
+    val token = CopiedImageStore.put(context, png) { token ->
+        val link = ClipData.Item(CopiedImageProvider.uriFor(context, token))
+        // Without focus, such as after the overlay closed during the encoding, the write can't be checked.
+        context.copyClip(ClipData(label, arrayOf(CopiedImageProvider.MIME_TYPE), link), isFocused())
     }
-    val uri = CopiedImageProvider.uriFor(context, CopiedImageStore.put(context, png))
-    clipboard.setPrimaryClip(ClipData(label, arrayOf(CopiedImageProvider.MIME_TYPE), ClipData.Item(uri)))
-    ImageCopy.COPIED
+    if (token != null) ImageCopy.COPIED else ImageCopy.FAILED
 }

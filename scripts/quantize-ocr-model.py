@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 from array import array
+import json
 import math
 from pathlib import Path
 import struct
@@ -20,6 +21,7 @@ TENSOR_INT64 = 7
 
 ATTR_FLOAT = 1
 ATTR_INT = 2
+ATTR_STRING = 3
 ATTR_INTS = 7
 
 
@@ -252,6 +254,14 @@ def make_ints_attr(name: str, values: list[int]) -> bytes:
     )
 
 
+def make_string_attr(name: str, value: str) -> bytes:
+    return (
+        encode_field_bytes(1, name.encode("utf-8"))
+        + encode_field_bytes(4, value.encode("utf-8"))
+        + encode_field_varint(20, ATTR_STRING)
+    )
+
+
 def attr_float_value(attr_bytes: bytes) -> tuple[str, float | None]:
     name = ""
     f_val: float | None = None
@@ -384,6 +394,7 @@ def optimize_graph_structure(
     nodes: list[bytes],
     initializers: list[bytes],
     outputs: list[bytes],
+    fold_affine: bool = False,
 ) -> tuple[list[bytes], list[bytes], list[bytes]]:
     decoded = [list(decode_node(n)) for n in nodes]
     init_map: dict[str, tuple[list[int], int, bytes]] = {}
@@ -490,6 +501,25 @@ def optimize_graph_structure(
                 break
         if skip:
             decoded = [n for i, n in enumerate(decoded) if i not in skip]
+
+    # 2b. Reshape a constant once here instead of on every run (PP-OCRv5 stores each Conv bias flat and
+    # reshapes it to [1, C, 1, 1] before adding it), so step 3 can fold the bias.
+    kept: list[list] = []
+    for entry in decoded:
+        nm, op, ins, outs, attrs = entry
+        if fold_affine and op == "Reshape" and len(ins) == 2 and not attrs and ins[0] in init_map and ins[1] in init_map and outs[0] not in graph_out_names:
+            dims, dt, raw = init_map[ins[0]]
+            shape_info = init_map[ins[1]]
+            numel = math.prod(dims) if dims else 1
+            shape = decode_int64_list(shape_info[2]) if shape_info[1] == TENSOR_INT64 else []
+            if shape and 0 not in shape and shape.count(-1) <= 1:
+                known = math.prod(d for d in shape if d != -1)
+                shape = [numel // known if d == -1 else d for d in shape]
+                if math.prod(shape) == numel:
+                    init_map[outs[0]] = (shape, dt, raw)
+                    continue
+        kept.append(entry)
+    decoded = kept
 
     # 3. Fold Conv / ConvTranspose + constant bias Add into the 3rd Conv/ConvTranspose input.
     uses, consumers = count_uses(decoded)
@@ -663,6 +693,11 @@ def optimize_graph_structure(
     if skip:
         decoded = [n for i, n in enumerate(decoded) if i not in skip]
 
+    # 5b. Fold PP-OCRv5's learnable affine layers (one trained scale and one offset per layer) into the
+    # convolutions around them. They run on every value of every feature map, nearly half the inference time.
+    if fold_affine:
+        decoded = fold_scalar_affine(decoded, init_map, graph_out_names)
+
     # 6. Keep Conv+HardSwish (HardSigmoid + Mul) in 4D by deferring Squeeze(axes=[2]) until after Mul.
     changed = True
     while changed:
@@ -726,6 +761,143 @@ def optimize_graph_structure(
         if tname in referenced
     ]
     return [rebuild_node(e) for e in decoded], new_inits, outputs
+
+
+def fold_scalar_affine(
+    decoded: list[list],
+    init_map: dict[str, tuple[list[int], int, bytes]],
+    graph_out_names: list[str],
+) -> list[list]:
+    """Folds a scalar Mul and Add after a Conv into its weights and bias, and a scalar Mul before a Conv into its weights.
+
+    An offset before a Conv stays: the Conv pads with zeros, so folding it would change the edges. In
+    `scale * x + offset -> Conv` the scale still folds, as `scale * (x + offset / scale)`.
+    """
+
+    def scalar(name: str) -> float | None:
+        info = init_map.get(name)
+        if info is None or info[1] != TENSOR_FLOAT or (math.prod(info[0]) if info[0] else 1) != 1:
+            return None
+        return decode_float_list(info[2])[0]
+
+    def split(entry: list) -> tuple[str, float] | None:
+        """The tensor and the scalar of a two-input node, in either order."""
+        if len(entry[2]) != 2:
+            return None
+        for data, constant in (entry[2], entry[2][::-1]):
+            value = scalar(constant)
+            if value is not None and data not in init_map:
+                return data, value
+        return None
+
+    def scale_weights(conv: list, factor: float) -> None:
+        dims, dt, raw = init_map[conv[2][1]]
+        init_map[conv[2][1]] = (dims, dt, pack_float32_le([v * factor for v in decode_float_list(raw)]))
+
+    def set_bias(conv: list, factor: float, offset: float) -> None:
+        channels = init_map[conv[2][1]][0][0]
+        if len(conv[2]) == 3:
+            bias = decode_float_list(init_map[conv[2][2]][2])
+            name = conv[2][2]
+        else:
+            bias = [0.0] * channels
+            name = f"{conv[3][0]}__affine_bias"
+        init_map[name] = ([channels], TENSOR_FLOAT, pack_float32_le([v * factor + offset for v in bias]))
+        conv[2] = [conv[2][0], conv[2][1], name]
+
+    while True:
+        producers = {out: entry for entry in decoded for out in entry[3]}
+        uses: dict[str, int] = {name: 1 for name in graph_out_names}
+        for entry in decoded:
+            for name in entry[2]:
+                uses[name] = uses.get(name, 0) + 1
+
+        def foldable(conv: list | None) -> bool:
+            """A Conv whose float weights and bias nothing else reads."""
+            if conv is None or conv[1] != "Conv":
+                return False
+            return all(name in init_map and init_map[name][1] == TENSOR_FLOAT and uses[name] == 1 for name in conv[2][1:])
+
+        folded: list | None = None
+        for entry in decoded:
+            if entry[1] in ("Mul", "Add") and entry[3][0] not in graph_out_names:
+                parts = split(entry)
+                conv = producers.get(parts[0]) if parts else None
+                if parts and uses[parts[0]] == 1 and foldable(conv):
+                    if entry[1] == "Mul":
+                        scale_weights(conv, parts[1])
+                        set_bias(conv, parts[1], 0.0)
+                    else:
+                        set_bias(conv, 1.0, parts[1])
+                    conv[3] = [entry[3][0]]
+                    folded = entry
+                    break
+            elif entry[1] == "Conv" and foldable(entry):
+                before = producers.get(entry[2][0])
+                add = before if before is not None and before[1] == "Add" else None
+                mul = producers.get(split(add)[0]) if add and split(add) else before
+                if mul is None or mul[1] != "Mul" or split(mul) is None or uses[mul[3][0]] != 1 or uses[entry[2][0]] != 1:
+                    continue
+                data, factor = split(mul)
+                if factor == 0.0:
+                    continue
+                scale_weights(entry, factor)
+                if add:
+                    offset_name = f"{add[3][0]}__affine_offset"
+                    init_map[offset_name] = ([], TENSOR_FLOAT, pack_float32_le([split(add)[1] / factor]))
+                    add[2] = [data, offset_name]
+                else:
+                    entry[2] = [data, *entry[2][1:]]
+                folded = mul
+                break
+        if folded is None:
+            return decoded
+        decoded = [entry for entry in decoded if entry is not folded]
+
+
+def classifier_input(nodes: list[bytes], outputs: list[bytes]) -> str:
+    """The tensor a CTC recognizer's final MatMul + Add + Softmax classifies."""
+    producers = {out: node for node in map(decode_node, nodes) for out in node[3]}
+    name = next(v.decode("utf-8") for f, _, v, _ in parse_fields(outputs[0]) if f == 1)
+    for expected in ("Softmax", "Add", "MatMul"):
+        _, op, inputs, _, _ = producers[name]
+        if op != expected:
+            raise ValueError(f"Expected the recognizer to end in MatMul, Add and Softmax, found {op}")
+        name = inputs[0]
+    return name
+
+
+def float_output(name: str) -> bytes:
+    """A ValueInfoProto for a float tensor of undeclared shape."""
+    return encode_field_bytes(1, name.encode("utf-8")) + encode_field_bytes(
+        2, encode_field_bytes(1, encode_field_varint(1, TENSOR_FLOAT)),
+    )
+
+
+def script_probe_graph(probe: dict, features: str) -> tuple[list[bytes], list[bytes]]:
+    """A linear layer over [features] and their neighbours: one probability per step and writing system, [1, T, scripts]."""
+    kernel = probe["weights"]
+    scripts, channels, width = len(kernel), len(kernel[0]), len(kernel[0][0])
+    if len(probe["scripts"]) != scripts or len(probe["bias"]) != scripts or width % 2 == 0:
+        raise ValueError("Script probe weights don't match its scripts")
+    flat = [value for script in kernel for positions in script for value in positions]
+    if len(flat) != scripts * channels * width:
+        raise ValueError("Script probe weights are ragged")
+    side = width // 2
+    nodes = [
+        make_node("Transpose", [features], ["script_probe.channels"], [make_ints_attr("perm", [0, 2, 1])], name="script_probe.in"),
+        # Repeat the first and last step past the ends of the line.
+        make_node("Pad", ["script_probe.channels", "script_probe.pads"], ["script_probe.padded"], [make_string_attr("mode", "edge")], name="script_probe.pad"),
+        make_node("Conv", ["script_probe.padded", "script_probe.w", "script_probe.b"], ["script_probe.scores"], [], name="script_probe.conv"),
+        make_node("Transpose", ["script_probe.scores"], ["script_probe.steps"], [make_ints_attr("perm", [0, 2, 1])], name="script_probe.out"),
+        make_node("Softmax", ["script_probe.steps"], ["script_probabilities"], [make_int_attr("axis", 2)], name="script_probe.softmax"),
+    ]
+    initializers = [
+        encode_tensor("script_probe.w", [scripts, channels, width], TENSOR_FLOAT, pack_float32_le(flat)),
+        encode_tensor("script_probe.b", [scripts], TENSOR_FLOAT, pack_float32_le(probe["bias"])),
+        encode_tensor("script_probe.pads", [6], TENSOR_INT64, pack_int64_le([0, 0, side, 0, 0, side])),
+    ]
+    return nodes, initializers
 
 
 def quantize_weight_per_channel(
@@ -897,6 +1069,9 @@ def transform_model(
     optimize_graph: bool = False,
     confidence_mode: str = "softmax",
     dynamic_quant_matmul: bool = False,
+    fold_affine: bool = False,
+    script_probe: Path | None = None,
+    features_output: str | None = None,
 ) -> None:
     model_fields = parse_fields(source.read_bytes())
     graph_bytes = next((v for f, w, v, _ in model_fields if f == 7 and w == 2), None)
@@ -974,7 +1149,9 @@ def transform_model(
         nodes, initializers = upgrade_to_opset_13(nodes, initializers)
 
     if optimize_graph:
-        nodes, initializers, outputs = optimize_graph_structure(nodes, initializers, outputs)
+        nodes, initializers, outputs = optimize_graph_structure(nodes, initializers, outputs, fold_affine)
+
+    features = classifier_input(nodes, outputs) if script_probe or features_output else ""
 
     # Step B: Emit compact per-step confidence and token IDs without transferring full vocabulary logits.
     if replace_softmax_with_argmax:
@@ -1287,6 +1464,16 @@ def transform_model(
                 kept_inits.append(init_by_name[tname])
         initializers = kept_inits
 
+    # Step D: Score each step's writing system from the features the classifier reads, or expose the features to train on.
+    if script_probe:
+        probe_nodes, probe_inits = script_probe_graph(json.loads(script_probe.read_text(encoding="utf-8")), features)
+        nodes.extend(probe_nodes)
+        initializers.extend(probe_inits)
+        outputs.append(float_output("script_probabilities"))
+    if features_output:
+        nodes.append(make_node("Identity", [features], [features_output], []))
+        outputs.append(float_output(features_output))
+
     # Rebuild GraphProto preserving field order semantics (drop stale value_info when graph topology or outputs changed).
     strip_value_info = optimize_graph or replace_softmax_with_argmax or dynamic_quant_matmul or (prune_dicts is not None)
     rebuilt_graph = []
@@ -1359,6 +1546,17 @@ def main() -> None:
         help="Eliminate Identity, cancel redundant Transpose/Squeeze pairs, fold Conv/ConvTranspose biases and BatchNorm.",
     )
     parser.add_argument(
+        "--fold-affine",
+        action="store_true",
+        help="With --optimize-graph, also fold PP-OCRv5's flat biases and learnable affine layers into its convolutions.",
+    )
+    parser.add_argument(
+        "--script-probe",
+        type=Path,
+        metavar="PROBE_JSON",
+        help="Add a [1, T, scripts] output with each step's writing system (see train-ocr-script-probe.py).",
+    )
+    parser.add_argument(
         "--replace-softmax-with-argmax",
         action="store_true",
         help="Emit INT64 ArgMax tokens and compact per-step confidence for greedy CTC decoding.",
@@ -1411,6 +1609,8 @@ def main() -> None:
         optimize_graph=args.optimize_graph,
         confidence_mode=args.confidence_mode,
         dynamic_quant_matmul=args.dynamic_quant_matmul,
+        fold_affine=args.fold_affine,
+        script_probe=args.script_probe,
     )
 
 
