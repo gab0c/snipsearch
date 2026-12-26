@@ -55,7 +55,7 @@ class PrivacySettingsActivity : ComponentActivity() {
             SnipTheme {
                 SettingsPage(stringResource(R.string.privacy_title), onBack = ::finish) {
                     Column(Modifier.padding(start = 24.dp, top = 8.dp, end = 24.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        SettingsExplanation(stringResource(R.string.privacy_intro), more = listOf(stringResource(R.string.privacy_more)))
+                        SettingsExplanation(stringResource(R.string.privacy_intro))
                         RetentionChoice(model, cookies)
                         SectionTitle(stringResource(R.string.privacy_clear_heading), Modifier.padding(top = 8.dp))
                         Text(stringResource(R.string.privacy_clear_body), style = MaterialTheme.typography.bodyMedium)

@@ -209,7 +209,7 @@ private fun LanguagePair(state: ScreenTranslation) {
             remember(from, state.source, state.target, options, state.onScreen, system, installed) {
                 languageMenu(from, state.source, state.target, options, state.onScreen, state.picked(from), system, installed)
             },
-            if (from) state.onScreen else emptyMap(), description, Modifier.weight(1f).fillMaxHeight(),
+            description, Modifier.weight(1f).fillMaxHeight(),
             select = { if (from) state.languages(it, state.target) else state.languages(state.source, it) },
         ) {
             LanguageLabel(name.first, name.second, if (from) detected.size - 1 else 0, from && detected.isNotEmpty(), twoLines)
@@ -346,7 +346,7 @@ private val LanguageShape = RoundedCornerShape(24.dp)
 /** Tap for every language, or hold for the likely ones. */
 @Composable
 private fun LanguageButton(
-    from: Boolean, current: String, options: List<String>, menu: LanguageMenu, counts: Map<String, Int>,
+    from: Boolean, current: String, options: List<String>, menu: LanguageMenu,
     description: String, modifier: Modifier, select: (String) -> Unit, label: @Composable () -> Unit,
 ) {
     var searching by remember { mutableStateOf(false) }
@@ -365,7 +365,7 @@ private fun LanguageButton(
         )
     }
     if (searching) {
-        LanguagePicker(from, current, options, menu, counts, dismiss = { searching = false }) {
+        LanguagePicker(from, current, options, menu, dismiss = { searching = false }) {
             searching = false
             select(it)
         }

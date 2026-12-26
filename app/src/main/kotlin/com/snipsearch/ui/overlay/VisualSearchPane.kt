@@ -101,7 +101,7 @@ private class VisualSheetSession(
                     SheetAction(R.string.overlay_clear_again, filled = true) { visual.clearSession() },
                     SheetAction(R.string.overlay_search_again, enabled = !visual.clearingSession, filled = false, run = visual::retry),
                 )
-                else -> problem(R.string.visual_session_ended_title, R.string.visual_session_ended_hint, searchAgain)
+                else -> problem(R.string.visual_session_ended_title, null, searchAgain)
             }
             else -> problem(R.string.overlay_search_unavailable, null, retry)
         }

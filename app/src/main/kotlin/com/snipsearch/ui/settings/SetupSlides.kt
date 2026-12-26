@@ -147,7 +147,7 @@ private fun ColumnScope.RoleSlide(roleHeld: Boolean, onOpenAssistantSettings: ()
 @Composable
 private fun ColumnScope.ScreenDataSlide(onOpenAssistantSettings: () -> Unit, active: Boolean) {
     ReferencePhoto(R.drawable.setup_assistant_page, ScreenDataSwitch, R.string.setup_screen_photo, Modifier.align(Alignment.CenterHorizontally), active = active)
-    SettingsExplanation(stringResource(R.string.setup_screen_body), stringResource(R.string.setup_screen_privacy))
+    PrivacyNote(stringResource(R.string.setup_screen_privacy))
     LearnMore(listOf(stringResource(R.string.setup_screen_other)), label = R.string.setup_screen_missing)
     Text(stringResource(R.string.setup_screen_note), style = MaterialTheme.typography.bodyMedium)
     OpensElsewhereButton(R.string.setup_screen_button, onClick = onOpenAssistantSettings)
@@ -169,7 +169,6 @@ private fun ColumnScope.TileSlide(active: Boolean) {
         active = active,
     )
     SettingsExplanation(stringResource(R.string.setup_tile_body))
-    if (tile.canRequest) Text(stringResource(R.string.setup_tile_steps))
     tile.message?.let {
         Text(
             stringResource(it),

@@ -18,13 +18,13 @@
 
 ## What it does
 
-- **Search any text on screen.** Drag across words, even in images or apps that don't let you select text, then search or copy them. Select a street address to open a map or a date or time to draft a calendar event. You can also dial a phone number, compose an email or copy a coupon or tracking code. When several actions match, tap **…** to choose one.
-- **Hold a button for more.** Hold **Search** and slide to another search engine to use it once, **Copy** to copy wrapped lines as one paragraph, the translate button to pick the service, or a language to switch to a likely one.
-- **[Translate in place](#translate-a-screen).** Read translated text right where it appeared on the screen. Translate on the phone with Mozilla's Firefox Translations models once you download a language, or with Google Translate or DeepL.
-- **Search or copy part of an image.** Circle something to crop it, adjust the box, then search it with Google Lens, Bing Visual Search or Yandex, or copy it to paste somewhere else.
-- **Open QR codes and barcodes.** Codes on screen are decoded on the phone and labeled with a chip. Tap a link to open it, or use the copy icon or a long press to copy it. Tap other codes to copy their contents. Wi-Fi chips show only the network name. Crowded codes share a numbered list.
-- **See results without leaving the screen.** Results from Google, DuckDuckGo, Brave Search or Startpage open in a sheet over the frozen screen. Results you tap open in your browser, and the browser button opens the page you are on. Back returns to your selection.
-- **Open it your way.** Swipe up from a bottom corner in gesture navigation, touch and hold Home in 3-button navigation, or tap the Quick Settings tile. Setup ends with an optional practice page, and Settings has an offline **How to use SnipSearch** page.
+- **Select and search any text.** Drag across words — even in images or apps that block selection — to search or copy them. Addresses open in maps, dates draft calendar events, and phone numbers, emails, coupons, and tracking codes get quick actions. Tap **…** when several actions match.
+- **Hold a button for more.** Hold **Search** to pick another search engine once, **Copy** for paragraph or line-break formatting, **Translate** to switch services, or a language to pick a likely one.
+- **[Translate in place](#translate-a-screen).** Read translations right over the original text. Translate offline on your phone with Mozilla's Firefox Translations models, or online with Google Translate or DeepL.
+- **Search or copy images.** Circle anything to crop it, then search with Google Lens, Bing Visual Search, or Yandex, or copy it to paste elsewhere.
+- **Read QR codes and barcodes.** Codes are decoded on your phone. Tap a link to open it (or hold or tap Copy to copy it), and tap other codes to copy them. Wi-Fi codes show only the network name. Crowded codes group into a numbered list.
+- **View results in place.** Results from Google, DuckDuckGo, Brave Search, or Startpage open over the frozen screen. Tapped links open in your browser, and Back returns to your selection.
+- **Open it your way.** Swipe up from a bottom corner, hold Home in 3-button navigation, or tap the Quick Settings tile. Includes a practice page and an offline **How to use SnipSearch** guide.
 
 ## How it works
 
@@ -60,15 +60,18 @@ flowchart LR
 
 ## Translate a screen
 
-Open SnipSearch over the screen you want to read. When recognition finishes, tap the translate button. It names the service it uses, such as **On device** or **Google Translate**. Hold it and slide to another service to switch. The target defaults to your phone's language. The source starts as **Detect**, and the language bar highlights languages other than your target. For example, **French +1** means it found French and one other language. A stray word, a name or an icon doesn't count. Tap a language to search the full list, which starts with the languages on the screen. Hold it and slide to one of up to three likely languages, such as those you picked before. If a language isn't downloaded yet and there's at least a sentence of it, SnipSearch shows a **Download** button. For less, pick the source language yourself. The screen translates by itself when the download finishes. You can change either language even while a translation is loading, and the screen translates again. Tap the service name above the language buttons to switch services. SnipSearch starts with the one you used last. Select translated words to search or copy them. Drag the language bar up or down if it covers something, or tap away from the text to send it to the other end of the screen. Tap the back arrow in the language bar to show the original and select images.
+Open SnipSearch and tap the translate button (hold it to switch services). SnipSearch remembers your last service, defaults the target to your phone's language, and starts the source on **Detect** (for example, **French +1** means French plus one other language).
 
-**On device.** The first time you translate a language, tap **Download** in the language bar. To download languages ahead of time or delete them, open the SnipSearch app and tap **On-device translation**. There are 36 languages, SnipSearch can read the script of each on screen, and each one translates to and from English with Mozilla's Firefox Translations models. A language is a 43–106 MB download. After that, translation works without network access and the text never leaves your phone. **Detect** guesses the language of each block of text on its own. Blocks already in the target language, or in a language you haven't downloaded, stay as they are. Translating between two languages other than English, such as Spanish to German, goes through English, so download both.
+- **Change languages.** Tap a language to search the full list, or hold it for up to three likely choices. You can change languages even while a translation is loading.
+- **Use translated text.** Select translated words to search or copy them. Drag the language bar out of the way, or tap away from text to move it to the other end. Tap the back arrow to show the original screen.
 
-To try the demo, open SnipSearch over [Japanese Wikipedia's Mount Fuji article](https://ja.wikipedia.org/wiki/富士山) and translate it with **On device**. **Detect** finds the Japanese by itself and offers its download.
+**On device.** Tap **Download** in the language bar the first time you translate a language, or manage downloads in Settings under **On-device translation**. SnipSearch supports 36 languages (43–106 MB each) using Mozilla's Firefox Translations models. Once downloaded, translation works offline and screen text never leaves your phone. **Detect** translates each section on its own; text already in the target language or in an undownloaded language stays unchanged. Translating between two non-English languages goes through English, so download both.
 
-**Google Translate.** You don't need to download a language, but it needs network access. The first time, confirm that you want to send the visible text to Google by tapping **Translate**. After that, translating or changing a language sends the text immediately. To be asked again, open SnipSearch and tap **Ask again** beside Google Translate. The screenshot stays on your phone. Google Translate uses Google's web service, which can change or rate-limit requests. If Google asks for verification, complete it in the embedded browser and tap **Retry**.
+To try it, open SnipSearch over [Japanese Wikipedia's Mount Fuji article](https://ja.wikipedia.org/wiki/富士山) and translate with **On device**.
 
-**DeepL.** To use DeepL's official API with your own key, open SnipSearch and tap **DeepL API key**. The key is stored encrypted, and DeepL then appears beside the other services. It asks before the first time it sends screen text, like Google Translate. With a free key, DeepL may use the text to train its models.
+**Google Translate.** No download required, but needs network access. SnipSearch asks before the first time it sends visible screen text to Google; after that, translating or changing languages sends text right away. The screenshot stays on your phone. Tap **Ask again** beside Google Translate in Settings to re-enable the prompt. Google's web service can rate-limit requests; if verification appears, complete it and tap **Try again**.
+
+**DeepL.** Add your own key in Settings under **DeepL API key** (stored encrypted). Like Google Translate, DeepL asks before the first time it sends screen text. With a free key, DeepL may use the text to train its models.
 
 ## Privacy and security
 
