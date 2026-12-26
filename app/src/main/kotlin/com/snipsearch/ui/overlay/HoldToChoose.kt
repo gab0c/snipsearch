@@ -424,7 +424,7 @@ private fun ChoiceTile(choice: HoldChoice, hold: OpenHold, index: Int) {
         ) {
             Text(
                 choice.name,
-                Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
                 color = LocalContentColor.current,
                 style = MaterialTheme.typography.labelMedium,
                 textAlign = TextAlign.Center,

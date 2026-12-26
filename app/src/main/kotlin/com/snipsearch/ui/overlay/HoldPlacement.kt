@@ -14,7 +14,7 @@ internal class HoldSpacing(
     /** Minimum space between the button edge and any choice, keeping choices clear of the fingertip. */
     val clearance: Float,
     /** How far outer slots of a side fan curve inward around the button when vertically clear of it. */
-    val bow: Float = clearance * 0.65f,
+    val bow: Float,
 )
 
 /**
@@ -156,11 +156,6 @@ private fun Rect.movedInside(area: Rect) = translate(
 /** The shortest distance from [point] to this rectangle; 0 inside it. */
 internal fun Rect.distanceTo(point: Offset): Float = hypot(
     maxOf(left - point.x, point.x - right, 0f), maxOf(top - point.y, point.y - bottom, 0f),
-)
-
-/** The shortest Euclidean distance between two rectangles; 0 when touching or overlapping. */
-internal fun Rect.distanceTo(other: Rect): Float = hypot(
-    maxOf(left - other.right, other.left - right, 0f), maxOf(top - other.bottom, other.top - bottom, 0f),
 )
 
 /**

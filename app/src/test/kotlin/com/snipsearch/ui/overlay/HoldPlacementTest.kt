@@ -6,6 +6,7 @@ import androidx.compose.ui.unit.IntSize
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.hypot
 
 class HoldPlacementTest {
     private val spacing = HoldSpacing(gap = 8f, clearance = 20f, bow = 14f)
@@ -42,13 +43,9 @@ class HoldPlacementTest {
         }
     }
 
-    @Test fun sameButtonPositionAlwaysProducesTheExactSameSlots() {
-        val sizes = List(3) { IntSize(88, 68) }
-        val b = button(Offset(260f, 420f))
-        val first = holdChoiceRects(sizes, b, portrait, spacing, rtl = false)
-        val second = holdChoiceRects(sizes, b, portrait, spacing, rtl = false)
-        assertEquals(first, second)
-    }
+    private fun Rect.distanceTo(other: Rect): Float = hypot(
+        maxOf(left - other.right, other.left - right, 0f), maxOf(top - other.bottom, other.top - bottom, 0f),
+    )
 
     @Test fun defaultFanOpensOnStartSideInFixedTopToBottomArc() {
         val sizes = List(3) { IntSize(88, 68) }

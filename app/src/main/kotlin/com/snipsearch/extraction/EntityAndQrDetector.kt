@@ -29,8 +29,9 @@ object EntityAndQrDetector {
     private val identifier = Regex(
         """(?i)\b(?:order|ref(?:erence)?\.?|tracking|shipment|invoice|transaction|product|sku|account|receipt|confirmation|id)(?:\s+(?:no\.?|number|code|id))?[\s:#=-]*$""",
     )
+    private val longDigitRun = Regex("""\d{10,}""")
     private val phoneCue = Regex(
-        """(?i)\b(?:tel(?:ephone|\.)?|call(?:\s+(?:us|me|now))?|dial|phone|ph\.?|mob(?:ile|\.)?|cell(?:ular)?|fax|hotline|helpline)(?:\s+(?:no\.?|number|at|on))?[\s:.#-]*$""",
+        """(?i)\b(?:tel(?:ephone)?|call|dial|phone|ph|mob(?:ile)?|cell(?:ular)?|fax|hotline|helpline|contact|text|whatsapp)\b""",
     )
     private val email = Regex("""(?i)(?<![\w.%+@-])[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?![\w@-])""")
     private val phone = Regex("""(?<![\w-])(?:\+?\d|\(\d)[\d(). -]{5,}\d(?![\w-])""")
@@ -84,12 +85,13 @@ object EntityAndQrDetector {
             val digits = match.value.filter(Char::isDigit)
             val start = match.range.first
             val before = text.substring((start - 48).coerceAtLeast(0), start)
-            val bareLong = digits.length >= 10 && match.value.length == digits.length
+            val beforeLine = before.substringAfterLast('\n')
+            val bareLong = !match.value.startsWith('+') && longDigitRun.containsMatchIn(match.value)
             if (digits.length in 7..15 &&
                 !date.matches(match.value) &&
                 !before.endsWith('#') &&
                 !identifier.containsMatchIn(before) &&
-                (!bareLong || phoneCue.containsMatchIn(before))
+                (!bareLong || phoneCue.containsMatchIn(beforeLine))
             ) {
                 val prefix = if (match.value.startsWith('+')) "+" else ""
                 add(match.range, EntityKind.PHONE, prefix + digits)

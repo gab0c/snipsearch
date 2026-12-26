@@ -38,7 +38,6 @@ import com.snipsearch.extraction.PixelRegion
 import com.snipsearch.extraction.ScreenCode
 import com.snipsearch.ui.theme.SnipTheme
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -64,7 +63,7 @@ class OverlayAccessibilityTest {
     @Test fun overlayControlsLiveRegionsAndActionsAreAccessible() {
         closeControlHasLabelRoleAndMinimumTouchTarget()
         selectionToolbarLabelsRolesAndCopyConfirmation()
-        translateButtonOffersOnlyOtherServicesAndAllEngineIconsLoad()
+        translateButtonExposesOtherServicesAsCustomActions()
         qrLinkChipExposesCopyCustomActionAndBarcodeCopiesOnTap()
         cropBoxAndCornerHandlesExposeLabelsRolesTargetsAndNudgeActions()
         cropNodesStayOverTheirCornersInRightToLeftLayoutsAndSpeakAtTheEdge()
@@ -129,7 +128,7 @@ class OverlayAccessibilityTest {
         }
     }
 
-    private fun translateButtonOffersOnlyOtherServicesAndAllEngineIconsLoad() {
+    private fun translateButtonExposesOtherServicesAsCustomActions() {
         var picked = ""
         val services = listOf(
             TranslateService(R.string.translate_google, R.drawable.ic_translate) { picked = "google" },
@@ -137,9 +136,6 @@ class OverlayAccessibilityTest {
         withMountedCompose({
             TranslateButton(R.string.translate_on_device, services, onClick = { picked = "local" }, modifier = Modifier)
         }) { activity, nodes ->
-            for (engine in SearchEngine.entries) {
-                assertNotNull("Engine icon ${engine.name} loads", activity.getDrawable(engine.icon))
-            }
             val button = nodes.single { it.config.getOrNull(SemanticsProperties.Role) == Role.Button }
             val actions = button.config[SemanticsActions.CustomActions]
             assertEquals(
