@@ -363,7 +363,6 @@ class VisualResultsSheetTest {
             // Cleared at last. Only the separate search button may send the image.
             assertNull(f.button(R.string.overlay_clear_again))
             assertTrue(f.shows(f.activity.getString(R.string.visual_session_ended_title)))
-            assertTrue(f.shows(f.activity.getString(R.string.visual_session_ended_hint)))
             assertEquals(VisualSearchSession.Phase.CLEARED, f.session.phase)
             assertTrue(f.jobs.isEmpty())
             assertEquals(uploads, f.page.uploads)

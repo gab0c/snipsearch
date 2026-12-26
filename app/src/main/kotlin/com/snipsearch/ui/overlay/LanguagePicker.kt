@@ -24,7 +24,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -46,7 +45,7 @@ import java.text.Collator
  */
 @Composable
 internal fun LanguagePicker(
-    from: Boolean, current: String, options: List<String>, menu: LanguageMenu, counts: Map<String, Int>,
+    from: Boolean, current: String, options: List<String>, menu: LanguageMenu,
     dismiss: () -> Unit, select: (String) -> Unit,
 ) = Dialog(dismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
     BoxWithConstraints(
@@ -88,14 +87,14 @@ internal fun LanguagePicker(
                     }
                     // A new search starts at its best match.
                     key(query) {
-                        LazyColumn(state = rememberLazyListState()) { languages(found, current, counts, select) }
+                        LazyColumn(state = rememberLazyListState()) { languages(found, current, select) }
                     }
                 } else {
-                    if (from) LanguageOption(stringResource(R.string.translate_detect_language), current == "auto", null) { select("auto") }
+                    if (from) LanguageOption(stringResource(R.string.translate_detect_language), current == "auto") { select("auto") }
                     LazyColumn {
-                        section(R.string.translate_on_screen, menu.onScreen, current, counts, select)
-                        section(R.string.translate_suggested, menu.suggested, current, counts, select)
-                        section(R.string.translate_all_languages, byName - (menu.onScreen + menu.suggested).toSet(), current, counts, select)
+                        section(R.string.translate_on_screen, menu.onScreen, current, select)
+                        section(R.string.translate_suggested, menu.suggested, current, select)
+                        section(R.string.translate_all_languages, byName - (menu.onScreen + menu.suggested).toSet(), current, select)
                     }
                 }
             }
@@ -119,7 +118,7 @@ private fun FieldAndList(short: Boolean, modifier: Modifier, field: @Composable 
     }
 }
 
-private fun LazyListScope.section(title: Int, tags: List<String>, current: String, counts: Map<String, Int>, select: (String) -> Unit) {
+private fun LazyListScope.section(title: Int, tags: List<String>, current: String, select: (String) -> Unit) {
     if (tags.isEmpty()) return
     item {
         Text(
@@ -128,11 +127,11 @@ private fun LazyListScope.section(title: Int, tags: List<String>, current: Strin
             color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleSmall,
         )
     }
-    languages(tags, current, counts, select)
+    languages(tags, current, select)
 }
 
-private fun LazyListScope.languages(tags: List<String>, current: String, counts: Map<String, Int>, select: (String) -> Unit) =
-    items(tags, key = { it }) { tag -> LanguageOption(languageName(tag), tag == current, counts[tag]) { select(tag) } }
+private fun LazyListScope.languages(tags: List<String>, current: String, select: (String) -> Unit) =
+    items(tags, key = { it }) { tag -> LanguageOption(languageName(tag), tag == current) { select(tag) } }
 
 @Composable
 private fun SearchField(query: String, onQuery: (String) -> Unit, hint: String, back: () -> Unit) {
@@ -165,21 +164,13 @@ private fun SearchField(query: String, onQuery: (String) -> Unit, hint: String, 
 }
 
 @Composable
-private fun LanguageOption(name: String, current: Boolean, count: Int?, pick: () -> Unit) {
+private fun LanguageOption(name: String, current: Boolean, pick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().selectable(current, role = Role.RadioButton, onClick = pick)
             .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(name, style = MaterialTheme.typography.bodyLarge)
-            if (count != null) {
-                Text(
-                    pluralStringResource(R.plurals.translate_blocks, count, count),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-        }
+        Text(name, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
         if (current) Icon(painterResource(R.drawable.ic_check), null, tint = MaterialTheme.colorScheme.primary)
     }
 }

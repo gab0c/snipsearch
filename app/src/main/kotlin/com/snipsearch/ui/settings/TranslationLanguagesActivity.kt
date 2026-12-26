@@ -215,14 +215,13 @@ internal fun LanguageRow(
             Column(modifier) {
                 Text(language.name, style = MaterialTheme.typography.titleMedium)
                 val detail = when (state) {
-                    PackState.Available -> size
+                    PackState.Available, PackState.Installed -> size
                     PackState.Queued -> stringResource(R.string.packs_queued, size)
                     is PackState.Downloading -> stringResource(
                         R.string.packs_downloading,
                         (100 * state.received / state.total.coerceAtLeast(1)).toInt(),
                         size,
                     )
-                    PackState.Installed -> stringResource(R.string.packs_installed, size)
                     is PackState.Failed -> stringResource(failureMessage(state.reason))
                 }
                 Text(
