@@ -223,7 +223,7 @@ private fun DeepLKeyContent(
                 Text(stringResource(R.string.deepl_remove))
             }
         } else {
-            Text(stringResource(R.string.deepl_intro), style = MaterialTheme.typography.bodyMedium)
+            SettingsExplanation(stringResource(R.string.deepl_intro), stringResource(R.string.deepl_caution))
             OpensElsewhereButton(R.string.deepl_open_keys, onClick = onOpenKeys)
             OutlinedTextField(
                 value = draft,

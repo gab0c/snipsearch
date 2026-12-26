@@ -442,7 +442,24 @@ internal object SourceLanguageGuess {
             "но", "към", "при", "че", "има", "които", "беше", "ли", "вас", "до", "през", "най", "много", "може", "след", "могат", "който",
             "трябва", "време", "час", "което", "те", "ако", "около", "когато", "така", "някои", "често", "която", "той"),
     )
-    private val CYRILLIC_LETTERS = mapOf("ru" to "ыэё", "uk" to "іїєґ")
+    private val CYRILLIC_LETTERS = mapOf("ru" to "ыэё", "uk" to "іїєґ", "bg" to "ъ")
+
+    private val WORD_LANGUAGES: Map<String, Set<String>> by lazy {
+        HashMap<String, MutableSet<String>>().apply {
+            for (lists in listOf(FUNCTION_WORDS, COMMON_WORDS)) for ((language, words) in lists) {
+                for (word in words) getOrPut(word) { HashSet() } += language
+            }
+        }
+    }
+
+    private val ENDING_LANGUAGES: Map<String, Set<String>> by lazy {
+        HashMap<String, MutableSet<String>>().apply {
+            for ((language, endings) in COMMON_ENDINGS) for (ending in endings) getOrPut(ending) { HashSet() } += language
+        }
+    }
+
+    private fun ending(word: String): Set<String> =
+        (minOf(5, word.length - 2) downTo 2).firstNotNullOfOrNull { ENDING_LANGUAGES[word.takeLast(it)] }.orEmpty()
 
     /** Letters that point to a few languages, which is what a short label often has instead of common words. */
     private val LETTERS = mapOf(
@@ -492,65 +509,119 @@ internal object SourceLanguageGuess {
         }
     }
 
-    /** Common short words of each Latin language in one block. */
-    private fun wordEvidence(text: String, languages: Collection<String>): Map<String, Int> {
-        val counts = HashMap<String, Int>()
-        for (word in text.lowercase(Locale.ROOT).split(Regex("[^\\p{L}]+"))) {
-            for ((language, words) in FUNCTION_WORDS) if (language in languages && word in words) counts.merge(language, 1, Int::plus)
-        }
-        return counts
+    /** A screen's languages: each block's own, and those worth a download. */
+    class Detection(val languages: List<String?>, val offers: Set<String>)
+
+    /** What one Latin block says about each language. */
+    private class Evidence {
+        val score = HashMap<String, Int>()
+        /** Separate words that point to the language. */
+        val signals = HashMap<String, MutableSet<String>>()
+        /** Letters in words, not in file names, code and the like. */
+        var letters = 0
+        /** Those among them in the word lists, or with a listed ending. */
+        val words = HashMap<String, MutableSet<String>>()
+        /** Languages with a word of their lists here. Accents and endings alone may be a loan, such as "crème brûlée". */
+        val listed = HashSet<String>()
+
+        fun lead(language: String, over: String?) = (score[language] ?: 0) - (over?.let(score::get) ?: 0)
+
+        /** Enough to say on its own that the block isn't in [base]. */
+        fun shows(language: String, base: String?) = lead(language, base) >= CLEAR_LEAD && signals[language].orEmpty().size >= if (language in listed) 2 else 3
     }
 
-    /** A block's own evidence: each common word counts twice, each telling letter once or, if only one language has it, twice. */
-    private fun blockEvidence(text: String, words: Map<String, Int>, languages: Collection<String>): Map<String, Int> {
-        val counts = HashMap<String, Int>()
-        words.forEach { (language, n) -> counts[language] = 2 * n }
-        for (c in text.lowercase(Locale.ROOT).toSet()) {
-            // Each letter once, as repeating an accent says little. A letter only one language has, such as ß, counts twice.
-            val owners = LETTERS[c] ?: continue
-            for (language in owners) if (language in languages) counts.merge(language, if (owners.size == 1) 2 else 1, Int::plus)
+    /**
+     * The words of a block that say something about its language. Handles, file names, addresses, code and anything
+     * with a digit, such as an icon read as "8o", say nothing.
+     */
+    private fun prose(text: String): List<String> = buildList {
+        for (token in text.split(SPACES)) {
+            val core = token.trim { !it.isLetterOrDigit() }
+            if (core.isEmpty() || token.first() in "@#$" || NOT_PROSE.containsMatchIn(core)) continue
+            addAll(core.split(NOT_LETTERS).filter { it.isNotEmpty() })
         }
-        return counts
+    }
+
+    /**
+     * Each common word counts twice, a single letter once and a telling letter once or, if only one language has it,
+     * twice. A capitalized word after the first may be a name, such as "La Vie Est Belle" or "São Paulo", so it is no
+     * signal of its own.
+     */
+    private fun evidence(text: String, languages: Collection<String>): Evidence {
+        val result = Evidence()
+        val seen = HashSet<String>()
+        val letters = HashSet<Char>()
+        val words = prose(text)
+        result.letters = words.sumOf { it.length }
+        val shouting = words.none { word -> word.any(Char::isLowerCase) }
+        words.forEachIndexed { i, original ->
+            val word = original.lowercase(Locale.ROOT)
+            if (!seen.add(word)) return@forEachIndexed
+            val name = i > 0 && !shouting && original.first().isUpperCase()
+            val pointed = HashSet<String>()
+            val listed = WORD_LANGUAGES[word].orEmpty()
+            // An ending says less than the word itself, and nothing about a word English has too.
+            if (!name && listed.isEmpty()) for (language in ending(word)) {
+                if (language !in languages) continue
+                result.score.merge(language, 2, Int::plus)
+                pointed += language
+                result.words.getOrPut(language) { HashSet() } += word
+            }
+            for (language in listed) {
+                if (language !in languages) continue
+                if (word.length > 1 && !name) {
+                    result.words.getOrPut(language) { HashSet() } += word
+                    result.listed += language
+                }
+                result.score.merge(language, if (word.length > 1 && (!name || language == "en")) 2 else 1, Int::plus)
+                if (word.length > 1) pointed += language
+            }
+            if (!name) {
+                for (c in word) {
+                    val owners = LETTERS[c] ?: continue
+                    for (language in owners) {
+                        if (language !in languages) continue
+                        if (c !in letters) result.score.merge(language, if (owners.size == 1) 2 else 1, Int::plus)
+                        pointed += language
+                    }
+                }
+                letters += word.toSet()
+                for (language in pointed) result.signals.getOrPut(language) { HashSet() } += word
+            }
+        }
+        return result
     }
 
     /** A block whose writing system no candidate covers. */
     const val UNKNOWN = "und"
 
+    /** [detect]'s language for each block. */
+    fun guessEach(texts: List<String>, candidates: Collection<String>, installed: Set<String> = emptySet(), target: String = "en") =
+        detect(texts, candidates, installed, target).languages
+
     /**
-     * Each block's language among [candidates], [UNKNOWN] when its writing system matches none of them, or
-     * null when it has no letters. Han without kana counts as Japanese when another block has kana. Where the
-     * evidence is close, languages in [installed] win over ones that would need a download first.
+     * Each block's language among [candidates], [UNKNOWN] when its writing system matches none of them, or null when
+     * it has no letters. Without real evidence of another language a block counts as [target]: an icon read as text,
+     * a name, code or one short label neither changes the language nor asks for a download. Close calls go to the
+     * language of the rest of the screen, then to one in [installed].
      */
-    fun guessEach(texts: List<String>, candidates: Collection<String>, installed: Set<String> = emptySet()): List<String?> {
-        if (candidates.isEmpty()) return texts.map { null }
+    fun detect(texts: List<String>, candidates: Collection<String>, installed: Set<String> = emptySet(), target: String = "en"): Detection {
+        if (candidates.isEmpty()) return Detection(texts.map { null }, emptySet())
         val scripts = texts.map(::scripts)
-        val japanese = scripts.any { it.kana > 0 }
-        val latinCandidates = candidates.filter { it in FUNCTION_WORDS || it !in NON_LATIN }
-        val words = texts.map { wordEvidence(it, latinCandidates) }
-        val evidence = texts.indices.map { blockEvidence(texts[it], words[it], latinCandidates) }
-        // Limit a paragraph's votes for the surrounding UI. A single long foreign comment
-        // should not change the language of unrelated labels with no evidence of their own.
-        val screen = HashMap<String, Int>().apply {
-            for (block in words) for ((code, count) in block) merge(code, count.coerceAtMost(2), Int::plus)
-        }
-        val screenBest = screen.values.maxOrNull()
-        val screenLeaders = screen.filterValues { it == screenBest }.keys
-        // Ties go to an installed language, then to the one the whole screen has the most evidence of.
-        val total = HashMap<String, Int>().apply { for (block in evidence) for ((code, count) in block) merge(code, count, Int::plus) }
-        val closest = compareBy<String>({ it !in installed }, { -(total[it] ?: 0) }, { LATIN_ORDER.getValue(it) })
-        val screenLatin = screenLeaders.firstOrNull { it == "en" } ?: screenLeaders.minWithOrNull(closest)
-            ?: latinCandidates.firstOrNull { it == "en" } ?: latinCandidates.firstOrNull()
+        val kana = scripts.sumOf { it.kana }
+        val japanese = kana > 0 && 20 * kana >= scripts.sumOf { it.han }
         val cyrillic = texts.map(::cyrillicEvidence)
         val cyrillicScreen = CYRILLIC.associateWith { language -> cyrillic.sumOf { it.getValue(language) } }
+        val cyrillicMain = CYRILLIC.sortedWith(compareByDescending<String>(cyrillicScreen::getValue).thenBy { it !in installed })
         val persianScreen = texts.sumOf(::persianSigns) > texts.sumOf(::arabicSigns)
         val traditionalScreen = texts.sumOf(::traditionalForms) > texts.sumOf(::simplifiedForms)
-        return texts.indices.map { i ->
+        // Each block's language by its writing system, or null for a Latin block.
+        val byScript = texts.indices.map { i ->
             val s = scripts[i]
             val (languages, count) = listOf(
-                CYRILLIC.sortedWith(
-                    compareByDescending<String> { cyrillic[i].getValue(it) }
-                        .thenByDescending(cyrillicScreen::getValue).thenBy { it !in installed },
-                ) to s.cyrillic,
+                cyrillicMain.sortedByDescending { language ->
+                    cyrillic[i].getValue(language) - if (language == cyrillicMain.first()) 0 else CLEAR_LEAD - 1
+                } to s.cyrillic,
                 listOf("el") to s.greek,
                 listOf("ja") to s.kana + if (s.kana > 0 || japanese) s.han else 0,
                 chinese(texts[i], traditionalScreen) to if (s.kana == 0 && !japanese) s.han else 0,
@@ -560,25 +631,123 @@ internal object SourceLanguageGuess {
                 listOf("hi") to s.devanagari,
                 listOf("th") to s.thai,
             ).maxBy { it.second }
-            when {
-                // A kana, Han or Hangul character weighs about two Latin letters, a letter of the other scripts one.
-                (if (languages.first() in DENSE) 2 * count else count) > s.latin -> languages.firstOrNull { it in candidates } ?: UNKNOWN
-                s.latin == 0 -> null
-                else -> {
-                    // The screen's language gets a point, so one shared letter doesn't move a block away from it,
-                    // and wins ties: "de" alone could be Spanish, French or Dutch. An installed language the block
-                    // has evidence of gets one too, so a close call doesn't ask for a download.
-                    val scores = HashMap(evidence[i]).apply {
-                        screenLatin?.let { merge(it, 1, Int::plus) }
-                        for (language in installed) computeIfPresent(language) { _, score -> score + 1 }
-                    }
-                    val best = scores.values.maxOrNull()
-                    val leaders = scores.filterValues { it == best }.keys
-                    if (leaders.isEmpty() || screenLatin in leaders) screenLatin else leaders.minWith(closest)
-                }
+            // A kana, Han or Hangul character weighs about two Latin letters, a letter of the other scripts one.
+            val weight = if (languages.first() in DENSE) 2 * count else count
+            if (weight > s.latin) (languages.firstOrNull { it in candidates } ?: UNKNOWN) to weight else null
+        }
+        val weights = texts.indices.map { i -> byScript[i]?.second ?: scripts[i].latin }
+        val all = weights.sum()
+        val found = arrayOfNulls<String>(texts.size)
+        val offers = LinkedHashSet<String>()
+        for (language in byScript.mapNotNull { it?.first }.toSet()) {
+            val blocks = texts.indices.filter { byScript[it]?.first == language }
+            // Icons read as one to three characters, or as the same one over and over. Short labels and replies have
+            // many different ones, and more than one of them has two. A repeated block counts once.
+            val different = blocks.distinctBy(texts::get).associateWith { texts[it].filter(Char::isLetter).toSet() }
+            val sizes = different.keys.map(weights::get)
+            val clear = different.any { (block, letters) -> weights[block] >= SCRIPT_BLOCK && letters.size >= 4 }
+            val screen = sizes.sum() >= SCRIPT_SCREEN && 100 * sizes.sum() >= SCRIPT_SHARE * all &&
+                different.values.flatten().toSet().size >= 4 && different.values.count { it.size >= 2 } >= 2
+            if (language != target && !clear && !screen) continue
+            for (i in blocks) found[i] = language
+            if (offered(sizes, all)) offers += language
+        }
+
+        latinLanguages(texts, texts.indices.filter { byScript[it] == null && scripts[it].latin > 0 }, weights, candidates, installed, target, found, offers)
+        for (i in texts.indices) if (found[i] == null && weights[i] > 0) found[i] = target
+        return Detection(found.toList(), offers - target)
+    }
+
+    /** Whether blocks of these sizes deserve a download: one full sentence, or a good part of the screen. */
+    private fun offered(sizes: List<Int>, all: Int) = sizes.any { it >= OFFER_WEIGHT && 100 * it >= OFFER_SHARE * all } ||
+        sizes.sum() >= OFFER_WEIGHT && 100 * sizes.sum() >= SCREEN_SHARE * all
+
+    /** Fills in [found] and [offers] for the blocks at [latin]. [weights] are every block's letters. */
+    private fun latinLanguages(
+        texts: List<String>, latin: List<Int>, weights: List<Int>, candidates: Collection<String>, installed: Set<String>,
+        target: String, found: Array<String?>, offers: MutableSet<String>,
+    ) {
+        val latinCandidates = candidates.filter { it !in NON_LATIN }
+        val evidence = latin.associateWith { evidence(texts[it], latinCandidates + target) }
+        fun lead(block: Int, language: String, over: String?) = evidence.getValue(block).lead(language, over)
+        val all = weights.sum()
+        fun percent(blocks: List<Int>, share: Int, of: Int = all) = 100 * blocks.sumOf(weights::get) >= share * of
+        // What an unclear block counts as. Latin text on a Japanese phone is more likely English than Japanese.
+        val base = if (target !in NON_LATIN) target else "en".takeIf { it in latinCandidates }
+        // A long paragraph counts little more than a label, so one comment doesn't take over the screen.
+        val total = HashMap<String, Int>()
+        for (block in evidence.values) for ((language, score) in block.score) total.merge(language, score.coerceAtMost(BLOCK_CAP), Int::plus)
+        val closest = compareBy<String>({ -(total[it] ?: 0) }, { it !in installed }, { LATIN_ORDER.getValue(it) })
+        fun clear(block: Int, language: String, over: String?) =
+            evidence.getValue(block).shows(language, over) && (weights[block] >= CLEAR_WEIGHT || percent(listOf(block), SCREEN_SHARE))
+        // Many short labels that all lean the same way.
+        fun labels(language: String): Boolean {
+            val leaning = latin.filter { lead(it, language, base) > 0 && evidence.getValue(it).signals[language] != null }
+            val words = leaning.flatMapTo(HashSet()) { evidence.getValue(it).words[language].orEmpty() }
+            return words.size >= SCREEN_WORDS && leaning.sumOf { lead(it, language, base) } >= SCREEN_LEAD &&
+                (total[language] ?: 0) >= 2 * (total[base] ?: 0) && percent(leaning, SCREEN_SHARE, latin.sumOf(weights::get))
+        }
+        val lesserSiblings = SIBLINGS.filter { base !in it }.flatMap { pair ->
+            val scores = pair.associateWith { language -> evidence.values.sumOf { it.score[language] ?: 0 } }
+            pair.sortedWith(compareByDescending<String>(scores::getValue).then(closest)).drop(1)
+        }
+        val shown = total.keys.filter { language ->
+            language != base && language !in lesserSiblings && (latin.any { clear(it, language, base) } || labels(language))
+        }
+        val screen = shown.filter { (total[it] ?: 0) > (total[base] ?: 0) }.minWithOrNull(closest) ?: base
+        for (i in latin) {
+            var others = shown.filter { it != screen && clear(i, it, screen) }
+            if (base != null && base != screen && lead(i, base, screen) >= 3) others = others + base
+            // On a screen in the target language, a shorter block may follow a clear one in the same language.
+            if (screen == base && others.isEmpty()) others = shown.filter { lead(i, it, base) >= 2 && evidence.getValue(i).signals[it] != null }
+            found[i] = others.minWithOrNull(compareByDescending<String> { evidence.getValue(i).score[it] ?: 0 }.then(closest)) ?: screen ?: target
+        }
+        // A few stray Latin letters on a Japanese screen aren't English either.
+        val foreignBase = base?.takeIf { it != target }
+        val prose = evidence.values.sumOf { it.letters }
+        if (foreignBase != null && latin.none { evidence.getValue(it).shows(foreignBase, null) } &&
+            !(prose >= SCRIPT_SCREEN && 100 * prose >= SCRIPT_SHARE * all)
+        ) {
+            for (i in latin) if (found[i] == base) found[i] = target
+        }
+        for (language in shown + listOfNotNull(foreignBase)) {
+            val over = base.takeIf { it != language }
+            val blocks = latin.filter { found[it] == language }
+            val sentences = blocks.filter { lead(it, language, over) >= OFFER_LEAD }
+            val total = blocks.sumOf { lead(it, language, over).coerceAtLeast(0) }
+            // A few loan phrases in different messages are neither.
+            if (offered(sentences.map(weights::get), all) || total >= OFFER_LEAD && percent(blocks, SCREEN_SHARE) && offered(blocks.map(weights::get), all)) {
+                offers += language
             }
         }
     }
+
+    /** Too close to tell apart block by block, so a whole screen is in one or the other. */
+    private val SIBLINGS = listOf(setOf("id", "ms"), setOf("cs", "sk"))
+
+    private val SPACES = Regex("\\s+")
+    private val NOT_LETTERS = Regex("[^\\p{L}]+")
+    /** A digit, a symbol names and code use, a file ending or address, or a capital inside a word. */
+    private val NOT_PROSE = Regex("""[\p{N}_/\\=<>{}()\[\]|:;@]|\.\p{Ll}|\.\p{Lu}{2,}$|\p{Ll}\p{Lu}""")
+
+    /** Letters a block needs to show another language, unless it is a good part of the screen. */
+    private const val CLEAR_WEIGHT = 18
+    /** How far a block has to lead the target language for that: about two common words. */
+    private const val CLEAR_LEAD = 4
+    /** The most one block adds to its screen's language. */
+    private const val BLOCK_CAP = 4
+    /** For a screen of short labels: what they add up to, how many different common words, and what percentage of the letters. */
+    private const val SCREEN_LEAD = 6
+    private const val SCREEN_WORDS = 4
+    private const val SCREEN_SHARE = 30
+    /** For the other writing systems, in Latin letters' worth: one clear block, or a total and its percentage of the screen. */
+    private const val SCRIPT_BLOCK = 8
+    private const val SCRIPT_SCREEN = 12
+    private const val SCRIPT_SHARE = 40
+    /** A download is worth offering for this many letters, this percentage of the screen, and this lead over the target. */
+    private const val OFFER_WEIGHT = 20
+    private const val OFFER_SHARE = 8
+    private const val OFFER_LEAD = 6
 
     /** Each common word counts twice, and so does having a letter the others lack. */
     private fun cyrillicEvidence(text: String): Map<String, Int> {
@@ -586,7 +755,7 @@ internal object SourceLanguageGuess {
         val words = lower.split(Regex("[^\\p{L}]+"))
         return CYRILLIC.associateWith { language ->
             val letters = CYRILLIC_LETTERS[language].orEmpty()
-            2 * words.count { it in CYRILLIC_WORDS.getValue(language) } + if (lower.any { it in letters }) 2 else 0
+            2 * words.count { it in CYRILLIC_WORDS.getValue(language) || it in COMMON_WORDS.getValue(language) || language in ending(it) } + if (lower.any { it in letters }) 2 else 0
         }
     }
 

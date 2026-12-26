@@ -126,6 +126,28 @@ class OnDeviceScreenTranslatorTest {
     }
 
     @Test
+    fun namesALanguageWithTooLittleTextWithoutOfferingItsDownload() {
+        val page = listOf("The weekend walking club", "Which trail should we take?", "认真你就输了")
+        translator().first.translate("auto", "en", *page.toTypedArray())
+        assertEquals(TranslationResult.Success(page, mapOf("zh-CN" to 1)), results.removeLast())
+        // Choosing the language is a clear request.
+        translator().first.translate("zh-CN", "en", *page.toTypedArray())
+        assertEquals(setOf("zh-CN"), (results.removeLast() as TranslationResult.Success).missing)
+    }
+
+    @Test
+    fun putsTheSourcesNumbersBackAfterTheModelChangesADigit() {
+        val models = models("ja-en") {
+            object : Engine {
+                override fun translate(sentences: List<String>, checkCancelled: () -> Unit) = sentences.map { "The highest point is 37766.12 m." }
+                override fun close() = Unit
+            }
+        }
+        OnDeviceScreenTranslator(models, Runnable::run).translate("ja", "en", "最高地点は3776.12 mです。")
+        assertEquals(listOf("The highest point is 3776.12 m."), (results.single() as TranslationResult.Success).texts)
+    }
+
+    @Test
     fun keepsOriginalTextWhenAnAllCapsBlockTranslatesToNothing() {
         val models = models("es-en") {
             object : Engine {
@@ -155,12 +177,12 @@ class OnDeviceScreenTranslatorTest {
     @Test
     fun detectTranslatesOnlyTheBlocksInAnotherLanguage() {
         val (translator, packs) = translator("zh-en", "de-en")
-        translator.translate("auto", "en", "Top songs", "认真你就输了", "Play all", "你怎么知道", "Größe")
+        translator.translate("auto", "en", "Top songs", "认真你就输了", "Play all", "你怎么知道", "Das ist nicht die richtige Größe")
         assertEquals(
-            TranslationResult.Success(listOf("Top songs", "zh-en[认真你就输了]", "Play all", "zh-en[你怎么知道]", "de-en[Größe]"), mapOf("zh-CN" to 2, "de" to 1)),
+            TranslationResult.Success(listOf("Top songs", "zh-en[认真你就输了]", "Play all", "zh-en[你怎么知道]", "de-en[Das ist nicht die richtige Größe]"), mapOf("zh-CN" to 2, "de" to 1)),
             results.single(),
         )
-        assertEquals(listOf("zh-en" to listOf("认真你就输了", "你怎么知道"), "de-en" to listOf("Größe")), calls)
+        assertEquals(listOf("zh-en" to listOf("认真你就输了", "你怎么知道"), "de-en" to listOf("Das ist nicht die richtige Größe")), calls)
         assertEquals(listOf("zh-en", "de-en"), packs.opened)
     }
 
@@ -173,11 +195,11 @@ class OnDeviceScreenTranslatorTest {
 
     @Test
     fun detectNamesMissingLanguagesEvenWhenOtherBlocksTranslate() {
-        translator("zh-en").first.translate("auto", "en", "Настройки", "认真你就输了")
+        translator("zh-en").first.translate("auto", "en", "Настройки приватности и безопасности", "认真你就输了")
         val partial = results.removeLast() as TranslationResult.Success
-        assertEquals(listOf("Настройки", "zh-en[认真你就输了]"), partial.texts)
+        assertEquals(listOf("Настройки приватности и безопасности", "zh-en[认真你就输了]"), partial.texts)
         assertEquals(setOf("ru"), partial.missing)
-        translator("de-en").first.translate("auto", "en", "认真你就输了")
+        translator("de-en").first.translate("auto", "en", "认真你就输了你怎么会不知道")
         assertEquals(setOf("zh-CN"), (results.removeLast() as TranslationResult.Success).missing)
     }
 
@@ -188,11 +210,11 @@ class OnDeviceScreenTranslatorTest {
         translator.translate("auto", "en", *blocks.toTypedArray())
         assertEquals(TranslationResult.Success(blocks, mapOf("ja" to 1), setOf("ja")), results.removeLast())
 
-        translator.translate("auto", "en", "www.books.com.tw", "Menu", "這個網頁無法開啟")
+        translator.translate("auto", "en", "www.books.com.tw", "Menu", "這個網頁無法開啟，請稍後再試")
         assertEquals(setOf("zh-TW"), (results.removeLast() as TranslationResult.Success).missing)
-        translator.translate("auto", "en", "www.aftonbladet.se", "Sidan är inte tillgänglig")
+        translator.translate("auto", "en", "www.aftonbladet.se", "Sidan är inte tillgänglig, men du kan försöka igen")
         assertEquals(setOf("sv"), (results.removeLast() as TranslationResult.Success).missing)
-        translator.translate("auto", "en", "ja.wikipedia.org", "See on väga ilus ja hea")
+        translator.translate("auto", "en", "ja.wikipedia.org", "See on väga ilus ja hea koht, kuid see on kaugel")
         assertEquals(setOf("et"), (results.removeLast() as TranslationResult.Success).missing)
     }
 
@@ -320,10 +342,10 @@ class OnDeviceScreenTranslatorTest {
 
     @Test
     fun namesEveryLanguageAScreenNeedsMostUsedFirst() {
-        translator().first.translate("auto", "fr", "Настройки", "設定を開いてください", "もう一度お試しください")
+        translator().first.translate("auto", "fr", "Настройки приватности и безопасности", "設定を開いてください", "もう一度お試しください")
         val reply = results.removeLast() as TranslationResult.Success
         assertEquals(listOf("ja", "fr", "ru"), reply.missing.toList())
-        assertEquals(listOf("Настройки", "設定を開いてください", "もう一度お試しください"), reply.texts)
+        assertEquals(listOf("Настройки приватности и безопасности", "設定を開いてください", "もう一度お試しください"), reply.texts)
         translator("ja-en", "en-ja").first.translate("auto", "fr", "設定を開いてください")
         assertEquals(setOf("fr"), (results.removeLast() as TranslationResult.Success).missing)
     }

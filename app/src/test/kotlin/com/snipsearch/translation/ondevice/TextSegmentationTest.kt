@@ -193,7 +193,7 @@ class TextSegmentationTest {
         assertEquals("ja", guess("設定を開いてください"))
         assertEquals("de", guess("Die Einstellungen sind nicht verfügbar und das ist gut"))
         assertEquals("en", guess("The settings are not available for this account"))
-        assertEquals("de", guess("Einstellungen", setOf("de")))
+        assertEquals("one word is not enough", "en", guess("Einstellungen", setOf("de")))
         assertEquals("el", guess("Ρυθμίσεις απορρήτου", setOf("el", "en")))
         assertEquals(SourceLanguageGuess.UNKNOWN, guess("Настройки", setOf("de", "en")))
         assertNull(guess("text", emptySet()))
@@ -245,7 +245,7 @@ class TextSegmentationTest {
         // A label that could be any of them follows the screen, then an installed language.
         val ukrainian = listOf("Акаунт", "Що це і як його видалити", "Новини для вас", "Не зараз")
         assertEquals(ukrainian.map { "uk" }, SourceLanguageGuess.guessEach(ukrainian, all, installed = setOf("ru")))
-        assertEquals("bg", SourceLanguageGuess.guessEach(listOf("Акаунт"), all, installed = setOf("bg")).single())
+        assertEquals(listOf("bg", "bg"), SourceLanguageGuess.guessEach(listOf("Акаунт", "Телефон"), all, installed = setOf("bg")))
     }
 
     @Test
@@ -274,7 +274,8 @@ class TextSegmentationTest {
             listOf("de", "de", "de"),
             SourceLanguageGuess.guessEach(listOf("Die Einstellungen sind nicht verfügbar", "Konto", "Größe"), packs),
         )
-        assertEquals("de", SourceLanguageGuess.guessEach(listOf("Play all", "Straße"), packs)[1])
+        // One short label doesn't make a second language.
+        assertEquals("en", SourceLanguageGuess.guessEach(listOf("Play all", "Straße"), packs)[1])
         // A Spanish phrasebook for Chinese, in capitals: pinyin and Chinese mixed into Spanish lines.
         val phrasebook = listOf(
             "FRASES EN “CHINO BASICO”", "CHINO — (PRONUNCIACIÓN) — ESPAÑOL", "你好 (NǏ HǍO) –HOLA",
@@ -321,12 +322,107 @@ class TextSegmentationTest {
     @Test
     fun recognizesScriptsWithOneLanguageAndTellsPersianFromArabic() {
         val packs = setOf("en", "ar", "fa", "he", "hi", "th", "ko", "ja")
-        val texts = listOf("شهر بزرگ تهران پایتخت ایران است", "القاهرة عاصمة مصر", "שלום עולם", "नई दिल्ली भारत की राजधानी है", "การตั้งค่า", "설정", "Play all")
+        val texts = listOf("شهر بزرگ تهران پایتخت ایران است", "القاهرة عاصمة مصر", "שלום עולם", "नई दिल्ली भारत की राजधानी है", "การตั้งค่า", "설정을 열어 주세요", "Play all")
         assertEquals(listOf("fa", "ar", "he", "hi", "th", "ko", "en"), SourceLanguageGuess.guessEach(texts, packs))
         // A block with no telling letter goes with the screen.
-        assertEquals("fa", SourceLanguageGuess.guessEach(listOf("شهر بزرگ", "سلام"), packs)[1])
-        assertEquals("ar", SourceLanguageGuess.guessEach(listOf("القاهرة", "سلام"), packs)[1])
-        assertEquals(SourceLanguageGuess.UNKNOWN, SourceLanguageGuess.guessEach(listOf("שלום"), setOf("en", "ar")).single())
+        assertEquals("fa", SourceLanguageGuess.guessEach(listOf("شهر بزرگ تهران", "سلام"), packs)[1])
+        assertEquals("ar", SourceLanguageGuess.guessEach(listOf("القاهرة الكبرى", "سلام"), packs)[1])
+        assertEquals(SourceLanguageGuess.UNKNOWN, SourceLanguageGuess.guessEach(listOf("שלום עולם טוב"), setOf("en", "ar")).single())
+    }
+
+    /** Texts the OCR really returned for icons in title bars, status bars and address bars. */
+    private val icons = listOf("日", "8o", "个", "口", "慧票》", "W", "文A", "üles", "¿le", "ally i1g.", "é", "了1又語", "卷》■0", "k", "y")
+
+    @Test
+    fun staysQuietOnEnglishScreensWithMisreadIconsNamesAndCode() {
+        val chat = listOf(
+            "10:39 M", "Weekend plans v2...", "notes · laptop", "10:22 PM", "Agents",
+            "right. I checked it on the phone in light and dark mode.", "#127, everything combined: it now has the new video.",
+            "The page was detected as Japanese and translated, and it no longer offers Estonian.",
+        )
+        val shortChat = listOf(
+            "9:47 PM", "Quick Settings tile", "go ahead, finish the check and update #127", "Also pasted-image.png · 18 KB",
+            "say \"Already in...\"", "9:55 PM", "Worked for 6m 48s >",
+        )
+        val shop = listOf(
+            "Add to cart", "La Roche-Posay Effaclar Duo", "Crème brûlée torch", "Lancôme La Vie Est Belle", "Tortilla de maíz 500 g",
+            "De'Longhi Magnifica Evo", "Jalapeño Doritos", "\$24.99", "São Paulo", "Free delivery by Monday", "Customers also viewed",
+            "Save 15% today", "See all 48 reviews",
+        )
+        val code = listOf("val target = language(request.target)", "report_final_v2.pdf · 1.2 MB", "@maria_del_sol", "import kotlin.math.max", "2.4K views")
+        val pickers = listOf("Choose a language", "Deutsch", "Español", "Français", "日本語", "Português", "Русский")
+        val catalog = PackCatalog.languages.keys + "en"
+        for (screen in listOf(chat, shortChat, shop, code, pickers, listOf("Zoë has them", "we met José at the café", "mi casa es su casa", "see you there at eight", "bring the tickets please"))) {
+            for (icon in icons) for (installed in listOf(emptySet(), setOf("ja", "zh", "es", "fr"))) {
+                val found = SourceLanguageGuess.detect(screen + icon, catalog, installed)
+                assertEquals("$icon after ${screen.first()}", setOf("en"), found.languages.filterNotNull().toSet())
+                assertTrue(found.offers.isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun staysQuietOnScreensAlreadyInAnotherTarget() {
+        val catalog = PackCatalog.languages.keys + "en"
+        val screens = mapOf(
+            "ja" to listOf("設定を開いてください", "通知とサウンド", "検索"),
+            "fr" to listOf("Ouvrir les paramètres de la page", "Notifications", "Rechercher"),
+            "ru" to listOf("Откройте настройки телефона", "Уведомления", "Поиск"),
+        )
+        for ((target, screen) in screens) for (icon in listOf("W", "8o", "ally i1g.", "E")) {
+            val found = SourceLanguageGuess.detect(screen + icon, catalog, target = target)
+            assertEquals(icon, setOf(target), found.languages.filterNotNull().toSet())
+            assertTrue(found.offers.isEmpty())
+        }
+        val english = SourceLanguageGuess.detect(listOf("Open the settings for this page", "Notifications", "Search"), catalog, target = "ja")
+        assertEquals(setOf("en"), english.languages.toSet())
+        assertEquals(setOf("en"), english.offers)
+    }
+
+    @Test
+    fun offersADownloadOnlyForASentenceOrAGoodPartOfTheScreen() {
+        val catalog = PackCatalog.languages.keys + "en"
+        val page = listOf("Community", "The weekend walking club", "Which trail should we take?", "We have two hours before the rain.", "Reply")
+        fun offers(vararg blocks: String) = SourceLanguageGuess.detect(page + blocks, catalog).offers
+        assertEquals(setOf("de"), offers("Der Weg am See ist kurz und sehr schön."))
+        assertEquals(setOf("fi"), offers("Tämä polku on erittäin kaunis, mutta se on myös pitkä."))
+        assertEquals(setOf("ja"), offers("この道はとても美しいです"))
+        assertEquals(emptySet<String>(), offers("au revoir!", "Weg", "富士山"))
+        // A screen of short labels adds up.
+        val labels = listOf("Pantalla y brillo", "Sonido", "Red e internet", "Aplicaciones", "Batería", "Acerca del teléfono", "Cuentas", "日")
+        val spanish = SourceLanguageGuess.detect(labels, catalog)
+        assertEquals(setOf("es"), spanish.offers)
+        assertEquals(setOf("es"), spanish.languages.take(7).toSet())
+    }
+
+    @Test
+    fun repeatedIconsFileNamesAndScatteredTitlesAreNoEvidence() {
+        val catalog = PackCatalog.languages.keys + "en"
+        val icons = SourceLanguageGuess.detect(listOf("Settings") + List(10) { "日" }, catalog)
+        assertEquals(setOf("en"), icons.languages.toSet())
+        assertTrue(icons.offers.isEmpty())
+        for (file in listOf("report_final_v2.pdf", "Screenshot.PNG")) {
+            assertEquals(listOf("ja", "ja"), SourceLanguageGuess.guessEach(listOf("設定を開いてください", file), catalog, target = "ja"))
+        }
+        assertEquals("ja", SourceLanguageGuess.guessEach(listOf("Screenshot.PNG"), catalog, target = "ja").single())
+        for (chat in listOf(listOf("在吗", "在", "好", "收到", "行", "嗯", "谢谢"), listOf("你好", "你在吗", "在的", "好的"))) {
+            assertEquals(setOf("zh"), SourceLanguageGuess.guessEach(chat, catalog).toSet())
+        }
+        // Song titles in a long English page: named and translated with a pack, but no reason for a download.
+        val page = List(8) { "We walked along the river for two hours before the rain came down on us again" }
+        val titles = SourceLanguageGuess.detect(page + listOf("你怎么知道", "认真你就输了", "晚上好朋友们", "今天天气好"), catalog)
+        assertEquals(setOf("en", "zh"), titles.languages.toSet())
+        assertTrue(titles.offers.isEmpty())
+        assertEquals(setOf("zh"), SourceLanguageGuess.detect(listOf("设置", "通知", "搜索", "声音和振动", "显示"), catalog).offers)
+    }
+
+    @Test
+    fun tellsMalayFromIndonesianByTheWholeScreen() {
+        val catalog = PackCatalog.languages.keys + "en"
+        val malay = listOf("Tetapan telefon", "Benarkan apl ini untuk mengakses lokasi peranti anda", "Kata laluan", "Rangkaian dan internet")
+        val indonesian = listOf("Setelan ponsel", "Izinkan aplikasi ini mengakses lokasi perangkat Anda", "Sandi", "Jaringan dan internet")
+        assertEquals(setOf("ms"), SourceLanguageGuess.guessEach(malay, catalog).toSet())
+        assertEquals(setOf("id"), SourceLanguageGuess.guessEach(indonesian, catalog).toSet())
     }
 
     @Test

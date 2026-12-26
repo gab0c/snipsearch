@@ -79,7 +79,7 @@
     <string name="deepl_key_row">DeepL API key</string>
     <string name="deepl_key_not_added">Not added</string>
     <string name="deepl_key_added">Added</string>
-    <string name="deepl_intro">Use your own API key from DeepL. Checking it translates one word. With a free key, DeepL may use the text to train its models.</string>
+    <string name="deepl_intro">Use your own API key from DeepL. Checking it translates one word.</string>
     <string name="deepl_open_keys">Get a DeepL API key</string>
     <string name="deepl_keys_url" translatable="false">https://www.deepl.com/your-account/keys</string>
     <string name="deepl_key_field">API key</string>
