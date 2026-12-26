@@ -4,5 +4,7 @@
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>
+        <!-- On by default from Android 17, but off on Android 16 unless the app asks for it. -->
+        <certificateTransparency enabled="true" />
     </base-config>
 </network-security-config>

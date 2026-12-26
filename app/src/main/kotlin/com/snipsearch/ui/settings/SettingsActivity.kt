@@ -233,6 +233,7 @@ private fun TileRow(added: Boolean, onChanged: () -> Unit) {
         stringResource(R.string.settings_tile_row),
         stringResource(if (added) R.string.settings_tile_added else manual ?: R.string.setup_tile_body),
         Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        icon = if (added) R.drawable.ic_check else null,
         trailing = if (added || !tile.canRequest) null else {
             {
                 OutlinedButton(
