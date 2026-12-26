@@ -3,176 +3,151 @@ package com.snipsearch.ui.overlay
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.IntSize
-import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.cos
 import kotlin.math.hypot
-import kotlin.math.sin
+import kotlin.math.sqrt
 
-/** How a held button lays out its choices. */
-internal enum class HoldArrangement {
-    /** Equal tiles on an arc around the finger. */
-    WHEEL,
-
-    /** Two pills, the first diagonally above the button and the second diagonally below it. */
-    UP_DOWN,
-}
-
-/** Distances for placing choices, in pixels. */
+/** Distances for placing held-button choices, in pixels. */
 internal class HoldSpacing(
-    /** Between two choices, and between a choice and the button. */
+    /** Minimum space between adjacent choices. */
     val gap: Float,
-    /** From the finger's centre to the nearest edge of a choice, so the fingertip covers none. */
-    val finger: Float,
+    /** Minimum space between the button edge and any choice, keeping choices clear of the fingertip. */
+    val clearance: Float,
+    /** How far outer slots of a side fan curve inward around the button when vertically clear of it. */
+    val bow: Float = clearance * 0.65f,
 )
 
-/** Where each choice goes, in the order given. Every rectangle stays inside [area] when it can fit there at all. */
-internal fun holdChoiceRects(
-    arrangement: HoldArrangement,
-    sizes: List<IntSize>,
-    finger: Offset,
-    button: Rect,
-    area: Rect,
-    spacing: HoldSpacing,
-    rtl: Boolean,
-): List<Rect> = when {
-    sizes.isEmpty() -> emptyList()
-    arrangement == HoldArrangement.UP_DOWN && sizes.size == 2 -> upDownRects(sizes, button, area, spacing, rtl)
-    else -> wheelRects(sizes, finger, button, area, spacing, rtl)
-}
-
 /**
- * The tightest arc that keeps every tile on screen, apart from the others and clear of the finger
- * and the button. It opens upward, away from the hand, unless an edge makes another way shorter.
+ * Fixed slots for a held button's choices, measured strictly from [button] (never from the finger)
+ * and always keeping input order. Layouts are tried in fixed order and the first that fits wins:
+ * 1. Start-side fan (left in LTR, right in RTL): up-start, start, down-start on one arc.
+ * 2. End-side fan: horizontal mirror of the start-side fan.
+ * 3. Single row directly above [button].
+ * 4. Single row directly below [button].
  */
-private fun wheelRects(
+internal fun holdChoiceRects(
     sizes: List<IntSize>,
-    finger: Offset,
     button: Rect,
     area: Rect,
     spacing: HoldSpacing,
     rtl: Boolean,
 ): List<Rect> {
-    val cell = IntSize(sizes.maxOf { it.width }, sizes.maxOf { it.height })
-    val step = (spacing.gap / 2).coerceAtLeast(1f)
-    val furthest = 3 * hypot(cell.width.toFloat(), cell.height.toFloat()) + spacing.finger
-    val covered = button.inflate(spacing.gap)
-    // At a screen edge a tile slides along the edge instead of pushing the whole arc away.
-    fun tile(angle: Float, radius: Float) = Rect(finger + Offset(cos(angle), sin(angle)) * radius, cell).movedInside(area)
-    fun free(tile: Rect) = tile.inside(area) && !tile.overlaps(covered) && tile.distanceTo(finger) >= spacing.finger
-    fun apart(a: Rect, b: Rect) = !a.inflate(spacing.gap / 2).overlaps(b.inflate(spacing.gap / 2))
-    var best: List<Rect>? = null
-    var bestCost = Float.POSITIVE_INFINITY
-    for (turn in 0..180 step 15) for (side in if (turn == 0 || turn == 180) listOf(1) else listOf(-1, 1)) {
-        for (spread in 40..100 step 10) {
-            val angles = sizes.indices.map { (-90 + side * turn + (it - (sizes.size - 1) / 2f) * spread) * PI.toFloat() / 180f }
-            var radius = spacing.finger
-            var tiles: List<Rect>? = null
-            while (radius <= furthest && tiles == null) {
-                val ring = angles.map { tile(it, radius) }
-                if (ring.all(::free) && ring.indices.none { a -> (a + 1..ring.lastIndex).any { b -> !apart(ring[a], ring[b]) } }) tiles = ring
-                else radius += step
-            }
-            val arc = tiles?.toMutableList() ?: continue
-            // Then each tile comes in as far as it can, the middle one first.
-            for (index in arc.indices.sortedBy { abs(it - (sizes.size - 1) / 2f) }) {
-                var near = radius - step
-                while (near >= spacing.finger) {
-                    val closer = tile(angles[index], near)
-                    if (!free(closer) || arc.indices.any { it != index && !apart(closer, arc[it]) }) break
-                    arc[index] = closer
-                    near -= step
-                }
-            }
-            // The reach matters most, but a turned wheel, or one wide enough to put tiles level with
-            // the finger where the hand is, costs too.
-            val wide = ((sizes.size - 1) / 2f * spread - 60f).coerceAtLeast(0f)
-            val reach = arc.map { it.distanceTo(finger) }
-            val cost = reach.average().toFloat() + reach.max() / 2 + (minOf(turn, 45) + wide) * spacing.gap / 12
-            if (cost < bestCost) {
-                best = arc
-                bestCost = cost
-            }
-        }
-    }
-    // A wide button pushes an arc far away. A row along its edge is then the shorter reach.
-    fun reach(tiles: List<Rect>) = tiles.maxOf { it.distanceTo(finger) }
-    val row = listOf(true, false).map { rowRects(sizes.size, cell, finger, button, area, spacing, it) }
-        .filter { tiles -> tiles.all { it.inside(area) && !it.overlaps(button) && it.distanceTo(finger) >= spacing.finger - 0.5f } }
-        .minByOrNull(::reach)
-    val arc = best
-    val tiles = when {
-        arc == null -> row ?: rowRects(sizes.size, cell, finger, button, area, spacing, above = button.top - area.top >= area.bottom - button.bottom)
-        row != null && reach(row) + spacing.gap < reach(arc) -> row
-        else -> arc
-    }
-    // Read in the usual order whichever way the wheel opens.
-    val centres = tiles.map { it.center }
-    val across = centres.maxOf { it.x } - centres.minOf { it.x } >= centres.maxOf { it.y } - centres.minOf { it.y }
-    return tiles.sortedBy { if (!across) it.center.y else if (rtl) -it.center.x else it.center.x }
-}
-
-/** Rows along the button's top or bottom edge, as close to the finger as the area allows. */
-private fun rowRects(count: Int, cell: IntSize, finger: Offset, button: Rect, area: Rect, spacing: HoldSpacing, above: Boolean): List<Rect> {
-    val perRow = ((area.width + spacing.gap) / (cell.width + spacing.gap)).toInt().coerceIn(1, count)
-    val rows = (count + perRow - 1) / perRow
-    val height = rows * (cell.height + spacing.gap) - spacing.gap
-    val width = perRow * (cell.width + spacing.gap) - spacing.gap
-    val clear = if (above) {
-        minOf(button.top - spacing.gap, finger.y - spacing.finger) - height
-    } else {
-        maxOf(button.bottom + spacing.gap, finger.y + spacing.finger)
-    }
-    val top = clear.within(area.top, area.bottom - height)
-    val left = (finger.x - width / 2).within(area.left, area.right - width)
-    return List(count) { index ->
-        val x = left + index % perRow * (cell.width + spacing.gap)
-        val y = top + index / perRow * (cell.height + spacing.gap)
-        Rect(x, y, x + cell.width, y + cell.height)
-    }
+    if (sizes.isEmpty()) return emptyList()
+    val startSide = if (rtl) 1 else -1
+    return sideFan(sizes, button, area, spacing, startSide)
+        ?: sideFan(sizes, button, area, spacing, -startSide)
+        ?: rowBeside(sizes, button, area, spacing, above = true, rtl = rtl)
+        ?: rowBeside(sizes, button, area, spacing, above = false, rtl = rtl)
+        ?: fallbackRows(sizes, button, area, spacing, above = button.top - area.top >= area.bottom - button.bottom, rtl = rtl)
 }
 
 /**
- * Up and towards the reading direction, then down. A choice with no room above or below moves level
- * with the button instead, and beyond the other choice if there is no room beside it either.
+ * Choices stacked top-to-bottom on [side] (-1 left, +1 right) of [button], curving inward around
+ * the button where vertically clear while keeping every choice at least [HoldSpacing.clearance]
+ * away from [button]. Returns null if the fan cannot stay completely inside [area].
  */
-private fun upDownRects(sizes: List<IntSize>, button: Rect, area: Rect, spacing: HoldSpacing, rtl: Boolean): List<Rect> {
+private fun sideFan(
+    sizes: List<IntSize>,
+    button: Rect,
+    area: Rect,
+    spacing: HoldSpacing,
+    side: Int,
+): List<Rect>? {
     val gap = spacing.gap
-    fun at(size: IntSize, top: Float): Rect {
-        val left = (if (rtl) button.center.x - size.width else button.center.x).within(area.left, area.right - size.width)
-        return Rect(left, top, left + size.width, top + size.height)
+    val clearance = spacing.clearance
+    val bow = spacing.bow.coerceIn(0f, clearance)
+    val totalHeight = sizes.sumOf { it.height } + gap * (sizes.size - 1)
+    if (totalHeight > area.height + 0.01f) return null
+    var y = (button.center.y - totalHeight / 2f).within(area.top, area.bottom - totalHeight)
+    val rects = ArrayList<Rect>(sizes.size)
+    for (size in sizes) {
+        val top = y
+        val bottom = top + size.height
+        val dy = maxOf(button.top - bottom, top - button.bottom, 0f)
+        val minDx = if (dy >= clearance) 0f else sqrt((clearance * clearance - dy * dy).coerceAtLeast(0f))
+        val dx = maxOf(minDx, clearance - bow)
+        val left = if (side < 0) button.left - dx - size.width else button.right + dx
+        val rect = Rect(left, top, left + size.width, bottom)
+        if (!rect.inside(area)) return null
+        rects += rect
+        y = bottom + gap
     }
-    fun beside(size: IntSize): Rect? {
-        val top = (button.center.y - size.height / 2f).within(area.top, area.bottom - size.height)
-        val right = Rect(button.right + gap, top, button.right + gap + size.width, top + size.height)
-        val left = Rect(button.left - gap - size.width, top, button.left - gap, top + size.height)
-        return (if (rtl) listOf(left, right) else listOf(right, left)).firstOrNull { it.inside(area) }
-    }
-    val (first, second) = sizes
-    val above = at(first, button.top - gap - first.height).takeIf { it.inside(area) }
-    val below = at(second, button.bottom + gap).takeIf { it.inside(area) }
-    val up = above
-        ?: beside(first)?.let { if (below != null) it.above(below, gap) else it }
-        ?: at(first, button.bottom + gap)
-    val down = when {
-        below == null -> beside(second)?.below(up, gap) ?: at(second, up.top - gap - second.height)
-        below.inflate(gap / 2).overlaps(up.inflate(gap / 2)) -> at(second, up.bottom + gap)
-        else -> below
-    }
-    return listOf(up, down).map { it.movedInside(area) }
+    return rects
 }
 
-private fun Rect(centre: Offset, size: IntSize) = Rect(
-    centre.x - size.width / 2f, centre.y - size.height / 2f, centre.x + size.width / 2f, centre.y + size.height / 2f,
-)
+/** Single row directly above or below [button], clamped horizontally inside [area] in reading order. */
+private fun rowBeside(
+    sizes: List<IntSize>,
+    button: Rect,
+    area: Rect,
+    spacing: HoldSpacing,
+    above: Boolean,
+    rtl: Boolean,
+): List<Rect>? {
+    val gap = spacing.gap
+    val clearance = spacing.clearance
+    val totalWidth = sizes.sumOf { it.width } + gap * (sizes.size - 1)
+    if (totalWidth > area.width + 0.01f) return null
+    val rowHeight = sizes.maxOf { it.height }
+    val rowTop = if (above) button.top - clearance - rowHeight else button.bottom + clearance
+    if (rowTop < area.top - 0.01f || rowTop + rowHeight > area.bottom + 0.01f) return null
+    val startX = (button.center.x - totalWidth / 2f).within(area.left, area.right - totalWidth)
+    val rects = ArrayList<Rect>(sizes.size)
+    var x = if (rtl) startX + totalWidth else startX
+    for (size in sizes) {
+        val left = if (rtl) x - size.width else x
+        val top = if (above) button.top - clearance - size.height else button.bottom + clearance
+        rects += Rect(left, top, left + size.width, top + size.height)
+        x = if (rtl) left - gap else left + size.width + gap
+    }
+    return rects
+}
+
+/** Last-resort wrapped rows when a tiny window cannot fit a side fan or single row cleanly. */
+private fun fallbackRows(
+    sizes: List<IntSize>,
+    button: Rect,
+    area: Rect,
+    spacing: HoldSpacing,
+    above: Boolean,
+    rtl: Boolean,
+): List<Rect> {
+    val gap = spacing.gap
+    val rows = mutableListOf<MutableList<Pair<Int, IntSize>>>()
+    var rowWidth = 0f
+    for ((index, size) in sizes.withIndex()) {
+        val nextWidth = if (rows.isEmpty()) size.width.toFloat() else rowWidth + gap + size.width
+        if (rows.isEmpty() || nextWidth > area.width + 0.01f) {
+            rows += mutableListOf(index to size)
+            rowWidth = size.width.toFloat()
+        } else {
+            rows.last() += index to size
+            rowWidth = nextWidth
+        }
+    }
+    val rowHeights = rows.map { row -> row.maxOf { it.second.height } }
+    val totalHeight = rowHeights.sum() + gap * (rows.size - 1)
+    val desiredTop = if (above) button.top - spacing.clearance - totalHeight else button.bottom + spacing.clearance
+    var y = desiredTop.within(area.top, area.bottom - totalHeight)
+    val result = arrayOfNulls<Rect>(sizes.size)
+    rows.forEachIndexed { rowIndex, row ->
+        val width = row.sumOf { it.second.width } + gap * (row.size - 1)
+        val startX = (button.center.x - width / 2f).within(area.left, area.right - width)
+        var x = if (rtl) startX + width else startX
+        for ((index, size) in row) {
+            val left = if (rtl) x - size.width else x
+            result[index] = Rect(left, y, left + size.width, y + size.height).movedInside(area)
+            x = if (rtl) left - gap else left + size.width + gap
+        }
+        y += rowHeights[rowIndex] + gap
+    }
+    return result.map { requireNotNull(it) }
+}
 
 private fun Float.within(low: Float, high: Float) = coerceIn(low, maxOf(low, high))
 
 private fun Rect.inside(area: Rect) =
-    left >= area.left && top >= area.top && right <= area.right && bottom <= area.bottom
-
-private fun Rect.above(other: Rect, gap: Float) = translate(0f, minOf(0f, other.top - gap - bottom))
-private fun Rect.below(other: Rect, gap: Float) = translate(0f, maxOf(0f, other.bottom + gap - top))
+    left >= area.left - 0.01f && top >= area.top - 0.01f && right <= area.right + 0.01f && bottom <= area.bottom + 0.01f
 
 private fun Rect.movedInside(area: Rect) = translate(
     left.within(area.left, area.right - width) - left, top.within(area.top, area.bottom - height) - top,
@@ -181,6 +156,11 @@ private fun Rect.movedInside(area: Rect) = translate(
 /** The shortest distance from [point] to this rectangle; 0 inside it. */
 internal fun Rect.distanceTo(point: Offset): Float = hypot(
     maxOf(left - point.x, point.x - right, 0f), maxOf(top - point.y, point.y - bottom, 0f),
+)
+
+/** The shortest Euclidean distance between two rectangles; 0 when touching or overlapping. */
+internal fun Rect.distanceTo(other: Rect): Float = hypot(
+    maxOf(left - other.right, other.left - right, 0f), maxOf(top - other.bottom, other.top - bottom, 0f),
 )
 
 /**

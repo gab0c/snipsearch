@@ -85,6 +85,10 @@ class AboutActivity : ComponentActivity() {
                             onClick = { startActivity(LicenseActivity.intent(this@AboutActivity, license)) },
                         )
                     }
+                    SettingsRow(
+                        stringResource(R.string.about_trademarks),
+                        stringResource(R.string.about_trademarks_body),
+                    )
                 }
             }
         }

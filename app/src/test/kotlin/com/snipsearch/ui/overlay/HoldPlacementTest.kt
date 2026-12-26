@@ -8,9 +8,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HoldPlacementTest {
-    private val spacing = HoldSpacing(gap = 12f, finger = 40f)
+    private val spacing = HoldSpacing(gap = 8f, clearance = 20f, bow = 14f)
     private val portrait = Rect(8f, 40f, 403f, 850f)
-    private val landscape = Rect(48f, 32f, 850f, 380f)
+    private val narrowPortrait = Rect(8f, 40f, 352f, 760f)
+    private val landscape = Rect(48f, 32f, 850f, 360f)
 
     private fun button(centre: Offset) = Rect(centre - Offset(24f, 24f), centre + Offset(24f, 24f))
 
@@ -22,90 +23,151 @@ class HoldPlacementTest {
     private fun check(rects: List<Rect>, sizes: List<IntSize>, button: Rect, area: Rect, label: String) {
         assertEquals(label, sizes.size, rects.size)
         rects.forEachIndexed { index, rect ->
-            assertTrue("$label: $rect leaves $area", rect.left >= area.left && rect.top >= area.top && rect.right <= area.right + 0.01f && rect.bottom <= area.bottom + 0.01f)
+            assertTrue(
+                "$label: $rect leaves $area",
+                rect.left >= area.left - 0.01f && rect.top >= area.top - 0.01f &&
+                    rect.right <= area.right + 0.01f && rect.bottom <= area.bottom + 0.01f,
+            )
             assertTrue("$label: $rect covers the button", !rect.overlaps(button))
-            assertTrue("$label: too small", rect.width >= 48f && rect.height >= 48f)
+            assertTrue(
+                "$label: $rect too close to button (${rect.distanceTo(button)} < ${spacing.clearance})",
+                rect.distanceTo(button) >= spacing.clearance - 0.02f,
+            )
+            // Nothing under a fingertip resting on the button centre or interior.
+            assertTrue(
+                "$label: under the finger (${rect.distanceTo(button.center)})",
+                rect.distanceTo(button.center) >= spacing.clearance + minOf(button.width, button.height) / 2f - 0.02f,
+            )
             for (other in index + 1..rects.lastIndex) assertTrue("$label: overlap", !rect.overlaps(rects[other]))
         }
     }
 
-    @Test fun wheelStaysOnScreenAndClearOfTheFingerEverywhere() {
-        for (area in listOf(portrait, landscape)) for (count in 2..3) for (rtl in listOf(false, true)) {
-            val sizes = List(count) { IntSize(108, 84) }
-            for (centre in centres(area)) for (press in listOf(Offset.Zero, Offset(-18f, 14f), Offset(18f, -14f))) {
-                val label = "$count at $centre+$press in $area rtl=$rtl"
-                val finger = centre + press
-                val rects = holdChoiceRects(HoldArrangement.WHEEL, sizes, finger, button(centre), area, spacing, rtl)
-                check(rects, sizes, button(centre), area, label)
-                assertTrue("$label: under the finger", rects.all { it.distanceTo(finger) >= spacing.finger - 0.01f })
-                // Near an edge the wheel turns instead of reaching far away. Three wide tiles around a
-                // button right in a corner need the most room.
-                val limit = if (count == 2) 100f else 180f
-                assertTrue("$label: too far ${rects.map { it.distanceTo(finger) }}", rects.all { it.distanceTo(finger) <= limit })
+    @Test fun sameButtonPositionAlwaysProducesTheExactSameSlots() {
+        val sizes = List(3) { IntSize(88, 68) }
+        val b = button(Offset(260f, 420f))
+        val first = holdChoiceRects(sizes, b, portrait, spacing, rtl = false)
+        val second = holdChoiceRects(sizes, b, portrait, spacing, rtl = false)
+        assertEquals(first, second)
+    }
+
+    @Test fun defaultFanOpensOnStartSideInFixedTopToBottomArc() {
+        val sizes = List(3) { IntSize(88, 68) }
+        val b = button(Offset(260f, 420f))
+        val rects = holdChoiceRects(sizes, b, portrait, spacing, rtl = false)
+        check(rects, sizes, b, portrait, "middle LTR fan")
+        // All three sit to the left of the button: up-left, left, down-left.
+        assertTrue(rects.all { it.right <= b.left })
+        assertTrue(rects[0].center.y < b.top)
+        assertEquals(b.center.y, rects[1].center.y, 0.5f)
+        assertTrue(rects[2].center.y > b.bottom)
+        // The middle slot bows farther out than the top and bottom slots on one arc.
+        assertTrue(rects[1].center.x < rects[0].center.x)
+        assertEquals(rects[0].center.x, rects[2].center.x, 0.5f)
+    }
+
+    @Test fun fanMirrorsToOtherSideAtEdgeAndInRtl() {
+        val sizes = List(3) { IntSize(88, 68) }
+        // Near the left edge in LTR -> mirrors to the right side in the same top-to-bottom order.
+        val leftButton = button(Offset(portrait.left + 24f, 420f))
+        val mirrored = holdChoiceRects(sizes, leftButton, portrait, spacing, rtl = false)
+        check(mirrored, sizes, leftButton, portrait, "left edge mirrored")
+        assertTrue(mirrored.all { it.left >= leftButton.right })
+        assertTrue(mirrored[0].center.y < mirrored[1].center.y && mirrored[1].center.y < mirrored[2].center.y)
+        assertTrue(mirrored[1].center.x > mirrored[0].center.x)
+        assertEquals(mirrored[0].center.x, mirrored[2].center.x, 0.5f)
+
+        // In RTL the start side is right, and near the right edge it mirrors to left.
+        val midButton = button(Offset(200f, 420f))
+        val rtlStart = holdChoiceRects(sizes, midButton, portrait, spacing, rtl = true)
+        check(rtlStart, sizes, midButton, portrait, "RTL start side")
+        assertTrue(rtlStart.all { it.left >= midButton.right })
+        val rightButton = button(Offset(portrait.right - 24f, 420f))
+        val rtlMirrored = holdChoiceRects(sizes, rightButton, portrait, spacing, rtl = true)
+        check(rtlMirrored, sizes, rightButton, portrait, "RTL right edge mirrored")
+        assertTrue(rtlMirrored.all { it.right <= rightButton.left })
+    }
+
+    @Test fun everySlotStaysOnScreenAndClearAtEdgesCornersLandscapeAndLargeFont() {
+        val configs = listOf(
+            "portrait normal" to (portrait to IntSize(92, 70)),
+            "narrow portrait large display" to (narrowPortrait to IntSize(102, 76)),
+            "portrait large font" to (portrait to IntSize(108, 96)),
+            "landscape normal" to (landscape to IntSize(96, 72)),
+            "landscape large font" to (landscape to IntSize(108, 108)),
+        )
+        for ((name, pair) in configs) {
+            val (area, tile) = pair
+            for (count in 1..3) for (rtl in listOf(false, true)) {
+                val sizes = List(count) { tile }
+                for (centre in centres(area)) {
+                    val b = button(centre)
+                    val rects = holdChoiceRects(sizes, b, area, spacing, rtl)
+                    check(rects, sizes, b, area, "$name count=$count at $centre rtl=$rtl")
+                }
             }
         }
     }
 
-    @Test fun wheelOpensUpwardAndReadsInOrder() {
-        val centre = Offset(200f, 500f)
-        val sizes = List(3) { IntSize(90, 80) }
-        val rects = holdChoiceRects(HoldArrangement.WHEEL, sizes, centre, button(centre), portrait, spacing, rtl = false)
-        assertTrue(rects.all { it.center.y < centre.y })
-        assertEquals(rects.map { it.center.x }.sorted(), rects.map { it.center.x })
-        val mirrored = holdChoiceRects(HoldArrangement.WHEEL, sizes, centre, button(centre), portrait, spacing, rtl = true)
-        assertEquals(rects.map { it.center.x }.reversed(), mirrored.map { it.center.x })
+    @Test fun fallsBackToRowAboveThenRowBelowWhenNeitherSideFanFits() {
+        // Short landscape window with tall large-font tiles: 3 * 108 + 16 = 340 > 328 height, so side fans can't fit.
+        val sizes = List(3) { IntSize(104, 108) }
+        val bottomButton = button(Offset(420f, landscape.bottom - 24f))
+        val above = holdChoiceRects(sizes, bottomButton, landscape, spacing, rtl = false)
+        check(above, sizes, bottomButton, landscape, "row above")
+        assertTrue(above.all { it.bottom <= bottomButton.top - spacing.clearance + 0.01f })
+        assertEquals(above.map { it.center.x }.sorted(), above.map { it.center.x })
+
+        val topButton = button(Offset(420f, landscape.top + 24f))
+        val below = holdChoiceRects(sizes, topButton, landscape, spacing, rtl = false)
+        check(below, sizes, topButton, landscape, "row below")
+        assertTrue(below.all { it.top >= topButton.bottom + spacing.clearance - 0.01f })
+        assertEquals(below.map { it.center.x }.sorted(), below.map { it.center.x })
+
+        // RTL row reads right to left.
+        val rtlAbove = holdChoiceRects(sizes, bottomButton, landscape, spacing, rtl = true)
+        assertEquals(above.map { it.center.x }.reversed(), rtlAbove.map { it.center.x })
     }
 
-    @Test fun aWideButtonInACornerGetsARowUnderTheFinger() {
-        val wide = Rect(260f, 52f, 395f, 100f)
-        for (x in listOf(275f, 330f, 380f)) {
-            val finger = Offset(x, 76f)
-            val sizes = List(2) { IntSize(118, 76) }
-            val rects = holdChoiceRects(HoldArrangement.WHEEL, sizes, finger, wide, portrait, spacing, false)
-            check(rects, sizes, wide, portrait, "$x")
-            assertTrue("$x: ${rects.map { it.distanceTo(finger) }}", rects.all { it.distanceTo(finger) <= 125f })
+    @Test fun translateButtonInTopRightCornerFansToStartSide() {
+        val translate = Rect(portrait.right - 132f, portrait.top + 4f, portrait.right - 8f, portrait.top + 52f)
+        for (count in 1..2) {
+            val sizes = List(count) { IntSize(104, 72) }
+            val rects = holdChoiceRects(sizes, translate, portrait, spacing, rtl = false)
+            check(rects, sizes, translate, portrait, "translate count=$count")
+            assertTrue(rects.all { it.right <= translate.left + 0.01f })
         }
     }
 
-    @Test fun aWindowTooSmallForAWheelStillShowsEveryChoice() {
-        val area = Rect(0f, 0f, 260f, 200f)
-        val sizes = List(3) { IntSize(80, 70) }
-        val rects = holdChoiceRects(HoldArrangement.WHEEL, sizes, Offset(130f, 170f), button(Offset(130f, 170f)), area, spacing, false)
-        assertTrue(rects.all { it.left >= 0f && it.top >= 0f && it.right <= 260f && it.bottom <= 200f })
+    @Test fun aWindowTooSmallStillShowsEveryChoiceDistinctlyOnScreen() {
+        val area = Rect(0f, 0f, 220f, 180f)
+        val sizes = List(3) { IntSize(90, 70) }
+        val rects = holdChoiceRects(sizes, button(Offset(110f, 150f)), area, spacing, rtl = false)
+        assertTrue(rects.all { it.left >= 0f && it.top >= 0f && it.right <= 220f && it.bottom <= 180f })
         assertEquals(3, rects.distinct().size)
     }
 
-    @Test fun copyChoicesGoUpAndDownAndMoveAtTheEdges() {
-        val sizes = listOf(IntSize(190, 52), IntSize(210, 52))
-        for (area in listOf(portrait, landscape)) for (rtl in listOf(false, true)) for (centre in centres(area)) {
-            val rects = holdChoiceRects(HoldArrangement.UP_DOWN, sizes, centre, button(centre), area, spacing, rtl)
-            check(rects, sizes, button(centre), area, "$centre in $area rtl=$rtl")
-            assertTrue("$centre in $area: paragraph stays above line breaks", rects[0].top < rects[1].top || centre.y > area.bottom - 90f)
-        }
-        val centre = Offset(120f, 400f)
-        val (up, down) = holdChoiceRects(HoldArrangement.UP_DOWN, sizes, centre, button(centre), portrait, spacing, false)
-        assertTrue(up.bottom < centre.y - 24f && up.center.x > centre.x)
-        assertTrue(down.top > centre.y + 24f && down.center.x > centre.x)
-        val (mirrored, _) = holdChoiceRects(HoldArrangement.UP_DOWN, sizes, Offset(300f, 400f), button(Offset(300f, 400f)), portrait, spacing, true)
-        assertTrue(mirrored.center.x < 300f)
-    }
-
     @Test fun aShortDragPicksTheNearestChoiceAndReleasingElsewhereCancels() {
-        val centre = Offset(200f, 500f)
-        val button = button(centre)
-        val rects = holdChoiceRects(HoldArrangement.WHEEL, List(3) { IntSize(90, 80) }, centre, button, portrait, spacing, false)
-        assertEquals("on the button", -1, heldChoiceAt(centre + Offset(10f, -10f), button, rects, 28f))
-        assertEquals("just above it", 1, heldChoiceAt(centre - Offset(0f, 34f), button, rects, 28f))
-        for (index in rects.indices) assertEquals(index, heldChoiceAt(rects[index].center, button, rects, 28f))
-        assertEquals("below", -1, heldChoiceAt(centre + Offset(0f, 120f), button, rects, 28f))
-        assertEquals("far above", -1, heldChoiceAt(Offset(200f, 250f), button, rects, 28f))
+        val centre = Offset(260f, 420f)
+        val b = button(centre)
+        val rects = holdChoiceRects(List(3) { IntSize(88, 68) }, b, portrait, spacing, rtl = false)
+        assertEquals("on the button", -1, heldChoiceAt(centre + Offset(10f, -10f), b, rects, 24f))
+        assertEquals("just left of button", 1, heldChoiceAt(Offset(b.left - 12f, b.center.y), b, rects, 24f))
+        for (index in rects.indices) assertEquals(index, heldChoiceAt(rects[index].center, b, rects, 24f))
+        assertEquals("far right", -1, heldChoiceAt(centre + Offset(140f, 0f), b, rects, 24f))
+        assertEquals("far above", -1, heldChoiceAt(Offset(260f, 120f), b, rects, 24f))
     }
 
-    @Test fun arrowKeysMoveBetweenNeighbours() {
-        val rects = listOf(Rect(0f, 40f, 80f, 100f), Rect(100f, 0f, 180f, 60f), Rect(200f, 40f, 280f, 100f))
-        assertEquals(1, choiceTowards(rects, 0, 1, 0))
-        assertEquals(2, choiceTowards(rects, 1, 1, 0))
-        assertEquals(2, choiceTowards(rects, 2, 1, 0))
-        assertEquals(1, choiceTowards(rects, 2, -1, 0))
+    @Test fun arrowKeysMoveThroughVerticalFanAndHorizontalRow() {
+        val fan = holdChoiceRects(List(3) { IntSize(88, 68) }, button(Offset(260f, 420f)), portrait, spacing, rtl = false)
+        assertEquals(1, choiceTowards(fan, 0, 0, 1))
+        assertEquals(2, choiceTowards(fan, 1, 0, 1))
+        assertEquals(2, choiceTowards(fan, 2, 0, 1))
+        assertEquals(1, choiceTowards(fan, 2, 0, -1))
+        assertEquals(0, choiceTowards(fan, 1, 0, -1))
+
+        val row = listOf(Rect(0f, 0f, 80f, 60f), Rect(90f, 0f, 170f, 60f), Rect(180f, 0f, 260f, 60f))
+        assertEquals(1, choiceTowards(row, 0, 1, 0))
+        assertEquals(2, choiceTowards(row, 1, 1, 0))
+        assertEquals(1, choiceTowards(row, 2, -1, 0))
     }
 }

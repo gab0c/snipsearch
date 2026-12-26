@@ -41,7 +41,7 @@ internal fun Context.availableActions(entities: List<DetectedEntity>): List<Dete
             EntityKind.PHONE -> DetectedEntity(kind, "5550100").externalIntent()
             EntityKind.ADDRESS -> DetectedEntity(kind, "Main Street").externalIntent()
             EntityKind.DATE_TIME -> DetectedEntity(kind, "2000-01-01").externalIntent()
-            else -> null // Local copy or SnipSearch's own flight search.
+            else -> null // Local copy.
         }
         probe == null || available.getOrPut(probe.scheme.orEmpty()) {
             packageManager.queryIntentActivities(probe, PackageManager.MATCH_DEFAULT_ONLY).any {
@@ -55,14 +55,12 @@ internal fun Context.actOn(
     entity: DetectedEntity,
     onExternalAction: () -> Unit,
     onCopied: (Boolean) -> Unit,
-    onFlight: (String) -> Unit,
 ) {
     when (entity.kind) {
         EntityKind.URL -> {
             val url = EntityAndQrDetector.webUrl(entity.value) ?: return
             if (BrowserLinkLauncher.open(this, Uri.parse(url))) onExternalAction()
         }
-        EntityKind.FLIGHT -> onFlight(entity.value)
         EntityKind.COUPON, EntityKind.TRACKING, EntityKind.QR_CODE, EntityKind.BARCODE -> onCopied(copyText(entity.value))
         else -> {
             val intent = entity.externalIntent() ?: return

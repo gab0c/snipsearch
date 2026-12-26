@@ -65,7 +65,7 @@ internal fun TranslateButton(provider: Int, services: List<TranslateService>, on
                 val name = stringResource(service.name)
                 HoldChoice(
                     name, stringResource(R.string.translate_screen_with, name),
-                    { Icon(painterResource(service.icon), null, Modifier.size(28.dp)) }, service.pick,
+                    { Icon(painterResource(service.icon), null, Modifier.size(24.dp)) }, service.pick,
                 )
             },
         ) {

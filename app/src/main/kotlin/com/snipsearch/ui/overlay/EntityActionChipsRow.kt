@@ -45,7 +45,6 @@ private fun DetectedEntity.label(): String = when (kind) {
     EntityKind.PHONE -> stringResource(R.string.overlay_dial, value)
     EntityKind.ADDRESS -> stringResource(R.string.overlay_map, value)
     EntityKind.DATE_TIME -> stringResource(R.string.overlay_calendar, value)
-    EntityKind.FLIGHT -> stringResource(R.string.overlay_flight, value)
     EntityKind.COUPON -> stringResource(R.string.overlay_copy_coupon, value)
     EntityKind.TRACKING -> stringResource(R.string.overlay_copy_tracking, value)
     EntityKind.QR_CODE, EntityKind.BARCODE -> codeDescription(this)
@@ -62,7 +61,6 @@ internal fun EntityActions(
     entities: List<DetectedEntity>,
     onExternalAction: () -> Unit,
     onCopied: (Boolean) -> Unit,
-    onFlight: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val actions = remember(context, entities) { context.availableActions(entities) }
@@ -73,10 +71,10 @@ internal fun EntityActions(
         label = single?.label() ?: stringResource(R.string.overlay_more_actions, actions.size),
         onClick = {
             if (single == null || single.kind == EntityKind.URL) show = true
-            else context.actOn(single, onExternalAction, onCopied, onFlight)
+            else context.actOn(single, onExternalAction, onCopied)
         },
     ) { ActionIcon(single?.kind) }
-    if (show) ActionList(actions, onExternalAction, onCopied, onFlight) { show = false }
+    if (show) ActionList(actions, onExternalAction, onCopied) { show = false }
 }
 
 @Composable
@@ -84,7 +82,6 @@ internal fun ActionList(
     actions: List<DetectedEntity>,
     onExternalAction: () -> Unit,
     onCopied: (Boolean) -> Unit,
-    onFlight: (String) -> Unit = {},
     dismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -115,7 +112,7 @@ internal fun ActionList(
                                 if (!copyOnly) {
                                     TextButton(onClick = {
                                         dismiss()
-                                        context.actOn(entity, onExternalAction, onCopied, onFlight)
+                                        context.actOn(entity, onExternalAction, onCopied)
                                     }) { Text(stringResource(if (link) R.string.overlay_open_link else R.string.overlay_use_action)) }
                                 }
                             }
@@ -155,14 +152,6 @@ private fun ActionIcon(kind: EntityKind?) {
                     drawLine(color, Offset(12f, 12f), Offset(12f, 19f), 1.8f)
                     drawLine(color, Offset(8.5f, 15.5f), Offset(15.5f, 15.5f), 1.8f)
                 }
-                EntityKind.FLIGHT -> drawPath(Path().apply {
-                    moveTo(12f, 1f); lineTo(13.5f, 3f); lineTo(13.5f, 9f)
-                    lineTo(22f, 14f); lineTo(22f, 16f); lineTo(13.5f, 13f)
-                    lineTo(13.5f, 18f); lineTo(16f, 20f); lineTo(16f, 22f)
-                    lineTo(12f, 21f); lineTo(8f, 22f); lineTo(8f, 20f)
-                    lineTo(10.5f, 18f); lineTo(10.5f, 13f); lineTo(2f, 16f)
-                    lineTo(2f, 14f); lineTo(10.5f, 9f); lineTo(10.5f, 3f); close()
-                }, color)
                 EntityKind.EMAIL -> {
                     drawRoundRect(color, Offset(2f, 4f), Size(20f, 16f),
                         CornerRadius(2f), style = stroke)

@@ -1,5 +1,8 @@
 package com.snipsearch.ui.overlay
 
+import android.animation.ValueAnimator
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.focusable
@@ -11,12 +14,12 @@ import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
@@ -26,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -76,12 +80,11 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.snipsearch.ui.theme.FADE_MILLIS
-import com.snipsearch.ui.theme.rememberEntrance
 import kotlin.math.roundToInt
 
 /** One thing a held button can do instead of its usual action. */
 internal class HoldChoice(
-    /** Shown next to the icon. */
+    /** Shown under the round icon. */
     val name: String,
     /** What a screen reader offers on the button, a whole phrase such as "Search with Startpage". */
     val action: String,
@@ -92,9 +95,7 @@ internal class HoldChoice(
 /** The choices on screen while a button is held, in the layer's coordinates. */
 internal class OpenHold(
     val choices: List<HoldChoice>,
-    val arrangement: HoldArrangement,
     val button: Rect,
-    val finger: Offset,
 ) {
     /** Set when the layer places the choices. */
     var rects: List<Rect> = emptyList()
@@ -117,12 +118,12 @@ internal class HoldChoicesHost {
     /** The layer that draws the choices; choices can't open before it is placed. */
     internal var layer: LayoutCoordinates? = null
 
-    fun show(button: LayoutCoordinates?, finger: Offset, arrangement: HoldArrangement, choices: List<HoldChoice>): OpenHold? {
+    fun show(button: LayoutCoordinates?, choices: List<HoldChoice>): OpenHold? {
         val layer = layer?.takeIf { it.isAttached } ?: return null
         if (button == null || !button.isAttached || choices.isEmpty()) return null
         val topLeft = layer.localPositionOf(button, Offset.Zero)
         val bounds = Rect(topLeft, topLeft + Offset(button.size.width.toFloat(), button.size.height.toFloat()))
-        return OpenHold(choices, arrangement, bounds, topLeft + finger).also { open = it }
+        return OpenHold(choices, bounds).also { open = it }
     }
 
     fun close(hold: OpenHold?) {
@@ -133,9 +134,10 @@ internal class HoldChoicesHost {
 internal val LocalHoldChoices = staticCompositionLocalOf<HoldChoicesHost?> { null }
 
 /**
- * A button that taps as usual. Holding it opens [choices] around the finger. Dragging onto one
- * without lifting highlights it, and lifting picks it. Lifting on the button, or away from every
- * choice, cancels. The choices need a [HoldChoicesLayer] above; without one only the tap works.
+ * A button that taps as usual. Holding it fans [choices] out beside the button in fixed slots.
+ * Dragging onto one without lifting highlights it, and lifting picks it. Lifting on the button, or
+ * away from every choice, cancels. The choices need a [HoldChoicesLayer] above; without one only
+ * the tap works.
  *
  * Each choice is also a custom accessibility action. With a keyboard, holding Enter, or Menu or
  * Shift+F10, opens the choices; the arrow keys move between them, Enter picks and Escape cancels.
@@ -148,7 +150,6 @@ internal fun HoldButton(
     choices: List<HoldChoice>,
     modifier: Modifier = Modifier,
     label: String? = null,
-    arrangement: HoldArrangement = HoldArrangement.WHEEL,
     shape: Shape = CircleShape,
     content: @Composable () -> Unit,
 ) {
@@ -160,7 +161,7 @@ internal fun HoldButton(
     val offered by rememberUpdatedState(choices)
     val keys = remember(host, haptics) {
         HoldKeys({ click() }, haptics, host) {
-            placed[0]?.let { host?.show(it, Offset(it.size.width / 2f, it.size.height / 2f), arrangement, offered) }
+            placed[0]?.let { host?.show(it, offered) }
         }
     }
     DisposableEffect(keys) { onDispose(keys::cancel) }
@@ -181,7 +182,7 @@ internal fun HoldButton(
             .onKeyEvent(keys::onKey)
             .focusable(interactionSource = interactions)
             .indication(interactions, ripple())
-            .pointerInput(host, arrangement) {
+            .pointerInput(host) {
                 val reach = REACH.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown()
@@ -201,7 +202,7 @@ internal fun HoldButton(
                             completed = true
                             click()
                         } else if (released == null) {
-                            hold = host?.show(placed[0], down.position, arrangement, offered)
+                            hold = host?.show(placed[0], offered)
                             val opened = hold ?: return@awaitEachGesture
                             val layers = host ?: return@awaitEachGesture
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -349,18 +350,14 @@ internal fun HoldChoicesLayer(host: HoldChoicesHost, modifier: Modifier = Modifi
             canvas.width - insets.getRight(density, LayoutDirection.Ltr) - margin,
             canvas.height - insets.getBottom(density) - margin,
         )
-        val widest = area.width.roundToInt().coerceAtLeast(0)
-        val wheel = opened?.arrangement == HoldArrangement.WHEEL
-        // Tiles of a wheel share the widest name's width.
-        val width = if (!wheel || measurables.isEmpty()) 0 else {
-            measurables.maxOf { it.maxIntrinsicWidth(Constraints.Infinity) }.coerceAtMost(minOf(widest, TILE_MAX.roundToPx()))
-        }
-        val tiles = measurables.map {
-            it.measure(if (wheel) Constraints.fixedWidth(width) else Constraints(maxWidth = widest))
-        }
+        val gapPx = GAP.toPx()
+        val count = measurables.size.coerceAtLeast(1)
+        val rowFit = ((area.width - gapPx * (count - 1)) / count).roundToInt().coerceAtLeast(ICON_DISC.roundToPx())
+        val maxWidth = minOf(TILE_MAX.roundToPx(), rowFit, area.width.roundToInt().coerceAtLeast(0))
+        val tiles = measurables.map { it.measure(Constraints(maxWidth = maxWidth)) }
         val rects = if (opened == null) emptyList() else holdChoiceRects(
-            opened.arrangement, tiles.map { IntSize(it.width, it.height) }, opened.finger, opened.button, area,
-            HoldSpacing(GAP.toPx(), FINGER.toPx()), layoutDirection == LayoutDirection.Rtl,
+            tiles.map { IntSize(it.width, it.height) }, opened.button, area,
+            HoldSpacing(gapPx, CLEARANCE.toPx(), BOW.toPx()), layoutDirection == LayoutDirection.Rtl,
         )
         opened?.rects = rects
         layout(canvas.width, canvas.height) {
@@ -379,61 +376,75 @@ internal fun HoldChoicesLayer(host: HoldChoicesHost, modifier: Modifier = Modifi
 @Composable
 private fun ChoiceTile(choice: HoldChoice, hold: OpenHold, index: Int) {
     val lit = hold.highlighted == index
-    val wheel = hold.arrangement == HoldArrangement.WHEEL
-    // Compose scales both by the system's animation setting, so with animations off they jump.
-    val growth by animateFloatAsState(if (lit) (if (wheel) WHEEL_GROWTH else PILL_GROWTH) else 1f, tween(FADE_MILLIS), label = "choice")
-    val entrance by rememberEntrance()
+    val animate = ValueAnimator.areAnimatorsEnabled()
+    val entrance = remember(hold, index) { Animatable(if (animate) 0f else 1f) }
+    LaunchedEffect(hold, index) {
+        if (animate) {
+            entrance.animateTo(
+                1f,
+                tween(FAN_DURATION_MILLIS, delayMillis = index * FAN_STAGGER_MILLIS, easing = FastOutSlowInEasing),
+            )
+        }
+    }
+    // Compose scales animations by the system setting, so with animations off this jumps too.
+    val growth by animateFloatAsState(if (lit) FAN_GROWTH else 1f, tween(FADE_MILLIS), label = "choice")
     val colors = MaterialTheme.colorScheme
-    Surface(
+    val surface = if (lit) colors.primary else colors.surfaceContainerHigh
+    val content = if (lit) colors.onPrimary else colors.onSurface
+    Column(
         Modifier.graphicsLayer {
-            alpha = entrance
-            scaleX = growth * (0.85f + 0.15f * entrance)
-            scaleY = scaleX
+            val t = entrance.value
+            val rect = hold.rects.getOrNull(index)
+            if (rect != null && t < 1f) {
+                translationX = (hold.button.center.x - rect.center.x) * (1f - t)
+                translationY = (hold.button.center.y - rect.center.y) * (1f - t)
+            }
+            alpha = t
+            val s = growth * (0.72f + 0.28f * t)
+            scaleX = s
+            scaleY = s
         },
-        shape = if (wheel) RoundedCornerShape(24.dp) else CircleShape,
-        color = if (lit) colors.primary else colors.surfaceContainerHigh,
-        contentColor = if (lit) colors.onPrimary else colors.onSurface,
-        shadowElevation = 8.dp,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        if (wheel) {
-            Column(
-                Modifier.defaultMinSize(76.dp, 72.dp).padding(horizontal = 10.dp, vertical = 10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
-            ) {
-                choice.icon()
-                ChoiceName(choice.name, 2)
-            }
-        } else {
-            Row(
-                Modifier.defaultMinSize(48.dp, 52.dp).padding(start = 16.dp, end = 20.dp, top = 8.dp, bottom = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                choice.icon()
-                ChoiceName(choice.name, 2)
-            }
+        Surface(
+            Modifier.size(ICON_DISC),
+            shape = CircleShape,
+            color = surface,
+            contentColor = content,
+            shadowElevation = 6.dp,
+        ) {
+            Box(contentAlignment = Alignment.Center) { choice.icon() }
+        }
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = surface,
+            contentColor = content,
+            shadowElevation = 4.dp,
+        ) {
+            Text(
+                choice.name,
+                Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                color = LocalContentColor.current,
+                style = MaterialTheme.typography.labelMedium,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
 
-@Composable
-private fun ChoiceName(name: String, lines: Int) = Text(
-    name,
-    color = LocalContentColor.current,
-    style = MaterialTheme.typography.labelLarge,
-    textAlign = TextAlign.Center,
-    maxLines = lines,
-    overflow = TextOverflow.Ellipsis,
-)
-
 /** How far past a choice's edge a finger still picks it: about as far as a fingertip lands from its mark. */
-private val REACH = 8.dp
-private val GAP = 12.dp
-/** Half a wide fingertip, and a little more. */
-private val FINGER = 40.dp
+private val REACH = 12.dp
+private val GAP = 8.dp
+/** Minimum space between the button edge and any choice, keeping choices clear of the fingertip. */
+private val CLEARANCE = 20.dp
+/** How far outer fan slots curve inward around the button when vertically clear of it. */
+private val BOW = 14.dp
 private val MARGIN = 8.dp
-private val TILE_MAX = 148.dp
-private const val WHEEL_GROWTH = 1.14f
-/** Pills are wide, so growing them as much would push them off the screen. */
-private const val PILL_GROWTH = 1.06f
+private val ICON_DISC = 48.dp
+private val TILE_MAX = 108.dp
+private const val FAN_DURATION_MILLIS = 150
+private const val FAN_STAGGER_MILLIS = 25
+private const val FAN_GROWTH = 1.14f

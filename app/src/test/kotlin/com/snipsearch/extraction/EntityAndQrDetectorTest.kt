@@ -47,22 +47,23 @@ class EntityAndQrDetectorTest {
     }
 
     @Test
-    fun identifiersAreNotPhoneNumbersButLabeledContactsStillDial() {
-        val text = "Order #1234567890, Reference number: 123-456-7890, Tracking 4567891234, Ref. 7771234567, " +
-            "Phone: +1 (415) 555-0199, 212-555-0123"
-        assertEquals(listOf("+14155550199", "2125550123"),
-            EntityAndQrDetector.extract(text).filter { it.kind == EntityKind.PHONE }.map { it.value })
+    fun identifiersHashNumbersAndBareLongDigitsAreNotPhoneNumbersButRealNumbersStillDial() {
+        val text = "Order #1234567890, Qrder#1234567890, Qrder #1234567890, #1234567890, #5551234, #415-555-0199, " +
+            "Reference number: 123-456-7890, Tracking 4567891234, Ref. 7771234567, 9876543210, " +
+            "Phone: +1 (415) 555-0199, 212-555-0123, Call 4155550199, Tel: 02079460958, Mobile 07700900123"
+        assertEquals(
+            listOf("+14155550199", "2125550123", "4155550199", "02079460958", "07700900123"),
+            EntityAndQrDetector.extract(text).filter { it.kind == EntityKind.PHONE }.map { it.value },
+        )
     }
 
     @Test
-    fun findsDistinctStreetAddressesFlightsAndValidCalendarDrafts() {
+    fun findsDistinctStreetAddressesAndValidCalendarDraftsWithoutFlightButtons() {
         val text = "Order #1234 is on the way. 2 items are on the way. 3 hr drive. " +
             "123 Main St and 221B Baker Street; AC 123 BA249 ZZ123; 2028-02-29 at 9:30 pm, 2027-02-29, 25:75"
         assertEquals(listOf(
             DetectedEntity(EntityKind.ADDRESS, "123 Main St"),
             DetectedEntity(EntityKind.ADDRESS, "221B Baker Street"),
-            DetectedEntity(EntityKind.FLIGHT, "AC 123"),
-            DetectedEntity(EntityKind.FLIGHT, "BA249"),
             DetectedEntity(EntityKind.DATE_TIME, "2028-02-29 at 9:30 pm"),
         ), EntityAndQrDetector.extract(text))
     }
