@@ -289,6 +289,7 @@ class ScreenTranslationTest {
         val regional = provider(false, fakes, id = "regional", sources = listOf("en", "zh"), targets = listOf("en-US", "en-GB", "zh-CN", "zh-TW"))
         val plain = provider(false, fakes, id = "plain", sources = listOf("en", "zh-CN", "zh-TW"), targets = listOf("en", "zh-CN"))
         val controller = ScreenTranslation(context, scope, listOf(regional, plain)) { true }
+        controller.choose(regional)
         controller.languages("auto", "en-GB")
         controller.choose(plain)
         assertEquals("en", controller.target)
