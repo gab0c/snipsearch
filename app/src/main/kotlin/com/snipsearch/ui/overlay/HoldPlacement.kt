@@ -5,15 +5,14 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.IntSize
 import kotlin.math.abs
 import kotlin.math.hypot
-import kotlin.math.sqrt
 
 /** Distances for placing held-button choices, in pixels. */
 internal class HoldSpacing(
     /** Minimum space between adjacent choices. */
     val gap: Float,
-    /** Minimum space between the button edge and any choice, keeping choices clear of the fingertip. */
+    /** Between the button's edge and a choice level with it, keeping the choice clear of the fingertip. */
     val clearance: Float,
-    /** How far outer slots of a side fan curve inward around the button when vertically clear of it. */
+    /** How much closer to the button a side fan's slots sit once they are [gap] above or below it. */
     val bow: Float,
 )
 
@@ -42,9 +41,8 @@ internal fun holdChoiceRects(
 }
 
 /**
- * Choices stacked top-to-bottom on [side] (-1 left, +1 right) of [button], curving inward around
- * the button where vertically clear while keeping every choice at least [HoldSpacing.clearance]
- * away from [button]. Returns null if the fan cannot stay completely inside [area].
+ * Choices stacked top-to-bottom on [side] (-1 left, +1 right) of [button], bending in around it
+ * above and below. Returns null if the fan cannot stay completely inside [area].
  */
 private fun sideFan(
     sizes: List<IntSize>,
@@ -54,8 +52,6 @@ private fun sideFan(
     side: Int,
 ): List<Rect>? {
     val gap = spacing.gap
-    val clearance = spacing.clearance
-    val bow = spacing.bow.coerceIn(0f, clearance)
     val totalHeight = sizes.sumOf { it.height } + gap * (sizes.size - 1)
     if (totalHeight > area.height + 0.01f) return null
     var y = (button.center.y - totalHeight / 2f).within(area.top, area.bottom - totalHeight)
@@ -64,8 +60,7 @@ private fun sideFan(
         val top = y
         val bottom = top + size.height
         val dy = maxOf(button.top - bottom, top - button.bottom, 0f)
-        val minDx = if (dy >= clearance) 0f else sqrt((clearance * clearance - dy * dy).coerceAtLeast(0f))
-        val dx = maxOf(minDx, clearance - bow)
+        val dx = spacing.clearance - spacing.bow * (dy / gap).coerceAtMost(1f)
         val left = if (side < 0) button.left - dx - size.width else button.right + dx
         val rect = Rect(left, top, left + size.width, bottom)
         if (!rect.inside(area)) return null

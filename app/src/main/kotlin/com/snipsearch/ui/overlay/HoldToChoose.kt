@@ -11,9 +11,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,8 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -73,7 +69,6 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
@@ -84,7 +79,7 @@ import kotlin.math.roundToInt
 
 /** One thing a held button can do instead of its usual action. */
 internal class HoldChoice(
-    /** Shown under the round icon. */
+    /** Shown beside the icon. */
     val name: String,
     /** What a screen reader offers on the button, a whole phrase such as "Search with Startpage". */
     val action: String,
@@ -350,14 +345,11 @@ internal fun HoldChoicesLayer(host: HoldChoicesHost, modifier: Modifier = Modifi
             canvas.width - insets.getRight(density, LayoutDirection.Ltr) - margin,
             canvas.height - insets.getBottom(density) - margin,
         )
-        val gapPx = GAP.toPx()
-        val count = measurables.size.coerceAtLeast(1)
-        val rowFit = ((area.width - gapPx * (count - 1)) / count).roundToInt().coerceAtLeast(ICON_DISC.roundToPx())
-        val maxWidth = minOf(TILE_MAX.roundToPx(), rowFit, area.width.roundToInt().coerceAtLeast(0))
-        val tiles = measurables.map { it.measure(Constraints(maxWidth = maxWidth)) }
+        val widest = minOf(PILL_MAX.roundToPx(), area.width.roundToInt().coerceAtLeast(0))
+        val tiles = measurables.map { it.measure(Constraints(maxWidth = widest)) }
         val rects = if (opened == null) emptyList() else holdChoiceRects(
             tiles.map { IntSize(it.width, it.height) }, opened.button, area,
-            HoldSpacing(gapPx, CLEARANCE.toPx(), BOW.toPx()), layoutDirection == LayoutDirection.Rtl,
+            HoldSpacing(GAP.toPx(), CLEARANCE.toPx(), BOW.toPx()), layoutDirection == LayoutDirection.Rtl,
         )
         opened?.rects = rects
         layout(canvas.width, canvas.height) {
@@ -389,9 +381,7 @@ private fun ChoiceTile(choice: HoldChoice, hold: OpenHold, index: Int) {
     // Compose scales animations by the system setting, so with animations off this jumps too.
     val growth by animateFloatAsState(if (lit) FAN_GROWTH else 1f, tween(FADE_MILLIS), label = "choice")
     val colors = MaterialTheme.colorScheme
-    val surface = if (lit) colors.primary else colors.surfaceContainerHigh
-    val content = if (lit) colors.onPrimary else colors.onSurface
-    Column(
+    Surface(
         Modifier.graphicsLayer {
             val t = entrance.value
             val rect = hold.rects.getOrNull(index)
@@ -404,47 +394,48 @@ private fun ChoiceTile(choice: HoldChoice, hold: OpenHold, index: Int) {
             scaleX = s
             scaleY = s
         },
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        shape = CircleShape,
+        color = if (lit) colors.primary else colors.surfaceContainerHigh,
+        contentColor = if (lit) colors.onPrimary else colors.onSurface,
+        shadowElevation = 6.dp,
     ) {
-        Surface(
-            Modifier.size(ICON_DISC),
-            shape = CircleShape,
-            color = surface,
-            contentColor = content,
-            shadowElevation = 6.dp,
-        ) {
-            Box(contentAlignment = Alignment.Center) { choice.icon() }
-        }
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = surface,
-            contentColor = content,
-            shadowElevation = 4.dp,
-        ) {
-            Text(
-                choice.name,
-                Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                color = LocalContentColor.current,
-                style = MaterialTheme.typography.labelMedium,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+        Layout(
+            content = {
+                Box(Modifier.size(PILL_HEIGHT), contentAlignment = Alignment.Center) { choice.icon() }
+                Text(
+                    choice.name,
+                    Modifier.padding(vertical = 6.dp),
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+        ) { (iconBox, name), constraints ->
+            val icon = iconBox.measure(Constraints())
+            val end = PILL_END.roundToPx()
+            val text = name.measure(Constraints(maxWidth = (constraints.maxWidth - icon.width - end).coerceAtLeast(0)))
+            val height = maxOf(icon.height, text.height)
+            layout(icon.width + text.width + end, height) {
+                // The icon sits at the end nearest the button, so the icons line up along the arc.
+                val iconLast = hold.rects.all { it.right <= hold.button.left }
+                icon.place(if (iconLast) end + text.width else 0, (height - icon.height) / 2)
+                text.place(if (iconLast) end else icon.width, (height - text.height) / 2)
+            }
         }
     }
 }
 
 /** How far past a choice's edge a finger still picks it: about as far as a fingertip lands from its mark. */
 private val REACH = 12.dp
-private val GAP = 8.dp
-/** Minimum space between the button edge and any choice, keeping choices clear of the fingertip. */
+private val GAP = 12.dp
+/** From the button's edge to a choice level with it, so the fingertip covers neither. */
 private val CLEARANCE = 20.dp
-/** How far outer fan slots curve inward around the button when vertically clear of it. */
-private val BOW = 14.dp
+/** How much closer to the button the choices above and below it sit, which bends the fan into an arc. */
+private val BOW = 16.dp
 private val MARGIN = 8.dp
-private val ICON_DISC = 48.dp
-private val TILE_MAX = 108.dp
+private val PILL_HEIGHT = 48.dp
+private val PILL_END = 18.dp
+private val PILL_MAX = 260.dp
 private const val FAN_DURATION_MILLIS = 150
 private const val FAN_STAGGER_MILLIS = 25
-private const val FAN_GROWTH = 1.14f
+private const val FAN_GROWTH = 1.06f

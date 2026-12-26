@@ -6,10 +6,9 @@ import androidx.compose.ui.unit.IntSize
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import kotlin.math.hypot
 
 class HoldPlacementTest {
-    private val spacing = HoldSpacing(gap = 8f, clearance = 20f, bow = 14f)
+    private val spacing = HoldSpacing(gap = 12f, clearance = 20f, bow = 16f)
     private val portrait = Rect(8f, 40f, 403f, 850f)
     private val narrowPortrait = Rect(8f, 40f, 352f, 760f)
     private val landscape = Rect(48f, 32f, 850f, 360f)
@@ -30,10 +29,6 @@ class HoldPlacementTest {
                     rect.right <= area.right + 0.01f && rect.bottom <= area.bottom + 0.01f,
             )
             assertTrue("$label: $rect covers the button", !rect.overlaps(button))
-            assertTrue(
-                "$label: $rect too close to button (${rect.distanceTo(button)} < ${spacing.clearance})",
-                rect.distanceTo(button) >= spacing.clearance - 0.02f,
-            )
             // Nothing under a fingertip resting on the button centre or interior.
             assertTrue(
                 "$label: under the finger (${rect.distanceTo(button.center)})",
@@ -43,12 +38,8 @@ class HoldPlacementTest {
         }
     }
 
-    private fun Rect.distanceTo(other: Rect): Float = hypot(
-        maxOf(left - other.right, other.left - right, 0f), maxOf(top - other.bottom, other.top - bottom, 0f),
-    )
-
     @Test fun defaultFanOpensOnStartSideInFixedTopToBottomArc() {
-        val sizes = List(3) { IntSize(88, 68) }
+        val sizes = List(3) { IntSize(140, 48) }
         val b = button(Offset(260f, 420f))
         val rects = holdChoiceRects(sizes, b, portrait, spacing, rtl = false)
         check(rects, sizes, b, portrait, "middle LTR fan")
@@ -63,7 +54,7 @@ class HoldPlacementTest {
     }
 
     @Test fun fanMirrorsToOtherSideAtEdgeAndInRtl() {
-        val sizes = List(3) { IntSize(88, 68) }
+        val sizes = List(3) { IntSize(140, 48) }
         // Near the left edge in LTR -> mirrors to the right side in the same top-to-bottom order.
         val leftButton = button(Offset(portrait.left + 24f, 420f))
         val mirrored = holdChoiceRects(sizes, leftButton, portrait, spacing, rtl = false)
@@ -86,11 +77,11 @@ class HoldPlacementTest {
 
     @Test fun everySlotStaysOnScreenAndClearAtEdgesCornersLandscapeAndLargeFont() {
         val configs = listOf(
-            "portrait normal" to (portrait to IntSize(92, 70)),
-            "narrow portrait large display" to (narrowPortrait to IntSize(102, 76)),
-            "portrait large font" to (portrait to IntSize(108, 96)),
-            "landscape normal" to (landscape to IntSize(96, 72)),
-            "landscape large font" to (landscape to IntSize(108, 108)),
+            "portrait normal" to (portrait to IntSize(140, 48)),
+            "narrow portrait large display" to (narrowPortrait to IntSize(168, 52)),
+            "portrait large font" to (portrait to IntSize(230, 68)),
+            "landscape normal" to (landscape to IntSize(140, 48)),
+            "landscape large font" to (landscape to IntSize(200, 72)),
         )
         for ((name, pair) in configs) {
             val (area, tile) = pair
@@ -106,7 +97,7 @@ class HoldPlacementTest {
     }
 
     @Test fun fallsBackToRowAboveThenRowBelowWhenNeitherSideFanFits() {
-        // Short landscape window with tall large-font tiles: 3 * 108 + 16 = 340 > 328 height, so side fans can't fit.
+        // Short landscape window with tall large-font tiles: 3 * 108 + 24 = 348 > 328 height, so side fans can't fit.
         val sizes = List(3) { IntSize(104, 108) }
         val bottomButton = button(Offset(420f, landscape.bottom - 24f))
         val above = holdChoiceRects(sizes, bottomButton, landscape, spacing, rtl = false)
@@ -128,7 +119,7 @@ class HoldPlacementTest {
     @Test fun translateButtonInTopRightCornerFansToStartSide() {
         val translate = Rect(portrait.right - 132f, portrait.top + 4f, portrait.right - 8f, portrait.top + 52f)
         for (count in 1..2) {
-            val sizes = List(count) { IntSize(104, 72) }
+            val sizes = List(count) { IntSize(170, 48) }
             val rects = holdChoiceRects(sizes, translate, portrait, spacing, rtl = false)
             check(rects, sizes, translate, portrait, "translate count=$count")
             assertTrue(rects.all { it.right <= translate.left + 0.01f })
@@ -146,7 +137,7 @@ class HoldPlacementTest {
     @Test fun aShortDragPicksTheNearestChoiceAndReleasingElsewhereCancels() {
         val centre = Offset(260f, 420f)
         val b = button(centre)
-        val rects = holdChoiceRects(List(3) { IntSize(88, 68) }, b, portrait, spacing, rtl = false)
+        val rects = holdChoiceRects(List(3) { IntSize(140, 48) }, b, portrait, spacing, rtl = false)
         assertEquals("on the button", -1, heldChoiceAt(centre + Offset(10f, -10f), b, rects, 24f))
         assertEquals("just left of button", 1, heldChoiceAt(Offset(b.left - 12f, b.center.y), b, rects, 24f))
         for (index in rects.indices) assertEquals(index, heldChoiceAt(rects[index].center, b, rects, 24f))
@@ -155,7 +146,7 @@ class HoldPlacementTest {
     }
 
     @Test fun arrowKeysMoveThroughVerticalFanAndHorizontalRow() {
-        val fan = holdChoiceRects(List(3) { IntSize(88, 68) }, button(Offset(260f, 420f)), portrait, spacing, rtl = false)
+        val fan = holdChoiceRects(List(3) { IntSize(140, 48) }, button(Offset(260f, 420f)), portrait, spacing, rtl = false)
         assertEquals(1, choiceTowards(fan, 0, 0, 1))
         assertEquals(2, choiceTowards(fan, 1, 0, 1))
         assertEquals(2, choiceTowards(fan, 2, 0, 1))
