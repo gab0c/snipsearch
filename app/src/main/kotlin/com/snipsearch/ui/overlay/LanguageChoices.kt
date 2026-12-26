@@ -45,7 +45,7 @@ internal fun offeredTag(tag: String, options: List<String>): String? =
         ?: tag.substringBefore('-').takeIf { it in options }
 
 /** Simplified and Traditional Chinese count as two languages. */
-internal fun sameLanguage(a: String, b: String) =
+private fun sameLanguage(a: String, b: String) =
     a == b || (a.substringBefore('-') == b.substringBefore('-') && !a.startsWith("zh"))
 
 /** A language's name split at its qualifier, as in "Chinese" and "Simplified", so each fits on a line of its own. */

@@ -99,12 +99,17 @@ internal class ScreenTranslation(
         if (next === provider || next !in providers) return
         reset()
         provider = next
-        if (source != "auto") source = offeredTag(source, next.sources) ?: "auto"
-        // A service without regions, such as plain English, must not undo a British one picked for another.
-        val pick = if (target in next.targets) target else picked(source = false).firstOrNull { it in next.targets && sameLanguage(it, target) }
-        target = pick ?: next.target(target)
+        if (source != "auto") source = pickedForm(source, true, next.sources) ?: offeredTag(source, next.sources) ?: "auto"
+        target = pickedForm(target, false, next.targets) ?: next.target(target)
         if (!blocks.isNullOrEmpty() && (!next.remote || store.confirmed(next.id))) submit()
     }
+
+    /**
+     * The form of [tag] the user last picked by hand, when [options] has it. A service that knows only plain English
+     * or plain Chinese in between must not undo British English or Traditional Chinese.
+     */
+    private fun pickedForm(tag: String, source: Boolean, options: List<String>): String? =
+        picked(source).firstOrNull { it in options && offeredTag(it, listOf(tag)) != null }
 
     /** Languages picked by hand on earlier screens too, the latest first. */
     fun picked(source: Boolean) = store.picked(source)

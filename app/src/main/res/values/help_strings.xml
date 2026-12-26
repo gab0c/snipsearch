@@ -8,7 +8,7 @@
     <string name="practice_open_first">Set SnipSearch as your digital assistant first.</string>
     <string name="practice_text">The lighthouse at Cape Rosewood was lit for the first time in 1874. Its lamp could be seen from ships twenty miles away.</string>
     <string name="practice_step_tap">Tap a word, or drag across a line.</string>
-    <string name="practice_step_copy">Tap Copy. Hold it to keep or remove line breaks.</string>
+    <string name="practice_step_copy">Tap Copy. Hold it to join wrapped lines or keep them.</string>
     <string name="practice_step_search">Hold Search to pick another search engine.</string>
     <string name="practice_step_picture">Circle the lighthouse.</string>
     <string name="practice_step_code">Hold the link to copy it.</string>
@@ -23,7 +23,7 @@
     <string name="help_select_title">Select text</string>
     <string name="help_select_body">Tap a word or drag across text. Drag the ends to adjust. Tap outside to clear.</string>
     <string name="help_copy_title">Copy</string>
-    <string name="help_copy_body">Tap Copy. Hold it to keep or remove line breaks.</string>
+    <string name="help_copy_body">Tap Copy. Hold it to join wrapped lines or keep them.</string>
     <string name="help_search_title">Search</string>
     <string name="help_search_body">Tap Search for your default search engine. Hold and slide to use another one once.</string>
     <string name="help_image_title">Search an image</string>
@@ -38,9 +38,9 @@
     <string name="help_sent_nothing_title">Nothing on its own</string>
     <string name="help_sent_nothing_body">Opening, selecting, copying, and reading codes stay on your phone.</string>
     <string name="help_sent_text_title">Text search</string>
-    <string name="help_sent_text_body">Selected text goes to your search engine only when you tap Search.</string>
+    <string name="help_sent_text_body">Selected text goes to your search engine only when you search.</string>
     <string name="help_sent_image_title">Image search</string>
-    <string name="help_sent_image_body">Only the selected area goes to your search engine when you tap Search.</string>
+    <string name="help_sent_image_body">Only the selected area goes to your search engine, and only when you search.</string>
     <string name="help_sent_google_title">Google Translate</string>
     <string name="help_sent_google_body">Screen text goes to Google when you translate. SnipSearch asks the first time. After that, translating, switching to Google, or changing languages sends text right away. The image stays on your phone.</string>
     <string name="help_sent_deepl_title" translatable="false">DeepL</string>

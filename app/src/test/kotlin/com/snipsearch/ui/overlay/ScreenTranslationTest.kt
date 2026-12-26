@@ -286,8 +286,8 @@ class ScreenTranslationTest {
 
     @Test fun switchingServicesKeepsAPickedRegionAndChineseSource() {
         val fakes = mutableListOf<Fake>()
-        val regional = provider(false, fakes, id = "regional", sources = listOf("en", "zh"), targets = listOf("en-US", "en-GB", "zh-CN", "zh-TW"))
-        val plain = provider(false, fakes, id = "plain", sources = listOf("en", "zh-CN", "zh-TW"), targets = listOf("en", "zh-CN"))
+        val regional = provider(false, fakes, id = "regional", sources = listOf("en", "zh"), targets = listOf("en-US", "en-GB", "fr", "fr-CA", "zh-CN", "zh-TW"))
+        val plain = provider(false, fakes, id = "plain", sources = listOf("en", "zh-CN", "zh-TW"), targets = listOf("en", "fr", "zh-CN"))
         val controller = ScreenTranslation(context, scope, listOf(regional, plain)) { true }
         controller.choose(regional)
         controller.languages("auto", "en-GB")
@@ -296,6 +296,15 @@ class ScreenTranslationTest {
         controller.languages("zh-TW", "en")
         controller.choose(regional)
         assertEquals("zh" to "en-GB", controller.source to controller.target)
+        controller.choose(plain)
+        assertEquals("zh-TW" to "en", controller.source to controller.target)
+        // Also when the region's service knows the plain form too.
+        controller.choose(regional)
+        controller.languages("en", "fr-CA")
+        controller.choose(plain)
+        assertEquals("fr", controller.target)
+        controller.choose(regional)
+        assertEquals("fr-CA", controller.target)
         // The other Chinese is another language, not a region.
         controller.languages("en", "zh-TW")
         controller.languages("en", "zh-CN")

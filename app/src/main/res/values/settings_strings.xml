@@ -5,11 +5,11 @@
     <string name="settings_assistant_button">Choose digital assistant</string>
     <string name="settings_assistant_unavailable">Open system Settings to choose your digital assistant</string>
     <string name="settings_text_provider">Text search</string>
-    <string name="settings_text_scope">Sends only selected text to this search engine when you tap Search. Results open here, or in your browser without network access.</string>
+    <string name="settings_text_scope">Sends only the selected text to this search engine when you search. Results open here, or in your browser if SnipSearch has no network access.</string>
     <string name="settings_visual_provider">Image search</string>
     <string name="settings_visual_scope">Not available in this version.</string>
     <string name="settings_query_rejected">Can’t search this selection. Try selecting something else.</string>
-    <string name="settings_visual_scope_active">Sends only the selected area to this search engine when you tap Search. Needs network access.</string>
+    <string name="settings_visual_scope_active">Sends only the selected area to this search engine when you search. Needs network access.</string>
     <string name="setup_title">Set up SnipSearch</string>
     <string name="setup_bullet" translatable="false">•</string>
     <string name="setup_role_title">Make SnipSearch your digital assistant</string>

@@ -19,7 +19,7 @@
 ## What it does
 
 - **Select and search any text.** Drag across words to search or copy them, even in images or in apps that block selection. Addresses open in a maps app, dates draft a calendar event, and phone numbers, emails, coupons, and tracking codes get their own buttons. Tap **…** when several actions match.
-- **Hold a button for more.** Hold **Search** to pick another search engine once, **Copy** to keep or remove line breaks, **Translate** to switch services, or a language to pick a likely one.
+- **Hold a button for more.** Hold **Search** to pick another search engine once, **Copy** to join wrapped lines or keep them, **Translate** to switch services, or a language to pick a likely one.
 - **[Translate in place](#translate-a-screen).** Read translations right over the original text. Translate offline on your phone with Mozilla's Firefox Translations models, or online with Google Translate or DeepL.
 - **Search or copy images.** Circle anything to crop it, then search with Google Lens, Bing Visual Search, or Yandex, or copy it to paste elsewhere.
 - **Read QR codes and barcodes.** Codes are decoded on your phone. Tap a link to open it, or hold it to copy. Tap other codes to copy them. Wi-Fi codes show only the network name. Crowded codes group into a numbered list.
@@ -60,12 +60,12 @@ flowchart LR
 
 ## Translate a screen
 
-Open SnipSearch and tap the translate button, or hold it to switch services. SnipSearch remembers the service you used last and translates into your phone's language. **Detect** finds the languages on the screen: **French +1** means French and one more.
+Open SnipSearch and tap the translate button, or hold it to switch services. It starts by translating into your phone's language, then remembers the service and target you used last. **Detect** finds the languages on the screen: **French +1** means French and one more.
 
 - **Change languages.** Tap a language to search the full list, or hold it for up to three likely choices. You can change languages even while a translation is loading.
 - **Use translated text.** Select translated words to search or copy them. Drag the language bar out of the way, or tap away from text to move it to the other end. Tap the back arrow to show the original screen.
 
-**On device.** Tap **Download** in the language bar the first time you translate a language, or manage downloads in Settings under **On-device translation**. SnipSearch supports 36 languages (43–106 MB each) using Mozilla's Firefox Translations models. Once downloaded, translation works offline and screen text never leaves your phone. **Detect** translates each section on its own; text already in the target language or in an undownloaded language stays unchanged. Translating between two non-English languages goes through English, so download both.
+**On device.** Tap **Download** in the language bar the first time you translate a language. If there's only a word or two of it, the button may not show: pick that language as the source yourself. You can also manage downloads in Settings under **On-device translation**. SnipSearch supports 36 languages (43–106 MB each) using Mozilla's Firefox Translations models. Once downloaded, translation works offline and screen text never leaves your phone. **Detect** translates each section on its own; text already in the target language or in an undownloaded language stays unchanged. Translating between two non-English languages goes through English, so download both.
 
 To try it, open SnipSearch over [Japanese Wikipedia's Mount Fuji article](https://ja.wikipedia.org/wiki/富士山) and translate with **On device**.
 
