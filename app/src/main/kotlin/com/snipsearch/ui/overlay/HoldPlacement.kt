@@ -41,6 +41,19 @@ internal fun holdChoiceRects(
 }
 
 /**
+ * How wide a choice may be. Any width works while a stack of [count] choices up to [height] tall fits
+ * above or below [button]. In a shorter window they must fit beside it or in one row, or one would end
+ * up under the finger.
+ */
+internal fun widestHoldChoice(count: Int, height: Float, button: Rect, area: Rect, spacing: HoldSpacing): Float {
+    val stack = count * height + spacing.gap * (count - 1) + spacing.clearance
+    if (maxOf(button.top - area.top, area.bottom - button.bottom) >= stack) return maxOf(area.width, 0f)
+    val beside = maxOf(button.left - area.left, area.right - button.right) - spacing.clearance
+    val row = (area.width - spacing.gap * (count - 1)) / count.coerceAtLeast(1)
+    return maxOf(beside, row, 0f)
+}
+
+/**
  * Choices stacked top-to-bottom on [side] (-1 left, +1 right) of [button], bending in around it
  * above and below. Returns null if the fan cannot stay completely inside [area].
  */

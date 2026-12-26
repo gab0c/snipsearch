@@ -116,6 +116,18 @@ class HoldPlacementTest {
         assertEquals(above.map { it.center.x }.reversed(), rtlAbove.map { it.center.x })
     }
 
+    @Test fun wideChoicesNarrowInAShortWindowInsteadOfCoveringTheFinger() {
+        val short = Rect(0f, 0f, 344f, 320f)
+        for (centre in listOf(short.center, Offset(172f, 110f), Offset(172f, 210f))) for (count in 1..3) {
+            val b = button(centre)
+            val width = widestHoldChoice(count, 72f, b, short, spacing).coerceAtMost(200f).toInt()
+            val sizes = List(count) { IntSize(width, 72) }
+            check(holdChoiceRects(sizes, b, short, spacing, rtl = false), sizes, b, short, "short window count=$count at $centre")
+        }
+        // A tall window keeps full names and stacks them away from the finger.
+        assertEquals(portrait.width, widestHoldChoice(3, 72f, button(portrait.center), portrait, spacing), 0.01f)
+    }
+
     @Test fun translateButtonInTopRightCornerFansToStartSide() {
         val translate = Rect(portrait.right - 132f, portrait.top + 4f, portrait.right - 8f, portrait.top + 52f)
         for (count in 1..2) {

@@ -93,7 +93,7 @@ internal class OpenHold(
     val button: Rect,
 ) {
     /** Set when the layer places the choices. */
-    var rects: List<Rect> = emptyList()
+    var rects by mutableStateOf(emptyList<Rect>())
     var highlighted by mutableIntStateOf(-1)
 
     /** Highlights the choice at [point]. Returns true when a different choice lights up. */
@@ -345,11 +345,14 @@ internal fun HoldChoicesLayer(host: HoldChoicesHost, modifier: Modifier = Modifi
             canvas.width - insets.getRight(density, LayoutDirection.Ltr) - margin,
             canvas.height - insets.getBottom(density) - margin,
         )
-        val widest = minOf(PILL_MAX.roundToPx(), area.width.roundToInt().coerceAtLeast(0))
-        val tiles = measurables.map { it.measure(Constraints(maxWidth = widest)) }
+        val spacing = HoldSpacing(GAP.toPx(), CLEARANCE.toPx(), BOW.toPx())
+        val widest = if (opened == null) 0f else {
+            minOf(PILL_MAX.toPx(), widestHoldChoice(measurables.size, PILL_TALLEST.toPx(), opened.button, area, spacing))
+        }
+        val tiles = measurables.map { it.measure(Constraints(maxWidth = widest.toInt())) }
         val rects = if (opened == null) emptyList() else holdChoiceRects(
             tiles.map { IntSize(it.width, it.height) }, opened.button, area,
-            HoldSpacing(GAP.toPx(), CLEARANCE.toPx(), BOW.toPx()), layoutDirection == LayoutDirection.Rtl,
+            spacing, layoutDirection == LayoutDirection.Rtl,
         )
         opened?.rects = rects
         layout(canvas.width, canvas.height) {
@@ -416,7 +419,7 @@ private fun ChoiceTile(choice: HoldChoice, hold: OpenHold, index: Int) {
             val text = name.measure(Constraints(maxWidth = (constraints.maxWidth - icon.width - end).coerceAtLeast(0)))
             val height = maxOf(icon.height, text.height)
             layout(icon.width + text.width + end, height) {
-                // The icon sits at the end nearest the button, so the icons line up along the arc.
+                // Left of the button the icons come last, so they line up along the arc. Rows read as usual.
                 val iconLast = hold.rects.all { it.right <= hold.button.left }
                 icon.place(if (iconLast) end + text.width else 0, (height - icon.height) / 2)
                 text.place(if (iconLast) end else icon.width, (height - text.height) / 2)
@@ -434,6 +437,8 @@ private val CLEARANCE = 20.dp
 private val BOW = 16.dp
 private val MARGIN = 8.dp
 private val PILL_HEIGHT = 48.dp
+/** Room to allow for a name on two lines of large text. */
+private val PILL_TALLEST = 72.dp
 private val PILL_END = 18.dp
 private val PILL_MAX = 260.dp
 private const val FAN_DURATION_MILLIS = 150
