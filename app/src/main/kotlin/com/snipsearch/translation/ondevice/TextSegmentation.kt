@@ -5,12 +5,12 @@ import java.util.Locale
 
 /**
  * Splits a block of screen text into sentences, which is what the sentence-level models translate. A
- * sentence ends at `.`, `!`, `?` or `…` (plus closing quotes or brackets) followed by a space and a
- * character that can start a sentence, or right after the CJK full stops `。！？`. Initials and common
+ * sentence ends at `.`, `!`, `?`, `…`, the Arabic `؟` and `۔` or the Hindi `।` (plus closing quotes or
+ * brackets) followed by a space and a character that can start a sentence, or right after the CJK full stops `。！？`. Initials and common
  * abbreviations don't end one.
  */
 internal object SentenceSplitter {
-    private const val TERMINATORS = ".!?…"
+    private const val TERMINATORS = ".!?…؟۔।"
     private const val CJK_TERMINATORS = "。！？"
     private const val CLOSERS = "\"'”’“‘»«)]}」』）】"  // after a terminator, German „…“ and French «…» quotes close too
     private val ABBREVIATIONS = setOf(
@@ -348,7 +348,9 @@ internal object SourceLanguageGuess {
     // of them: it still tells them from the languages that lack it.
     private val FUNCTION_WORDS = mapOf(
         "en" to setOf("the", "and", "of", "to", "is", "in", "you", "your", "for", "with", "this", "that", "are", "on",
-            "not", "it", "be", "as", "at", "by", "from", "or", "have", "was", "will", "can", "a"),
+            "not", "it", "be", "as", "at", "by", "from", "or", "have", "was", "will", "can", "a", "no", "i", "do",
+            // Common interface labels around a comment in another language.
+            "reply", "replies", "comments", "share", "settings", "search", "follow", "following", "posted"),
         "de" to setOf("der", "die", "das", "und", "ist", "nicht", "mit", "sie", "ein", "eine", "zu", "auf", "für", "den",
             "ich", "sich", "von", "des", "dem", "im", "es", "auch", "wird", "oder", "sind"),
         "fr" to setOf("le", "la", "les", "et", "est", "des", "une", "pour", "dans", "vous", "pas", "que", "du", "sur",
@@ -389,7 +391,10 @@ internal object SourceLanguageGuess {
         'ú' to listOf("es", "pt", "cs", "sk", "hu", "ca", "vi", "ga"),
     )
 
-    private class Scripts(var latin: Int = 0, var cyrillic: Int = 0, var greek: Int = 0, var kana: Int = 0, var han: Int = 0, var hangul: Int = 0)
+    private class Scripts(
+        var latin: Int = 0, var cyrillic: Int = 0, var greek: Int = 0, var kana: Int = 0, var han: Int = 0, var hangul: Int = 0,
+        var arabic: Int = 0, var hebrew: Int = 0, var devanagari: Int = 0, var thai: Int = 0,
+    )
 
     private fun scripts(text: String) = Scripts().also { s ->
         var i = 0
@@ -402,6 +407,10 @@ internal object SourceLanguageGuess {
                 Character.UnicodeScript.HIRAGANA, Character.UnicodeScript.KATAKANA -> s.kana++
                 Character.UnicodeScript.HAN -> s.han++
                 Character.UnicodeScript.HANGUL -> s.hangul++
+                Character.UnicodeScript.ARABIC -> s.arabic++
+                Character.UnicodeScript.HEBREW -> s.hebrew++
+                Character.UnicodeScript.DEVANAGARI -> s.devanagari++
+                Character.UnicodeScript.THAI -> s.thai++
                 else -> Unit
             }
             i += Character.charCount(cp)
@@ -443,12 +452,16 @@ internal object SourceLanguageGuess {
         val latinCandidates = candidates.filter { it in FUNCTION_WORDS || it !in NON_LATIN }
         val words = texts.map { wordEvidence(it, latinCandidates) }
         val evidence = texts.indices.map { blockEvidence(texts[it], words[it], latinCandidates) }
-        // The screen's default comes from common words only: one "Größe" shouldn't make every English label German.
-        val screen = HashMap<String, Int>().apply { words.forEach { block -> block.forEach { (k, v) -> merge(k, v, Int::plus) } } }
+        // Limit a paragraph's votes for the surrounding UI. A single long foreign comment
+        // should not change the language of unrelated labels with no evidence of their own.
+        val screen = HashMap<String, Int>().apply {
+            for (block in words) for ((code, count) in block) merge(code, count.coerceAtMost(2), Int::plus)
+        }
         val screenBest = screen.values.maxOrNull()
         val screenLeaders = screen.filterValues { it == screenBest }.keys
         val screenLatin = screenLeaders.firstOrNull { it == "en" } ?: screenLeaders.minOrNull()
             ?: latinCandidates.firstOrNull { it == "en" } ?: latinCandidates.firstOrNull()
+        val persianScreen = texts.sumOf(::persianSigns) > texts.sumOf(::arabicSigns)
         val traditionalScreen = texts.sumOf(::traditionalForms) > texts.sumOf(::simplifiedForms)
         return texts.indices.map { i ->
             val s = scripts[i]
@@ -458,10 +471,14 @@ internal object SourceLanguageGuess {
                 listOf("ja") to s.kana + if (s.kana > 0 || japanese) s.han else 0,
                 chinese(texts[i], traditionalScreen) to if (s.kana == 0 && !japanese) s.han else 0,
                 listOf("ko") to s.hangul,
+                arabicOrPersian(texts[i], persianScreen) to s.arabic,
+                listOf("he") to s.hebrew,
+                listOf("hi") to s.devanagari,
+                listOf("th") to s.thai,
             ).maxBy { it.second }
             when {
-                // A Cyrillic or Greek letter weighs as much as a Latin one, a kana, Han or Hangul character about two.
-                (if (languages.first() in CYRILLIC || languages.first() == "el") count else 2 * count) > s.latin -> languages.firstOrNull { it in candidates } ?: UNKNOWN
+                // A kana, Han or Hangul character weighs about two Latin letters, a letter of the other scripts one.
+                (if (languages.first() in DENSE) 2 * count else count) > s.latin -> languages.firstOrNull { it in candidates } ?: UNKNOWN
                 s.latin == 0 -> null
                 else -> {
                     // The screen's language gets a point, so one shared letter doesn't move a block away from it,
@@ -477,12 +494,27 @@ internal object SourceLanguageGuess {
 
     private val CYRILLIC = listOf("ru", "uk", "bg")
 
+    private val DENSE = setOf("ja", "zh", "zh_hant", "ko")
+
     private val NON_LATIN = setOf("ru", "uk", "bg", "ja", "zh", "zh_hant", "ko", "ar", "fa", "he", "el", "hi", "th")
 
     // Common characters written differently in Simplified and Traditional Chinese, in the same order. Only
     // Traditional forms the OCR dictionary has: it reads the others as their Simplified forms.
     const val SIMPLIFIED = "们这时国会来对过发问开间无为个与还进动学长见门东车书电话语实现经气关点给难员头买卖观网设视载务业级后于辑当样种应机图号历条际热万写乐标题类双线处据压带欢运达录钟传"
     const val TRADITIONAL = "們這時國會來對過發問開間無為個與還進動學長見門東車書電話語實現經氣關點給難員頭買賣觀網設視載務業級後於輯當樣種應機圖號歷條際熱萬寫樂標題類雙線處據壓帶歡運達錄鐘傳"
+
+    // Persian has letters Arabic lacks, and its own yeh and kaf. Arabic has teh marbuta, hamza carriers and "al-".
+    private fun persianSigns(text: String) = text.count { it in "پچژگیک" }
+
+    private fun arabicSigns(text: String) =
+        text.count { it in "ةأإؤيك" } + text.split(' ').count { it.length > 3 && it.startsWith("ال") }
+
+    /** The language a block's own letters suggest, or without any such letter the screen's. */
+    private fun arabicOrPersian(text: String, persianScreen: Boolean): List<String> {
+        val persian = persianSigns(text)
+        val arabic = arabicSigns(text)
+        return listOf(if (persian > arabic || persian == arabic && persianScreen) "fa" else "ar")
+    }
 
     private fun traditionalForms(text: String) = text.count { it in TRADITIONAL }
 

@@ -1,10 +1,11 @@
 <resources>
     <string name="translate_google">Google Translate</string>
     <string name="translate_screen">Translate screen</string>
+    <string name="translate_screen_with">Translate screen with %1$s</string>
     <string name="translate_provider">Translate with %1$s. Choose another service</string>
     <string name="translate_on_device">On device</string>
-    <string name="translate_disclosure">Send the text visible on this screen to %1$s? Future taps on Translate will send screen text to this provider. The image stays on your phone.</string>
-    <string name="translate_local">Translate the text on this screen. It stays on your phone.</string>
+    <string name="translate_disclosure">Send the text visible on this screen to %1$s? After you agree, tapping Translate with Google, switching to Google or changing languages while using it sends the screen text again. The image stays on your phone.</string>
+
     <string name="translate_submit">Translate</string>
     <string name="translate_exit">Show original</string>
     <string name="translate_detect">Detect</string>
@@ -14,16 +15,15 @@
     <string name="translate_target">To %1$s</string>
     <string name="translate_bar">Language bar</string>
     <string name="translate_bar_move">move it to the other end of the screen</string>
-    <string name="translate_busy">Translating screen…</string>
+
     <string name="translate_empty">No readable text found.</string>
     <string name="translate_limit">Too much text to translate at once. Try a screen with less text.</string>
     <string name="translate_same">Choose a different target language.</string>
-    <string name="translate_offline">Translation needs network access. You can still select and copy text.</string>
+    <string name="translate_offline">Google Translate needs network access.</string>
     <string name="translate_failed">Translation failed. Try again, or choose the source language yourself.</string>
     <string name="translate_verify">Complete Google verification, then retry.</string>
     <string name="translate_retry">Retry</string>
     <string name="packs_title">On-device translation</string>
-    <string name="packs_button">Languages for on-device translation</string>
     <string name="packs_intro">Download a language to translate it on this phone, with Firefox\'s translation models. Screen text never leaves the phone. Translation between two languages other than English goes through English, so it needs both.</string>
     <string name="packs_privacy">Languages download from Mozilla\'s servers, or from SnipSearch\'s GitHub page if those fail. The server sees your IP address and which language you download.</string>
     <string name="packs_download">Download</string>
@@ -41,4 +41,26 @@
     <string name="packs_failed_space">Not enough storage space.</string>
     <string name="packs_failed_network">Download failed. Try again.</string>
     <string name="packs_failed_mismatch">The downloaded files didn\'t match. Nothing was installed.</string>
+    <string name="translate_downloads">Download languages for offline translation</string>
+    <string name="translate_use_local">Translate on device</string>
+    <string name="translate_missing">%1$s needs a download. View language</string>
+    <string name="translate_already">Already in %1$s</string>
+    <string name="translate_unchanged">No text changed. Try choosing the source language.</string>
+    <string name="translate_unknown">Couldn’t identify the language of some text.</string>
+    <string name="translate_more">%1$s +%2$d</string>
+    <string name="translate_find">Find a language</string>
+    <string name="translate_no_match">No matching languages</string>
+    <string name="translate_cancel">Cancel translation</string>
+    <plurals name="translate_blocks">
+        <item quantity="one">%1$d block</item>
+        <item quantity="other">%1$d blocks</item>
+    </plurals>
+    <string name="packs_queued">Queued, %1$s</string>
+    <string name="packs_storage">Storage used by languages · %1$s</string>
+    <string name="packs_metered">Download %1$s (%2$s) on a metered connection?</string>
+    <string name="packs_confirm_delete">Delete %1$s (%2$s) from this phone?</string>
+    <string name="packs_retry_language">Retry downloading %1$s</string>
+    <string name="packs_done">%1$s downloaded</string>
+    <string name="packs_cancelled">%1$s download cancelled</string>
+    <string name="packs_error">%1$s download failed</string>
 </resources>

@@ -28,6 +28,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true // About names the build type.
     }
 
     // ONNX models stay uncompressed so the app can load them through local asset descriptors.

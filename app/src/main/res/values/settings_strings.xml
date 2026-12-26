@@ -4,12 +4,12 @@
     <string name="settings_assistant_inactive">SnipSearch is not your digital assistant</string>
     <string name="settings_assistant_button">Choose digital assistant</string>
     <string name="settings_assistant_unavailable">Open system Settings to choose your digital assistant</string>
-    <string name="settings_text_provider">Default text search</string>
-    <string name="settings_text_scope">Search sends the selected text to the chosen provider. Results open here when SnipSearch has network access and in your browser when it does not.</string>
-    <string name="settings_visual_provider">Default image search</string>
+    <string name="settings_text_provider">Text search</string>
+    <string name="settings_text_scope">Search sends the selected text to this search engine, only after you tap Search. Results open here when SnipSearch has network access and in your browser when it does not.</string>
+    <string name="settings_visual_provider">Image search</string>
     <string name="settings_visual_scope">Image search is not available in this version.</string>
     <string name="settings_query_rejected">This selection cannot be searched. Try selecting another range.</string>
-    <string name="settings_visual_scope_active">Applies to cropped images. The text provider above is used for text searches.</string>
+    <string name="settings_visual_scope_active">Image search sends only the area you selected to the chosen engine, after you tap Search. Hold Search to use another engine once. Image search needs network access.</string>
     <string name="setup_title">Set up SnipSearch</string>
     <string name="setup_bullet" translatable="false">•</string>
     <string name="setup_role_title">Make SnipSearch your digital assistant</string>
@@ -48,7 +48,45 @@
     <string name="setup_open_power_illustration">A phone’s side power button held down to open SnipSearch</string>
     <string name="setup_open_home_illustration">The center Home button held down to open SnipSearch</string>
     <string name="setup_open_tile_illustration">The SnipSearch tile tapped in Quick Settings</string>
-    <string name="settings_open_setup">Open SnipSearch Setup</string>
+    <string name="settings_section_assistant">Assistant</string>
+    <string name="settings_section_search">Search</string>
+    <string name="settings_section_translation">Translation</string>
+    <string name="settings_section_privacy">Privacy</string>
+    <string name="settings_section_help">Help</string>
+    <string name="settings_card_title">Finish setting up</string>
+    <string name="settings_card_body">SnipSearch can’t open over your screen until it is your digital assistant.</string>
+    <string name="settings_card_button">Set up SnipSearch</string>
+    <string name="settings_assistant_row">Digital assistant</string>
+    <string name="settings_tile_row">Quick Settings tile</string>
+    <string name="settings_tile_added">Already in Quick Settings. Hold the tile to open these settings.</string>
+    <string name="settings_setup_row">Setup guide</string>
+    <string name="settings_setup_summary">Assistant, screen access, tile and how to open SnipSearch</string>
+    <string name="settings_expand">Show choices</string>
+    <string name="settings_collapse">Hide choices</string>
+    <string name="settings_packs_none">No languages downloaded</string>
+    <plurals name="settings_packs_count">
+        <item quantity="one">%d language downloaded</item>
+        <item quantity="other">%d languages downloaded</item>
+    </plurals>
+    <string name="settings_consent_asks">Asks before it sends screen text to %1$s</string>
+    <string name="settings_consent_given">Translate sends screen text to %1$s without asking</string>
+    <string name="settings_consent_withdraw">Ask again</string>
+    <string name="settings_consent_withdraw_label">Ask again before sending screen text to %1$s</string>
+    <string name="settings_cookies_strict">Cleared every time SnipSearch closes</string>
+    <plurals name="settings_cookies_keep">
+        <item quantity="one">Cleared before the next search if unused for %d minute</item>
+        <item quantity="other">Cleared before the next search if unused for %d minutes</item>
+    </plurals>
+    <string name="settings_help_summary">Gestures, translation, and what is sent and when</string>
+    <string name="settings_practice_summary">Try the gestures on a sample page</string>
+    <string name="settings_about_summary">Version %1$s</string>
+    <string name="timeout_help_title">The screenshot didn’t arrive</string>
+    <string name="timeout_help_body">Android took too long to share this screen. That usually passes, so try again.</string>
+    <string name="timeout_help_retry">Try again</string>
+    <string name="timeout_help_settings">If it keeps happening, check that “Use screen and app data” is on.</string>
+    <string name="not_ready_title">SnipSearch can’t open yet</string>
+    <string name="not_ready_no_role">SnipSearch is no longer your digital assistant. Set it up again to use the tile.</string>
+    <string name="not_ready_starting">Android hasn’t started the SnipSearch assistant. Try the tile again in a moment. If that doesn’t help, choose SnipSearch again in assistant settings.</string>
     <string name="screen_help_title">SnipSearch can’t see your screen</string>
     <string name="screen_help_body">“Use screen and app data” is probably off. Turn it on in your assistant settings.</string>
 </resources>

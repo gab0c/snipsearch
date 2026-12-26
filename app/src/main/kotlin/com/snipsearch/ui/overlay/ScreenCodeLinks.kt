@@ -1,16 +1,15 @@
 package com.snipsearch.ui.overlay
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
@@ -19,28 +18,28 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -51,87 +50,82 @@ import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.snipsearch.R
-import com.snipsearch.ui.theme.rememberEntrance
+import com.snipsearch.extraction.DetectedEntity
 import com.snipsearch.extraction.EntityKind
 import com.snipsearch.extraction.ScreenCode
+import com.snipsearch.ui.theme.rememberEntrance
 import kotlin.math.roundToInt
 
-/** Longest label a code chip shows before it trails off. */
-internal const val CODE_LABEL_MAX_CHARS = 24
-
-/**
- * Short label for a code chip: a web link without its scheme, or the raw payload, cut to
- * [maxChars] code points with a trailing ellipsis.
- */
-internal fun codeChipLabel(value: String, isUrl: Boolean, maxChars: Int = CODE_LABEL_MAX_CHARS): String {
-    var label = value.trim().replace(Regex("\\s+"), " ")
-    if (isUrl) {
-        label = label.replaceFirst(Regex("^(?i)https?://"), "")
-        if (label.indexOf('/') == label.length - 1) label = label.dropLast(1)
-    }
-    val length = label.codePointCount(0, label.length)
-    if (length <= maxChars) return label
-    val end = label.offsetByCodePoints(0, maxChars - 1)
-    return label.substring(0, end).trimEnd() + "…"
-}
-
-/**
- * Places chips of [sizes] centered on [anchors] within [area] (left, top, right, bottom in canvas
- * pixels). A chip that would cover an earlier one moves below it. When there is no room below, it
- * moves above its original position instead, and keeps its original position only if neither fits.
- */
-internal fun placeCodeChips(
-    anchors: List<Offset>,
-    sizes: List<IntSize>,
-    area: IntRect,
-    gap: Int,
-): List<IntOffset> {
-    require(anchors.size == sizes.size)
-    val placed = arrayOfNulls<IntOffset>(anchors.size)
-    val rects = mutableListOf<Rect>()
-    val order = anchors.indices.sortedWith(compareBy({ anchors[it].y }, { anchors[it].x }))
-    for (index in order) {
-        val size = sizes[index]
-        val maxX = (area.right - size.width).coerceAtLeast(area.left)
-        val maxY = (area.bottom - size.height).coerceAtLeast(area.top)
-        val x = (anchors[index].x - size.width / 2f).roundToInt().coerceIn(area.left, maxX)
-        val start = (anchors[index].y - size.height / 2f).roundToInt().coerceIn(area.top, maxY)
-        fun blockerAt(top: Int): Rect? {
-            val rect = Rect(x.toFloat(), top.toFloat(), (x + size.width).toFloat(), (top + size.height).toFloat())
-            return rects.firstOrNull { it.overlaps(rect) }
-        }
-        // Each step clears one earlier chip, so the search ends after at most rects.size moves.
-        fun search(down: Boolean): Int? {
-            var y = start
-            while (true) {
-                val blocker = blockerAt(y) ?: return y
-                y = if (down) blocker.bottom.roundToInt() + gap else blocker.top.roundToInt() - gap - size.height
-                if (y > maxY || y < area.top) return null
+/** Only the SSID field is public. Escaped delimiters in other fields must not start an SSID. */
+internal fun wifiName(payload: String): String? {
+    if (!payload.startsWith("WIFI:", ignoreCase = true)) return null
+    val field = StringBuilder()
+    var escaped = false
+    for (c in payload.drop(5)) {
+        when {
+            escaped -> { field.append(c); escaped = false }
+            c == '\\' -> escaped = true
+            c == ';' -> {
+                if (field.startsWith("S:", ignoreCase = true)) return field.substring(2).ifBlank { null }
+                field.clear()
             }
+            else -> field.append(c)
         }
-        val y = search(down = true) ?: search(down = false) ?: start
-        rects += Rect(x.toFloat(), y.toFloat(), (x + size.width).toFloat(), (y + size.height).toFloat())
-        placed[index] = IntOffset(x, y)
     }
-    return placed.map { requireNotNull(it) }
+    return null
 }
 
-/**
- * Chips for decoded codes, each centered on its code. A web link opens in a Custom Tab on tap and
- * is copied on long press; any other payload is copied either way.
- */
+/** Never guess whether arbitrary code contents are safe to display or speak. */
+@Composable
+internal fun codeDescription(entity: DetectedEntity): String {
+    val value = entity.value
+    val network = wifiName(value)
+    return when {
+        network != null -> stringResource(R.string.overlay_wifi, network)
+        value.startsWith("otpauth", ignoreCase = true) -> stringResource(R.string.overlay_auth_code)
+        entity.kind == EntityKind.BARCODE && value.all(Char::isDigit) -> stringResource(R.string.overlay_code_barcode_description, value)
+        entity.kind == EntityKind.BARCODE -> stringResource(R.string.overlay_private_barcode)
+        else -> stringResource(R.string.overlay_private_qr)
+    }
+}
+
+internal data class CodeGroup(val indices: List<Int>, val bounds: IntRect)
+
+/** Coalesce touching clusters until their bounding rectangles are disjoint, even at screen edges. */
+internal fun groupCodeChips(anchors: List<Offset>, sizes: List<IntSize>, area: IntRect): List<CodeGroup> {
+    val groups = mutableListOf<CodeGroup>()
+    anchors.forEachIndexed { i, anchor ->
+        val size = sizes[i]
+        val x = (anchor.x - size.width / 2f).roundToInt().coerceIn(area.left, area.right - size.width)
+        val y = (anchor.y - size.height / 2f).roundToInt().coerceIn(area.top, area.bottom - size.height)
+        var box = IntRect(x, y, x + size.width, y + size.height)
+        val members = mutableListOf(i)
+        while (true) {
+            val hit = groups.firstOrNull { it.bounds.overlaps(box) } ?: break
+            groups.remove(hit)
+            members += hit.indices
+            val other = hit.bounds
+            box = IntRect(minOf(box.left, other.left), minOf(box.top, other.top),
+                maxOf(box.right, other.right), maxOf(box.bottom, other.bottom))
+        }
+        groups += CodeGroup(members.sorted(), box)
+    }
+    return groups
+}
+
 @Composable
 internal fun ScreenCodeLinkLayer(
     codes: List<ScreenCode>,
     viewport: CropViewport,
     onExternalAction: () -> Unit,
     modifier: Modifier = Modifier,
-    onCopied: () -> Unit = {},
+    onCopied: (Boolean) -> Unit = {},
 ) {
     if (codes.isEmpty()) return
     val context = LocalContext.current
@@ -142,32 +136,52 @@ internal fun ScreenCodeLinkLayer(
     val insets = WindowInsets.safeDrawing
     val layoutDirection = LocalLayoutDirection.current
     val margin = with(density) { 8.dp.roundToPx() }
-    val gap = with(density) { 6.dp.roundToPx() }
-    // Keep chips clear of system bars and the session's top Close and Search controls.
     val topClearance = with(density) { 60.dp.roundToPx() }
-    Layout(
-        content = {
-            FadingCodeChips(codes, animate) { code, fade ->
-                CodeChip(code, onExternalAction, onCopied, Modifier.graphicsLayer { alpha = fade.value })
+    var showing by remember(codes) { mutableStateOf<List<ScreenCode>>(emptyList()) }
+    if (showing.isNotEmpty()) {
+        val actions = remember(showing, context) {
+            val links = context.availableActions(showing.toEntities()).toSet()
+            // A code still copies when there is no browser.
+            showing.map { code ->
+                val link = DetectedEntity(EntityKind.URL, code.entity.value)
+                if (link in links) link else code.entity
             }
-        },
-        modifier = modifier.semantics { isTraversalGroup = true },
-    ) { measurables, constraints ->
-        val loose = constraints.copy(minWidth = 0, minHeight = 0)
-        val chips = measurables.map { it.measure(loose) }
-        val anchors = codes.map { code ->
-            val rect = viewport.toCanvas(code.bounds)
-            Offset(rect.center.x, rect.center.y)
         }
+        ActionList(actions, onExternalAction, onCopied) { showing = emptyList() }
+    }
+    SubcomposeLayout(modifier.semantics { isTraversalGroup = true }) { constraints ->
         val area = IntRect(
             left = insets.getLeft(density, layoutDirection) + margin,
             top = insets.getTop(density) + topClearance,
             right = constraints.maxWidth - insets.getRight(density, layoutDirection) - margin,
             bottom = constraints.maxHeight - insets.getBottom(density) - margin,
         )
-        val offsets = placeCodeChips(anchors, chips.map { IntSize(it.width, it.height) }, area, gap)
+        if (area.width <= 0 || area.height <= 0) return@SubcomposeLayout layout(constraints.maxWidth, constraints.maxHeight) {}
+        val loose = Constraints(maxWidth = area.width, maxHeight = area.height)
+        val chips = subcompose("chips") {
+            FadingCodeChips(codes, animate) { code, fade ->
+                CodeChip(code, { showing = listOf(code) }, onCopied, Modifier.graphicsLayer { alpha = fade.value })
+            }
+        }.map { it.measure(loose) }
+        val groups = groupCodeChips(codes.map { viewport.toCanvas(it.bounds).center }, chips.map { IntSize(it.width, it.height) }, area)
+        val placed = groups.map { (indices, box) ->
+            val chip = if (indices.size == 1) chips[indices.first()] else subcompose(indices) {
+                Surface(
+                    onClick = { showing = indices.map(codes::get) },
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    contentColor = MaterialTheme.colorScheme.primary,
+                    shadowElevation = 6.dp,
+                ) {
+                    Text(stringResource(R.string.overlay_codes, indices.size), Modifier.padding(horizontal = 18.dp, vertical = 14.dp))
+                }
+            }.single().measure(Constraints(maxWidth = box.width, maxHeight = box.height))
+            chip to box
+        }
         layout(constraints.maxWidth, constraints.maxHeight) {
-            chips.forEachIndexed { index, chip -> chip.place(offsets[index]) }
+            placed.forEach { (chip, box) ->
+                chip.place(box.left + (box.width - chip.width) / 2, box.top + (box.height - chip.height) / 2)
+            }
         }
     }
 }
@@ -192,34 +206,22 @@ internal fun FadingCodeChips(
 @Composable
 private fun CodeChip(
     code: ScreenCode,
-    onExternalAction: () -> Unit,
-    onCopied: () -> Unit,
+    inspect: () -> Unit,
+    onCopied: (Boolean) -> Unit,
     modifier: Modifier,
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     val url = code.webUrl
-    val description = when {
-        url != null -> stringResource(R.string.overlay_open_link)
-        code.entity.kind == EntityKind.BARCODE -> stringResource(R.string.overlay_copy_barcode)
-        else -> stringResource(R.string.overlay_copy_qr)
-    }
     val copyLabel = when {
         url != null -> stringResource(R.string.overlay_copy_link)
         code.entity.kind == EntityKind.BARCODE -> stringResource(R.string.overlay_copy_barcode)
         else -> stringResource(R.string.overlay_copy_qr)
     }
-    val copied = url ?: code.entity.value
-    // Screen readers get the kind and whole payload, not the shortened chip label.
-    val spoken = when {
-        url != null -> stringResource(R.string.overlay_code_link_description, url)
-        code.entity.kind == EntityKind.BARCODE -> stringResource(R.string.overlay_code_barcode_description, code.entity.value)
-        else -> stringResource(R.string.overlay_code_qr_description, code.entity.value)
-    }
-    val copyAction = {
-        context.copyCode(copied)
-        onCopied()
-    }
+    val label = if (url == null) codeDescription(code.entity) else linkHost(code.entity.value)
+    val spoken = if (url == null) label else stringResource(R.string.overlay_code_link_description, label)
+    val description = if (url == null) copyLabel else stringResource(R.string.overlay_inspect_link, label)
+    val copyAction = { onCopied(context.copyText(code.entity.value)) }
     Surface(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -238,13 +240,7 @@ private fun CodeChip(
                     haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     copyAction()
                 },
-                onClick = {
-                    if (url != null) {
-                        if (BrowserLinkLauncher.open(context, Uri.parse(url))) onExternalAction()
-                    } else {
-                        copyAction()
-                    }
-                },
+                onClick = if (url == null) copyAction else inspect,
             )
             .semantics(mergeDescendants = true) {
                 contentDescription = spoken
@@ -266,13 +262,10 @@ private fun CodeChip(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             CodeChipIcon(if (url != null) null else code.entity.kind, MaterialTheme.colorScheme.primary)
-            Text(
-                codeChipLabel(url ?: code.entity.value, isUrl = url != null),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Medium,
-            )
+            Column {
+                Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+                Text(stringResource(R.string.overlay_hold_copy), style = MaterialTheme.typography.labelSmall)
+            }
         }
     }
 }
@@ -305,9 +298,4 @@ private fun CodeChipIcon(kind: EntityKind?, color: Color) {
             }
         }
     }
-}
-
-private fun Context.copyCode(value: String) {
-    val clip = ClipData.newPlainText(getString(R.string.overlay_clip_label), value)
-    getSystemService(ClipboardManager::class.java)?.setPrimaryClip(clip)
 }

@@ -156,7 +156,7 @@ class ScreenCodeScansTest {
     fun codeChipsBecomeEntityChipsWithAnOpenActionForLinks() {
         val wifi = ScreenCode(DetectedEntity(EntityKind.QR_CODE, "WIFI:S:x;;"), PixelRegion(0, 0, 10, 10))
         assertEquals(
-            listOf(top.entity, DetectedEntity(EntityKind.URL, "https://top.example/"), wifi.entity),
+            listOf(DetectedEntity(EntityKind.URL, "https://top.example/"), wifi.entity),
             listOf(top, wifi).toEntities(),
         )
     }

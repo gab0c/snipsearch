@@ -8,7 +8,12 @@ import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.ConscryptMode
 
+@RunWith(RobolectricTestRunner::class)
+@ConscryptMode(ConscryptMode.Mode.OFF)
 class PackCatalogTest {
     private val directions = PackCatalog.directions
 
@@ -23,6 +28,10 @@ class PackCatalogTest {
         }
         assertEquals(directions.size, directions.map { it.pair }.toSet().size)
         assertEquals(PackCatalog.languages.keys, packLanguages(Locale.ENGLISH).map { it.code }.toSet())
+        assertEquals(
+            listOf("Chinese (Simplified)", "Chinese (Traditional)"),
+            packLanguages(Locale.ENGLISH).filter { it.code.startsWith("zh") }.map { it.name },
+        )
     }
 
     @Test

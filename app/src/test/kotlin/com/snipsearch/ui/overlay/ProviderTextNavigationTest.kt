@@ -78,8 +78,11 @@ class ProviderTextNavigationTest {
     }
 
     @Test fun loadFailureCopyIsProviderNeutral() {
-        val text = org.robolectric.RuntimeEnvironment.getApplication().getString(com.snipsearch.R.string.overlay_search_unavailable)
-        assertFalse(text, text.contains("Google"))
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        for (message in listOf(
+            com.snipsearch.R.string.overlay_search_unavailable, com.snipsearch.R.string.overlay_search_offline,
+            com.snipsearch.R.string.overlay_search_unreachable, com.snipsearch.R.string.overlay_search_timeout,
+        )) assertFalse(context.getString(message, "Engine").contains("Google"))
     }
 
     @Test fun braveGoHopsAreOpaqueOnlyOnBraveAndNeverUnwrapped() {

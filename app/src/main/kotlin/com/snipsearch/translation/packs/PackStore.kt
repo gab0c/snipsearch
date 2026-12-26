@@ -70,7 +70,7 @@ internal class PackStore(
         )
     }
 
-    /** A new staging directory for [direction]; pass it to [commit] once every file is in it. */
+    /** A new staging directory for [direction]; pass it to [prepare] once every file is in it. */
     fun stage(direction: CatalogDirection): File {
         root.mkdirs()
         return File(root, "$STAGING${direction.pair}").apply {
@@ -79,19 +79,21 @@ internal class PackStore(
         }
     }
 
-    /** Moves a staged direction into place after checking every file against the catalog. */
-    fun commit(direction: CatalogDirection, staging: File) {
+    /** Do slow verification before taking the download lock. Only the rename needs to exclude cancellation. */
+    fun prepare(direction: CatalogDirection, staging: File): () -> Unit {
         for (file in direction.files) {
             val path = File(staging, file.name)
             if (path.length() != file.size || sha256(path) != file.sha256) throw IOException("${file.name} doesn't match the catalog")
         }
         File(staging, MANIFEST).writeText(expected(direction).joinToString("\n"))
-        synchronized(this) {
-            val target = File(root, direction.pair)
-            target.deleteRecursively()
-            if (!staging.renameTo(target)) throw IOException("can't install ${direction.pair}")
-            verified += direction.pair
-            installed = null
+        return {
+            synchronized(this) {
+                val target = File(root, direction.pair)
+                target.deleteRecursively()
+                if (!staging.renameTo(target)) throw IOException("can't install ${direction.pair}")
+                verified += direction.pair
+                installed = null
+            }
         }
     }
 

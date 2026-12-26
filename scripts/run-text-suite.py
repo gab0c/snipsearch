@@ -42,6 +42,13 @@ DEFAULT_CATALOG_ORDER = [
     "landscape_two_pane",
     "occluded_cropped_scaled",
     "cyrillic_article",
+    "japanese_article",
+    "korean_feed",
+    "arabic_article",
+    "hebrew_chat",
+    "hindi_news",
+    "thai_settings",
+    "mixed_scripts",
 ]
 NEGATIVE_ONLY_IDS = {"nontext_icons_negative"}
 
@@ -527,7 +534,7 @@ def build_parser() -> argparse.ArgumentParser:
     upd_p.add_argument(
         "--expected-fixtures",
         default=None,
-        help="Comma-separated expected fixture IDs (defaults to the full 14-fixture catalog)",
+        help="Comma-separated expected fixture IDs (defaults to the full 21-fixture catalog)",
     )
     upd_p.set_defaults(func=cmd_update_baseline)
 

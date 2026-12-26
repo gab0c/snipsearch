@@ -2,6 +2,7 @@ package com.snipsearch.translation.ondevice
 
 import com.snipsearch.search.TranslationRequest
 import com.snipsearch.search.TranslationResult
+import com.snipsearch.translation.packs.PackCatalog
 import java.io.File
 import java.nio.ByteBuffer
 import java.util.concurrent.AbstractExecutorService
@@ -89,7 +90,7 @@ class OnDeviceScreenTranslatorTest {
         val (translator, _) = translator("de-en")
         translator.translate("de", "en", "Hallo. Wie geht's?", "Einstellungen")
         assertEquals(listOf("de-en" to listOf("Hallo.", "Wie geht's?", "Einstellungen")), calls)
-        assertEquals(TranslationResult.Success(listOf("de-en[Hallo.] de-en[Wie geht's?]", "de-en[Einstellungen]"), "de"), results.single())
+        assertEquals(TranslationResult.Success(listOf("de-en[Hallo.] de-en[Wie geht's?]", "de-en[Einstellungen]"), mapOf("de" to 2)), results.single())
     }
 
     @Test
@@ -155,7 +156,7 @@ class OnDeviceScreenTranslatorTest {
         val (translator, packs) = translator("zh-en", "de-en")
         translator.translate("auto", "en", "Top songs", "认真你就输了", "Play all", "你怎么知道", "Größe")
         assertEquals(
-            TranslationResult.Success(listOf("Top songs", "zh-en[认真你就输了]", "Play all", "zh-en[你怎么知道]", "de-en[Größe]"), "zh-CN"),
+            TranslationResult.Success(listOf("Top songs", "zh-en[认真你就输了]", "Play all", "zh-en[你怎么知道]", "de-en[Größe]"), mapOf("zh-CN" to 2, "de" to 1)),
             results.single(),
         )
         assertEquals(listOf("zh-en" to listOf("认真你就输了", "你怎么知道"), "de-en" to listOf("Größe")), calls)
@@ -166,29 +167,57 @@ class OnDeviceScreenTranslatorTest {
     fun detectLeavesTargetLanguageBlocksAloneWithOnlyAPackIntoIt() {
         val (translator, _) = translator("en-tr")
         translator.translate("auto", "tr", "Bu ayar için bir hesap gerekli", "Settings and privacy")
-        assertEquals(TranslationResult.Success(listOf("Bu ayar için bir hesap gerekli", "en-tr[Settings and privacy]"), "en"), results.single())
+        assertEquals(TranslationResult.Success(listOf("Bu ayar için bir hesap gerekli", "en-tr[Settings and privacy]"), mapOf("en" to 1)), results.single())
     }
 
     @Test
-    fun detectKeepsBlocksNoPackCoversAndFailsOnlyWhenNothingCanBeTranslated() {
+    fun detectNamesMissingLanguagesEvenWhenOtherBlocksTranslate() {
         translator("zh-en").first.translate("auto", "en", "Настройки", "认真你就输了")
-        assertEquals(listOf("Настройки", "zh-en[认真你就输了]"), (results.removeLast() as TranslationResult.Success).texts)
+        val partial = results.removeLast() as TranslationResult.Success
+        assertEquals(listOf("Настройки", "zh-en[认真你就输了]"), partial.texts)
+        assertEquals(setOf("ru"), partial.missing)
         translator("de-en").first.translate("auto", "en", "认真你就输了")
-        assertEquals(TranslationResult.Failed, results.removeLast())
+        assertEquals(setOf("zh-CN"), (results.removeLast() as TranslationResult.Success).missing)
+    }
+
+    @Test
+    fun missingOnlyReportsCataloguedDownloadableLanguages() {
+        assertFalse("ga" in PackCatalog.languages)
+        translator("de-en").first.translate("auto", "en", "Tá sé go maith")
+        val reply = results.removeLast() as TranslationResult.Success
+        assertFalse("ga" in reply.missing)
+        assertTrue(reply.missing.all { OnDeviceScreenTranslator.language(it) in PackCatalog.languages })
+    }
+
+    @Test
+    fun shortForeignCommentsTakePriorityOverEnglishControlsAndMissingPacksStayLocal() {
+        val (translator, _) = translator("fr-en", "es-en")
+        translator.translate("auto", "en", "Community", "The weekend walking club", "Which trail should we take?",
+            "We have two hours before the rain.", "Comments", "La vue sur le lac est magnifique.", "Reply",
+            "El camino es muy bonito.", "Reply", "Der Weg ist kurz und schön.")
+        val reply = results.single() as TranslationResult.Success
+        assertEquals(mapOf("fr" to 1, "es" to 1, "de" to 1), reply.sources)
+        assertEquals(setOf("de"), reply.missing)
+        assertEquals("Comments", reply.texts[4])
+        assertTrue(reply.texts[5].startsWith("fr-en["))
+        assertTrue(reply.texts[7].startsWith("es-en["))
     }
 
     @Test
     fun returnsTheTextUnchangedWhenSourceAndTargetMatch() {
         val (translator, packs) = translator("de-en")
         translator.translate("auto", "en", "The settings are not available for this account")
-        assertEquals(TranslationResult.Success(listOf("The settings are not available for this account"), "en"), results.single())
+        assertEquals(TranslationResult.Success(listOf("The settings are not available for this account")), results.removeLast())
+        assertTrue(packs.opened.isEmpty())
+        translator.translate("auto", "en", "No results", "I agree")
+        assertEquals(TranslationResult.Success(listOf("No results", "I agree")), results.removeLast())
         assertTrue(packs.opened.isEmpty())
     }
 
     @Test
     fun failsWhenNoPackCoversTheDirectionOrAPackIsBroken() {
         translator("de-en").first.translate("de", "fr", "Hallo")
-        assertEquals(TranslationResult.Failed, results.removeLast())
+        assertEquals(setOf("fr"), (results.removeLast() as TranslationResult.Success).missing)
         translator("de-en", failing = true).first.translate("de", "en", "Hallo")
         assertEquals(TranslationResult.Failed, results.removeLast())
     }

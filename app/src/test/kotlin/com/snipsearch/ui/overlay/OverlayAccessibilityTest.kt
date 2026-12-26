@@ -17,8 +17,10 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -28,6 +30,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import com.snipsearch.R
 import com.snipsearch.extraction.DetectedEntity
 import com.snipsearch.extraction.EntityKind
@@ -63,7 +66,7 @@ class OverlayAccessibilityTest {
         selectionToolbarLabelsRolesAndCopyConfirmation()
         qrLinkChipExposesCopyCustomActionAndBarcodeCopiesOnTap()
         cropBoxAndCornerHandlesExposeLabelsRolesTargetsAndNudgeActions()
-        visualSearchStatusUsesPoliteLiveRegionAndMinimumRetryTarget()
+        cropNodesStayOverTheirCornersInRightToLeftLayoutsAndSpeakAtTheEdge()
         resultsSheetHeaderFailureAndLoadingSemanticsAndLargeFontLayout()
         sessionNoticeUsesPoliteLiveRegion()
     }
@@ -84,24 +87,25 @@ class OverlayAccessibilityTest {
 
     private fun selectionToolbarLabelsRolesAndCopyConfirmation() {
         var copiedCount = 0
+        var searched: SearchEngine? = null
         val entities = listOf(
-            DetectedEntity(EntityKind.URL, "https://example.org/docs"),
             DetectedEntity(EntityKind.COUPON, "SAVE20"),
         )
         withMountedCompose({
             SelectionActionsBubble(
                 entities = entities,
-                onSearch = {},
+                engine = SearchEngine.DUCKDUCKGO,
+                engines = SearchEngine.text,
+                onSearch = { searched = it },
                 onCopy = { copiedCount++ },
                 onExternalAction = {},
-                onCopied = { copiedCount++ },
+                onCopied = { if (it) copiedCount++ },
             )
         }) { activity, nodes ->
             val minPx = (48f * activity.resources.displayMetrics.density).toInt()
             val expectedLabels = listOf(
-                activity.getString(R.string.overlay_search_text),
+                activity.getString(R.string.overlay_search_with, "DuckDuckGo"),
                 activity.getString(R.string.overlay_copy_text),
-                activity.getString(R.string.overlay_open_url, "https://example.org/docs"),
                 activity.getString(R.string.overlay_copy_coupon, "SAVE20"),
             )
             for (label in expectedLabels) {
@@ -110,6 +114,14 @@ class OverlayAccessibilityTest {
                 assertTrue("$label width ${button.boundsInRoot.width}", button.boundsInRoot.width >= minPx - 1)
                 assertTrue("$label height ${button.boundsInRoot.height}", button.boundsInRoot.height >= minPx - 1)
             }
+            // The other engines are actions on Search, for screen readers that can't hold and drag.
+            val search = nodes.single { it.description == activity.getString(R.string.overlay_search_with, "DuckDuckGo") }
+            assertEquals(
+                listOf("Google", "Brave Search", "Startpage").map { activity.getString(R.string.overlay_search_with, it) },
+                search.config[SemanticsActions.CustomActions].map { it.label },
+            )
+            assertTrue(search.config[SemanticsActions.CustomActions][2].action())
+            assertEquals(SearchEngine.STARTPAGE, searched)
             val coupon = nodes.single { it.description == activity.getString(R.string.overlay_copy_coupon, "SAVE20") }
             assertTrue(requireNotNull(coupon.config[SemanticsActions.OnClick].action).invoke())
             assertEquals(1, copiedCount)
@@ -122,6 +134,8 @@ class OverlayAccessibilityTest {
         val viewport = CropViewport(IntSize(1080, 2340), IntSize(1080, 2340))
         val codes = listOf(
             ScreenCode(DetectedEntity(EntityKind.QR_CODE, url), PixelRegion(100, 300, 300, 500)),
+            ScreenCode(DetectedEntity(EntityKind.QR_CODE, "WIFI:S:Cafe;P:private;;"), PixelRegion(100, 1100, 300, 1300)),
+            ScreenCode(DetectedEntity(EntityKind.QR_CODE, "otpauth://totp/user?secret=private"), PixelRegion(100, 1500, 300, 1700)),
             ScreenCode(DetectedEntity(EntityKind.BARCODE, barcode), PixelRegion(100, 700, 300, 900)),
         )
         var copiedCallbacks = 0
@@ -131,13 +145,13 @@ class OverlayAccessibilityTest {
                 viewport = viewport,
                 onExternalAction = {},
                 modifier = Modifier.fillMaxSize(),
-                onCopied = { copiedCallbacks++ },
+                onCopied = { if (it) copiedCallbacks++ },
             )
         }) { activity, nodes ->
             val minPx = (48f * activity.resources.displayMetrics.density).toInt()
-            val linkNode = nodes.single { it.description == activity.getString(R.string.overlay_code_link_description, url) }
+            val linkNode = nodes.single { it.description == activity.getString(R.string.overlay_code_link_description, "example.org") }
             assertEquals(Role.Button, linkNode.config.getOrNull(SemanticsProperties.Role))
-            assertEquals(activity.getString(R.string.overlay_open_link), linkNode.config.getOrNull(SemanticsActions.OnClick)?.label)
+            assertEquals(activity.getString(R.string.overlay_inspect_link, "example.org"), linkNode.config.getOrNull(SemanticsActions.OnClick)?.label)
             assertEquals(activity.getString(R.string.overlay_copy_link), linkNode.config.getOrNull(SemanticsActions.OnLongClick)?.label)
             assertTrue(linkNode.boundsInRoot.width >= minPx - 1 && linkNode.boundsInRoot.height >= minPx - 1)
             val copyCustom = linkNode.config.getOrNull(SemanticsActions.CustomActions)
@@ -148,6 +162,9 @@ class OverlayAccessibilityTest {
             assertEquals(url, clipboard?.primaryClip?.getItemAt(0)?.text?.toString())
             assertEquals(1, copiedCallbacks)
 
+            assertTrue(nodes.any { it.description == activity.getString(R.string.overlay_wifi, "Cafe") })
+            assertTrue(nodes.any { it.description == activity.getString(R.string.overlay_auth_code) })
+            assertTrue(nodes.none { it.config.toString().contains("private") })
             val barcodeNode = nodes.single { it.description == activity.getString(R.string.overlay_code_barcode_description, barcode) }
             assertEquals(Role.Button, barcodeNode.config.getOrNull(SemanticsProperties.Role))
             assertTrue(barcodeNode.boundsInRoot.width >= minPx - 1 && barcodeNode.boundsInRoot.height >= minPx - 1)
@@ -202,15 +219,30 @@ class OverlayAccessibilityTest {
         }
     }
 
-    private fun visualSearchStatusUsesPoliteLiveRegionAndMinimumRetryTarget() = withMountedCompose({
-        VisualSearchStatus(message = "Visual search failed", onRetry = {})
-    }) { activity, nodes ->
-        val minPx = (48f * activity.resources.displayMetrics.density).toInt()
-        val message = nodes.single { it.texts.contains("Visual search failed") }
-        assertEquals(LiveRegionMode.Polite, message.config.getOrNull(SemanticsProperties.LiveRegion))
-        val retry = nodes.single { it.texts.contains(activity.getString(R.string.visual_retry)) }
-        assertEquals(Role.Button, retry.config.getOrNull(SemanticsProperties.Role))
-        assertTrue(retry.boundsInRoot.width >= minPx - 1 && retry.boundsInRoot.height >= minPx - 1)
+    private fun cropNodesStayOverTheirCornersInRightToLeftLayoutsAndSpeakAtTheEdge() {
+        val viewport = CropViewport(IntSize(1000, 2000), IntSize(1000, 2000))
+        val spoken = mutableListOf<String>()
+        var changes = 0
+        withMountedCompose({
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                AdjustableCropBox(PixelRegion(0, 400, 300, 900), viewport, { changes++ }, Modifier.fillMaxSize(), onAnnounce = spoken::add)
+            }
+        }) { activity, nodes ->
+            val box = nodes.single { it.description == activity.getString(R.string.overlay_crop_box_description) }
+            assertEquals(150f, box.boundsInRoot.center.x, 2f)
+            val right = nodes.single { it.description == activity.getString(R.string.overlay_crop_handle_bottom_right) }
+            assertEquals(300f, right.boundsInRoot.center.x, 2f)
+            assertEquals(900f, right.boundsInRoot.center.y, 2f)
+            val atLeft = activity.getString(R.string.overlay_crop_at_left)
+            assertEquals(
+                listOf(activity.getString(R.string.overlay_crop_size, 30, 25), activity.getString(R.string.overlay_crop_position, 0, 20), atLeft).joinToString(". "),
+                box.config.getOrNull(SemanticsProperties.StateDescription),
+            )
+            val moveLeft = box.config[SemanticsActions.CustomActions].single { it.label == activity.getString(R.string.overlay_crop_move_left) }
+            assertTrue(moveLeft.action())
+            assertEquals(listOf(atLeft), spoken)
+            assertEquals(0, changes)
+        }
     }
 
     private fun resultsSheetHeaderFailureAndLoadingSemanticsAndLargeFontLayout() {
@@ -218,12 +250,13 @@ class OverlayAccessibilityTest {
         var loadingState = true
         var failedState = false
         var closed = false
-        var dismissed = false
         val session = object : ResultsSheetSession {
             override val isOpen get() = !closed
             override val failed get() = failedState
             override val loading get() = loadingState
             override val target get() = "https://example.org/?q=test"
+            override val browserLabel get() = R.string.overlay_open_browser
+            override fun problem(context: android.content.Context) = SheetProblem("Synthetic problem", listOf(SheetAction(R.string.overlay_retry) {}))
             override val canClearSession get() = true
             override fun clearSession(onComplete: (Boolean) -> Unit) = onComplete(true)
             override fun noteInteraction() = Unit
@@ -237,7 +270,7 @@ class OverlayAccessibilityTest {
             }
             override fun close() { closed = true }
         }
-        val sheet = ResultsSheet(activity, session, onDismiss = { dismissed = true })
+        val sheet = ResultsSheet(activity, session, onHandoff = {})
         val column = sheet.getChildAt(0) as ViewGroup
         assertEquals(activity.getString(R.string.overlay_results_pane_title), column.accessibilityPaneTitle)
         val header = column.getChildAt(0) as ViewGroup
@@ -261,7 +294,7 @@ class OverlayAccessibilityTest {
         })
         assertTrue(reducedInfo.actionList.any {
             it.id == AccessibilityNodeInfo.ACTION_DISMISS &&
-                it.label == activity.getString(R.string.overlay_results_action_close)
+                it.label == activity.getString(R.string.overlay_back_to_selection)
         })
 
         sheet.settle(ResultsPaneMode.FULL, animate = false)
@@ -285,9 +318,12 @@ class OverlayAccessibilityTest {
         failedState = true
         sheet.updateContent(0xff202124.toInt(), 0xffffffff.toInt(), 0xff9ccbff.toInt())
         val failureMessages = arrayListOf<View>()
-        sheet.findViewsWithText(failureMessages, activity.getString(R.string.overlay_search_unavailable), View.FIND_VIEWS_WITH_TEXT)
+        sheet.findViewsWithText(failureMessages, "Synthetic problem", View.FIND_VIEWS_WITH_TEXT)
         val failureMessage = failureMessages.single()
         assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, failureMessage.accessibilityLiveRegion)
+        val retry = arrayListOf<View>().also { sheet.findViewsWithText(it, activity.getString(R.string.overlay_retry), View.FIND_VIEWS_WITH_TEXT) }.single() as Button
+        val minPx = (48f * activity.resources.displayMetrics.density).toInt()
+        assertTrue(retry.minWidth >= minPx && retry.minHeight >= minPx)
 
         // Verify Back to crop does not collide with Clear Session at font scale 2.0 on a narrow 360 dp viewport.
         val largeConfig = Configuration(activity.resources.configuration).apply { fontScale = 2.0f }
@@ -310,7 +346,6 @@ class OverlayAccessibilityTest {
         // ACTION_DISMISS closes the sheet for TalkBack users.
         assertTrue(header.performAccessibilityAction(AccessibilityNodeInfo.ACTION_DISMISS, null))
         assertTrue(closed)
-        assertTrue(dismissed)
     }
 
     private fun sessionNoticeUsesPoliteLiveRegion() {

@@ -73,8 +73,8 @@ class ScreenTranslationTest {
         assertTrue(fakes[0].closed)
         assertEquals("de", fakes[1].requests.single().target)
         assertTrue(controller.loading)
-        fakes[1].callback!!(TranslationResult.Success(listOf("Reisenotizen"), null))
-        fakes[0].callback!!(TranslationResult.Success(listOf("Notes de voyage"), null))
+        fakes[1].callback!!(TranslationResult.Success(listOf("Reisenotizen")))
+        fakes[0].callback!!(TranslationResult.Success(listOf("Notes de voyage")))
         assertFalse(controller.loading)
         assertEquals(listOf("Reisenotizen"), controller.success?.texts)
         assertEquals("de", store.target)
@@ -117,7 +117,7 @@ class ScreenTranslationTest {
         assertEquals(1f, controller.controlsPosition)
         controller.dragControls(-0.25f)
         controller.languages("en", "de")
-        fakes.last().callback!!(TranslationResult.Success(listOf("Reisenotizen"), null))
+        fakes.last().callback!!(TranslationResult.Success(listOf("Reisenotizen")))
         assertEquals(0.75f, controller.controlsPosition)
         // A tap away sends it to the farther end, wherever it was left.
         controller.moveControls()
@@ -146,6 +146,23 @@ class ScreenTranslationTest {
         assertTrue(fakes.single().closed)
         assertNull(controller.result)
         assertEquals(R.string.translate_offline, controller.message)
+    }
+
+    @Test fun anOfflineFirstAttemptKeepsTheConsentPromptAndDoesNotSubmitOnReconnect() {
+        val fakes = mutableListOf<Fake>()
+        var online = false
+        val state = ScreenTranslation(context, scope, listOf(provider(true, fakes))) { online }
+        state.open(blocks)
+        state.submit()
+        assertTrue(state.needsConsent)
+        assertEquals(R.string.translate_offline, state.message)
+        online = true
+        state.languages("auto", "fr")
+        assertTrue(state.needsConsent)
+        assertTrue(fakes.isEmpty())
+        state.submit()
+        assertFalse(state.needsConsent)
+        assertEquals(1, fakes.single().requests.size)
     }
 
     @Test fun offlineRemoteProviderAndEmptyScreensNeverCreateATranslator() {
@@ -192,7 +209,7 @@ class ScreenTranslationTest {
         assertTrue(remoteFakes.single().closed)
         assertEquals("en", controller.target)
         assertEquals(TranslationRequest(listOf("Travel notes"), "ru", "en"), localFakes[2].requests.single())
-        localFakes[2].callback!!(TranslationResult.Success(listOf("Travel notes"), null))
+        localFakes[2].callback!!(TranslationResult.Success(listOf("Travel notes")))
         assertEquals("local", store.provider)
 
         // A source the next provider lacks becomes Detect.
