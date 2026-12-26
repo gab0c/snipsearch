@@ -9,8 +9,8 @@ import android.os.SystemClock
 import com.snipsearch.R
 
 /** Copies [text] exactly. False when Android has no clipboard or refused the write. */
-internal fun Context.copyText(text: String): Boolean =
-    copyClip(ClipData.newPlainText(getString(R.string.overlay_clip_label), text))
+internal fun Context.copyText(text: String, sensitive: Boolean = false): Boolean =
+    copyClip(ClipData.newPlainText(getString(R.string.overlay_clip_label), text), sensitive = sensitive)
 
 /**
  * Puts [clip] on the clipboard and returns whether it got there. Android drops a write it doesn't
@@ -19,11 +19,14 @@ internal fun Context.copyText(text: String): Boolean =
  * overlay that closed during a slow copy has lost: pass [focused] false to accept a write that
  * can't be checked.
  */
-internal fun Context.copyClip(clip: ClipData, focused: Boolean = true): Boolean = try {
+internal fun Context.copyClip(clip: ClipData, focused: Boolean = true, sensitive: Boolean = false): Boolean = try {
     val clipboard = getSystemService(ClipboardManager::class.java)
     if (clipboard == null) false else {
         val mark = SystemClock.elapsedRealtimeNanos()
-        clip.description.extras = PersistableBundle().apply { putLong(COPY_MARK, mark) }
+        clip.description.extras = PersistableBundle().apply {
+            putLong(COPY_MARK, mark)
+            if (sensitive) putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+        }
         clipboard.setPrimaryClip(clip)
         clipWasWritten(mark, clipboard.primaryClipDescription, focused)
     }

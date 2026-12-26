@@ -6,8 +6,11 @@ import android.animation.TimeInterpolator
 import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Insets as AndroidInsets
+import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.view.Gravity
@@ -38,24 +41,25 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.tappableElement
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
@@ -74,10 +78,42 @@ internal enum class ResultsPaneMode { FULL, REDUCED }
 /** What the next Back press does: one level at a time. */
 internal enum class BackLevel { PAGE, RESULTS, OVERLAY }
 
-/** Why the sheet shows no results, and what the user can do about it besides going back. */
-internal class SheetProblem(val message: String, val actions: List<SheetAction>)
+/** Theme roles passed from the active Compose theme into the native [ResultsSheet] views. */
+internal data class SheetThemeColors(
+    val surface: Int,
+    val onSurface: Int,
+    val onSurfaceVariant: Int,
+    val primary: Int,
+    val onPrimary: Int,
+) {
+    companion object {
+        val DefaultDark = SheetThemeColors(
+            surface = 0xff202124.toInt(),
+            onSurface = 0xffffffff.toInt(),
+            onSurfaceVariant = 0xffcac4d0.toInt(),
+            primary = 0xff9ccbff.toInt(),
+            onPrimary = 0xff003258.toInt(),
+        )
+    }
+}
 
-internal class SheetAction(@param:StringRes val label: Int, val enabled: Boolean = true, val run: () -> Unit)
+internal fun ColorScheme.sheetColors() = SheetThemeColors(
+    surface.toArgb(), onSurface.toArgb(), onSurfaceVariant.toArgb(), primary.toArgb(), onPrimary.toArgb(),
+)
+
+/** Why the sheet shows no results, and what the user can do about it besides header actions. */
+internal class SheetProblem(
+    val title: String,
+    val hint: String? = null,
+    val actions: List<SheetAction>,
+)
+
+internal class SheetAction(
+    @param:StringRes val label: Int,
+    val enabled: Boolean = true,
+    val filled: Boolean = true,
+    val run: () -> Unit,
+)
 
 /** What a [ResultsSheet] needs from the text or image search it shows. */
 internal interface ResultsSheetSession {
@@ -119,7 +155,7 @@ internal class ResultsSheet(
     private val session: ResultsSheetSession,
     /** The size to open at. A window too short for a useful reduced sheet always opens expanded. */
     initialMode: ResultsPaneMode = ResultsPaneMode.REDUCED,
-    /** Names every way back from the results: the arrow, the button on a problem and the dismiss action. */
+    /** Names every way back from the results: the arrow and the dismiss action. */
     @param:StringRes private val backLabel: Int = R.string.overlay_back_to_selection,
     /** Ends the overlay once the browser has taken the search. */
     private val onHandoff: () -> Unit,
@@ -196,18 +232,41 @@ internal class ResultsSheet(
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         visibility = View.GONE
     }
+    private val problemTitle = TextView(context).apply {
+        textSize = 22f
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+    private val problemHint = TextView(context).apply {
+        textSize = 14f
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        visibility = View.GONE
+    }
+    private val problemText = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        isScreenReaderFocusable = true
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        addView(problemTitle, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        addView(problemHint, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(4)
+        })
+    }
+    private val actionsContainer = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.START
+    }
     private val failure = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(0, 0, 0, dp(24))
+        gravity = Gravity.START
+        setPadding(dp(16), dp(16), dp(16), dp(24))
+        addView(problemText, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        addView(actionsContainer, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(12)
+        })
     }
     private val failureScroll = ScrollView(context).apply {
         isFillViewport = true
         addView(failure, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-    }
-    private val message = TextView(context).apply {
-        textSize = 16f
-        setPadding(dp(16), dp(16), dp(16), dp(8))
-        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
     }
     private val globe = requireNotNull(context.getDrawable(R.drawable.ic_browser)).mutate()
     private val arrow = requireNotNull(context.getDrawable(R.drawable.ic_north_east)).mutate().apply {
@@ -233,41 +292,54 @@ internal class ResultsSheet(
     private fun showBrowserIcons() =
         browser.setCompoundDrawablesRelative(browserIcon, null, if (session.browserSearchesAgain) searchAgain else arrow, null)
 
-    private var shownActions = emptyList<Int>()
+    private var shownActions = emptyList<Pair<Int, Boolean>>()
 
-    /** Fills the failure pane: the session's actions, then the browser if it can take over, then the way back. */
-    private fun showProblem(link: Int, background: Int) {
+    /** Fills the failure pane with only the session's own actions; back and browser stay in the header. */
+    private fun showProblem(colors: SheetThemeColors) {
         val problem = session.problem(context)
-        if (message.text.toString() != problem.message) message.text = problem.message
-        val actions = problem.actions +
-            listOfNotNull(session.target?.let { SheetAction(session.browserLabel) { openBrowser() } }) +
-            SheetAction(backLabel) { closeResults() }
-        val labels = actions.map { it.label }
-        // Kept when nothing changed, so a screen reader does not lose its place.
-        if (labels != shownActions) {
-            shownActions = labels
-            failure.removeAllViews()
-            failure.addView(message)
-            labels.forEach { failure.addView(actionButton(it), LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
-                marginStart = dp(16); marginEnd = dp(16); topMargin = dp(4)
-            }) }
+        if (problemTitle.text.toString() != problem.title) problemTitle.text = problem.title
+        val hintText = problem.hint?.takeIf(String::isNotBlank)
+        problemHint.visibility = if (hintText == null) View.GONE else View.VISIBLE
+        if (problemHint.text.toString() != hintText.orEmpty()) problemHint.text = hintText.orEmpty()
+        val combined = listOfNotNull(problem.title, hintText).joinToString(". ")
+        if (problemText.contentDescription?.toString() != combined) {
+            problemText.contentDescription = combined
         }
-        actions.forEachIndexed { index, action ->
-            val button = failure.getChildAt(index + 1) as Button
-            button.setTextColor(link)
-            button.background = buttonBackground(background, link)
+        val specs = problem.actions.map { it.label to it.filled }
+        // Kept when nothing changed, so a screen reader or keyboard focus stays in place.
+        if (specs != shownActions) {
+            shownActions = specs
+            actionsContainer.removeAllViews()
+            specs.forEachIndexed { index, (label, filled) ->
+                actionsContainer.addView(
+                    actionButton(label, filled),
+                    LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                        if (index > 0) topMargin = dp(4)
+                    },
+                )
+            }
+        }
+        problem.actions.forEachIndexed { index, action ->
+            val button = actionsContainer.getChildAt(index) as Button
+            button.setTextColor(if (action.filled) colors.onPrimary else colors.primary)
+            button.background = if (action.filled) filledActionBackground(colors) else textActionBackground(colors)
             button.isEnabled = action.enabled
-            button.alpha = if (action.enabled) 1f else .4f
+            button.alpha = if (action.enabled) 1f else .38f
             button.setOnClickListener { if (!closing) action.run() }
         }
     }
 
-    private fun actionButton(@StringRes label: Int) = Button(context, null, android.R.attr.borderlessButtonStyle).apply {
+    private fun actionButton(@StringRes label: Int, filled: Boolean) = Button(context, null, android.R.attr.borderlessButtonStyle).apply {
         isAllCaps = false
         setText(label)
+        textSize = 14f
+        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         minWidth = dp(48)
         minHeight = dp(48)
-        setPadding(dp(20), dp(8), dp(20), dp(8))
+        minimumWidth = dp(48)
+        minimumHeight = dp(48)
+        val side = dp(if (filled) 24 else 12)
+        setPadding(side, dp(10), side, dp(10))
     }
 
     /** The visible sheet owns this live region even while the WebView is loading. */
@@ -360,7 +432,7 @@ internal class ResultsSheet(
         content.addView(body, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         content.addView(progress, LayoutParams(LayoutParams.MATCH_PARENT, dp(PROGRESS_DP), Gravity.TOP))
         sheet.addView(content, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
-        updateContent(0xff202124.toInt(), 0xffffffff.toInt(), 0xff9ccbff.toInt())
+        updateContent(SheetThemeColors.DefaultDark)
     }
 
     private fun modeStateDescription(): String = context.getString(
@@ -381,17 +453,38 @@ internal class ResultsSheet(
             setOnClickListener { onClick() }
         }
 
-    private fun buttonBackground(background: Int, link: Int): RippleDrawable {
-        val fill = GradientDrawable().apply {
+    private fun borderlessHeaderBackground(rippleColor: Int): RippleDrawable {
+        val mask = GradientDrawable().apply {
             cornerRadius = dp(24).toFloat()
-            setColor(Color(link).copy(alpha = .14f).compositeOver(Color(background)).toArgb())
+            setColor(android.graphics.Color.WHITE)
         }
-        return RippleDrawable(ColorStateList.valueOf(Color(link).copy(alpha = .24f).toArgb()), fill, null)
+        return RippleDrawable(ColorStateList.valueOf(Color(rippleColor).copy(alpha = .12f).toArgb()), null, mask)
     }
 
-    fun updateContent(background: Int, foreground: Int, link: Int) {
-        surface.setColor(background)
-        grip.background = GradientDrawable().apply { setColor(foreground); cornerRadius = dp(2).toFloat() }
+    private fun filledActionBackground(colors: SheetThemeColors): Drawable {
+        val fill = GradientDrawable().apply {
+            cornerRadius = dp(100).toFloat()
+            setColor(colors.primary)
+        }
+        val ripple = RippleDrawable(ColorStateList.valueOf(Color(colors.onPrimary).copy(alpha = .12f).toArgb()), fill, null)
+        return InsetDrawable(ripple, 0, dp(4), 0, dp(4))
+    }
+
+    private fun textActionBackground(colors: SheetThemeColors): Drawable {
+        val mask = GradientDrawable().apply {
+            cornerRadius = dp(100).toFloat()
+            setColor(android.graphics.Color.WHITE)
+        }
+        val ripple = RippleDrawable(ColorStateList.valueOf(Color(colors.primary).copy(alpha = .12f).toArgb()), null, mask)
+        return InsetDrawable(ripple, 0, dp(4), 0, dp(4))
+    }
+
+    fun updateContent(colors: SheetThemeColors) {
+        surface.setColor(colors.surface)
+        grip.background = GradientDrawable().apply {
+            setColor(Color(colors.onSurfaceVariant).copy(alpha = .4f).toArgb())
+            cornerRadius = dp(2).toFloat()
+        }
         val showBrowser = session.target != null
         if (showBrowser && browser.visibility != View.VISIBLE) browser.fadeIn()
         browser.visibility = if (showBrowser) View.VISIBLE else View.GONE
@@ -401,19 +494,20 @@ internal class ResultsSheet(
             browser.tooltipText = browserLabel
         }
         showBrowserIcons()
-        message.setTextColor(foreground)
-        globe.setTint(link)
-        arrow.setTint(link)
-        searchAgain.setTint(link)
-        browser.background = buttonBackground(background, link)
-        clear.background = buttonBackground(background, link)
-        progress.indeterminateTintList = ColorStateList.valueOf(link)
-        if (session.isOpen && session.failed) showProblem(link, background)
-        clear.imageTintList = ColorStateList.valueOf(link)
-        back.background = buttonBackground(background, link)
-        back.imageTintList = ColorStateList.valueOf(link)
+        problemTitle.setTextColor(colors.onSurface)
+        problemHint.setTextColor(colors.onSurfaceVariant)
+        globe.setTint(colors.onSurfaceVariant)
+        arrow.setTint(colors.onSurfaceVariant)
+        searchAgain.setTint(colors.onSurfaceVariant)
+        browser.background = borderlessHeaderBackground(colors.onSurfaceVariant)
+        clear.background = borderlessHeaderBackground(colors.onSurfaceVariant)
+        progress.indeterminateTintList = ColorStateList.valueOf(colors.primary)
+        if (session.isOpen && session.failed) showProblem(colors)
+        clear.imageTintList = ColorStateList.valueOf(colors.onSurfaceVariant)
+        back.background = borderlessHeaderBackground(colors.onSurfaceVariant)
+        back.imageTintList = ColorStateList.valueOf(colors.onSurfaceVariant)
         clear.isEnabled = session.canClearSession
-        clear.alpha = if (clear.isEnabled) 1f else .4f
+        clear.alpha = if (clear.isEnabled) 1f else .38f
         val previous = body.getChildAt(0)
         session.renderInto(body, failureScroll)
         if (previous !== failureScroll && failureScroll.parent === body) failureScroll.fadeIn()
@@ -432,6 +526,16 @@ internal class ResultsSheet(
         if (statusAnnouncement.text.toString() != nextStatus) {
             statusAnnouncement.text = nextStatus
         }
+    }
+
+    override fun dispatchApplyWindowInsets(insets: ViewInsets): ViewInsets {
+        // ResultsSheetPane reserves WindowInsets.imeAnimationTarget below this sheet in a single
+        // layout pass; strip IME insets here so the embedded WebView does not subtract the
+        // keyboard height a second time and bounce its visualViewport during IME animations.
+        val withoutIme = ViewInsets.Builder(insets)
+            .setInsets(ViewInsets.Type.ime(), AndroidInsets.NONE)
+            .build()
+        return super.dispatchApplyWindowInsets(withoutIme)
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -539,7 +643,7 @@ internal class ResultsSheet(
         if (tap) {
             val tapGeneration = generation
             // UP reaches the page at its original coordinates before translation changes.
-            post { if (!closing && session.isOpen && generation == tapGeneration) settle(ResultsPaneMode.FULL) }
+            post { if (!closing && session.isOpen && generation == tapGeneration && mode != ResultsPaneMode.FULL) settle(ResultsPaneMode.FULL) }
         }
         if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
             gestureActive = false
@@ -669,17 +773,19 @@ private fun TextSearchSession.asSheetSession(): ResultsSheetSession {
         override val failed get() = text.failed
         override val loading get() = text.loading
         override val waitingForPage get() = text.waitingForPage
-        override val target get() = text.target
-        // Only the original search: the page the user moved to can carry session identifiers.
-        override val browserLabel get() = R.string.overlay_open_original_search
+        override val target get() = text.browserTarget
+        override val browserLabel get() = R.string.overlay_open_browser
         override fun problem(context: Context): SheetProblem {
-            val message = when (text.failure) {
-                UploadFailureReason.OFFLINE -> context.getString(R.string.overlay_search_offline)
-                UploadFailureReason.UNREACHABLE -> context.getString(R.string.overlay_search_unreachable, text.engineName)
-                UploadFailureReason.TIMEOUT -> context.getString(R.string.overlay_search_timeout, text.engineName)
-                else -> context.getString(R.string.overlay_search_unavailable)
+            val (title, hint) = when (text.failure) {
+                UploadFailureReason.OFFLINE -> context.getString(R.string.overlay_search_offline) to
+                    context.getString(R.string.overlay_search_offline_hint)
+                UploadFailureReason.UNREACHABLE -> context.getString(R.string.overlay_search_unreachable, text.engineName) to
+                    context.getString(R.string.overlay_search_retry_hint)
+                UploadFailureReason.TIMEOUT -> context.getString(R.string.overlay_search_timeout, text.engineName) to
+                    context.getString(R.string.overlay_search_retry_hint)
+                else -> context.getString(R.string.overlay_search_unavailable) to null
             }
-            return SheetProblem(message, listOf(SheetAction(R.string.overlay_retry) { text.retry() }))
+            return SheetProblem(title, hint, listOf(SheetAction(R.string.overlay_retry) { text.retry() }))
         }
         override val canClearSession get() = text.canClearSession
         override fun clearSession(onComplete: (Boolean) -> Unit) = text.clearSession(onComplete)
@@ -693,9 +799,11 @@ private fun TextSearchSession.asSheetSession(): ResultsSheetSession {
 }
 
 /**
- * Draw the page behind the transparent gesture handle. Only reserve a surface strip for
- * system buttons and cutouts that actually obscure content. IME padding consumes its share.
+ * Draw the page behind the transparent gesture handle. Reserve an opaque surface strip at the
+ * bottom for the target IME height, system navigation buttons, and cutouts in one step (never
+ * resizing the embedded WebView per animation frame).
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ResultsSheetPane(
     sheet: ResultsSheet,
@@ -722,14 +830,17 @@ internal fun ResultsSheetPane(
         modifier
             .graphicsLayer { translationY = size.height * exit.value }
             .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-            .windowInsetsPadding(WindowInsets.ime),
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
     ) {
         AndroidView(factory = { sheet }, modifier = Modifier.fillMaxWidth().weight(1f), update = update)
         Box(
             Modifier
                 .fillMaxWidth()
-                .windowInsetsBottomHeight(WindowInsets.tappableElement.union(WindowInsets.displayCutout))
+                .windowInsetsBottomHeight(
+                    WindowInsets.imeAnimationTarget
+                        .union(WindowInsets.tappableElement)
+                        .union(WindowInsets.displayCutout),
+                )
                 .background(surface)
                 // Part of the sheet: a touch here must not reach the screenshot beneath.
                 .pointerInput(Unit) {

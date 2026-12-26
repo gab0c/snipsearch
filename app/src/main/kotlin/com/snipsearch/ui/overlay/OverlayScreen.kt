@@ -447,6 +447,7 @@ internal fun OverlayScreen(
                         // Kept while the button is hidden, to tell when it can come back.
                         onTranslatePlaced = { if (it != null) translateBounds = it },
                         uncoveredTop = liveStatusBar,
+                        codeObstacles = { listOfNotNull(toolbarBounds, translateBounds) },
                         links = if (search.isOpen) emptyList() else codeScans.visibleCodes(region),
                         // A resumed scan would log time spent in image mode as OCR latency.
                         timing = timing.takeIf { resumedFullScanId == 0L },
@@ -629,6 +630,7 @@ internal fun BoxScope.TextSelection(
     onToolbarPlaced: (ComposeRect?) -> Unit = {},
     onTranslatePlaced: (ComposeRect?) -> Unit = {},
     onNoText: (Boolean) -> Unit = {},
+    codeObstacles: () -> List<ComposeRect> = { emptyList() },
 ) {
     val context = LocalContext.current
     val textEngine = remember(context) { SearchEngine.of(ProviderSelectionStore(context).textProvider) }
@@ -743,6 +745,7 @@ internal fun BoxScope.TextSelection(
             if (copied) preview.copied(selection ?: imageRegion)
             onCopied(copied)
         },
+        avoid = codeObstacles,
     )
     // Translation uses only visible OCR lines. Assist-only fallback bounds can be displaced.
     if (translation != null && !search.isOpen && ocrComplete && ocrLines.isNotEmpty() && anyVisible) {

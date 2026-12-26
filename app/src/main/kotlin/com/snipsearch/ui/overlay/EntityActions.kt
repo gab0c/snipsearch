@@ -63,7 +63,8 @@ internal fun Context.actOn(
             if (BrowserLinkLauncher.open(this, Uri.parse(url))) onExternalAction()
         }
         EntityKind.FLIGHT -> onFlight(entity.value)
-        EntityKind.COUPON, EntityKind.TRACKING, EntityKind.QR_CODE, EntityKind.BARCODE -> onCopied(copyText(entity.value))
+        EntityKind.COUPON, EntityKind.TRACKING -> onCopied(copyText(entity.value))
+        EntityKind.QR_CODE, EntityKind.BARCODE -> onCopied(copyText(entity.value, sensitive = isSensitiveCodePayload(entity)))
         else -> {
             val intent = entity.externalIntent() ?: return
             try {

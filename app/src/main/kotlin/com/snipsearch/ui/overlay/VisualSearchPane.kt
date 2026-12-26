@@ -11,7 +11,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -44,8 +43,9 @@ internal fun VisualSearchPane(
         }
         visualResultsSheet(context, session, body, onBack, onHandoff)
     }
+    val sheetColors = colors.sheetColors()
     ResultsSheetPane(host, colors.surface, modifier) {
-        it.updateContent(colors.surface.toArgb(), colors.onSurface.toArgb(), colors.primary.toArgb())
+        it.updateContent(sheetColors)
     }
 }
 
@@ -71,22 +71,39 @@ private class VisualSheetSession(
     override fun problem(context: Context): SheetProblem {
         val retry = SheetAction(R.string.overlay_retry, run = visual::retry)
         val searchAgain = SheetAction(R.string.overlay_search_again, enabled = !visual.clearingSession, run = visual::retry)
-        fun problem(@StringRes message: Int, vararg actions: SheetAction) =
-            SheetProblem(context.getString(message, visual.engineName), actions.toList())
+        fun problem(@StringRes title: Int, @StringRes hint: Int? = null, vararg actions: SheetAction) = SheetProblem(
+            title = context.getString(title, visual.engineName),
+            hint = hint?.let(context::getString),
+            actions = actions.toList(),
+        )
         return when (visual.phase) {
-            VisualSearchSession.Phase.OFFLINE -> problem(R.string.visual_offline, retry)
-            VisualSearchSession.Phase.UNREACHABLE -> problem(R.string.overlay_search_unreachable, retry)
-            VisualSearchSession.Phase.TIMED_OUT -> problem(R.string.overlay_search_timeout, retry)
+            VisualSearchSession.Phase.OFFLINE -> problem(
+                R.string.overlay_search_offline,
+                R.string.overlay_search_offline_hint,
+                retry,
+            )
+            VisualSearchSession.Phase.UNREACHABLE -> problem(
+                R.string.overlay_search_unreachable,
+                R.string.overlay_search_retry_hint,
+                retry,
+            )
+            VisualSearchSession.Phase.TIMED_OUT -> problem(
+                R.string.overlay_search_timeout,
+                R.string.overlay_search_retry_hint,
+                retry,
+            )
             VisualSearchSession.Phase.CLEARED -> when {
-                visual.clearingSession -> problem(R.string.privacy_clearing, searchAgain)
+                visual.clearingSession -> problem(R.string.privacy_clearing, null, searchAgain)
                 // Clearing and searching are separate: another try at clearing never uploads the image.
                 visual.clearFailed -> problem(
-                    R.string.overlay_image_clear_failed,
-                    SheetAction(R.string.overlay_clear_again) { visual.clearSession() }, searchAgain,
+                    R.string.overlay_image_clear_failed_title,
+                    R.string.overlay_image_clear_failed_hint,
+                    SheetAction(R.string.overlay_clear_again, filled = true) { visual.clearSession() },
+                    SheetAction(R.string.overlay_search_again, enabled = !visual.clearingSession, filled = false, run = visual::retry),
                 )
-                else -> problem(R.string.visual_session_ended, searchAgain)
+                else -> problem(R.string.visual_session_ended_title, R.string.visual_session_ended_hint, searchAgain)
             }
-            else -> problem(R.string.visual_error, retry)
+            else -> problem(R.string.overlay_search_unavailable, null, retry)
         }
     }
     override val loading get() = visual.phase == VisualSearchSession.Phase.PREPARING ||

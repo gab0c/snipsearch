@@ -24,7 +24,6 @@ import com.snipsearch.R
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import com.snipsearch.search.ProviderResult
 import com.snipsearch.search.SearchProviderConfig
@@ -55,6 +54,12 @@ internal class TextSearchSession(
     // query stays launchable. The global clear already wipes every jar: no strict hide follows.
     fun clearSession(onComplete: (Boolean) -> Unit = {}) { cookies.clearSession(onComplete); close(hideCookies = false) }
     var target by mutableStateOf<String?>(null); private set
+    // Read at handoff so same-document history changes count and stale page callbacks cannot win.
+    val browserTarget: String? get() {
+        val original = target ?: return null
+        if (!authorized || failed || waitingForPage) return original
+        return safeBrowserPage(webView?.url, webPolicy) ?: original
+    }
     var isOpen by mutableStateOf(false); private set
     /** Why the results could not load, or null while they load or show. */
     var failure by mutableStateOf<UploadFailureReason?>(null); private set
@@ -386,6 +391,15 @@ internal class TextSearchSession(
     }
 }
 
+/** Accepts an embedded text-results URL for browser handoff only when it is safe and not an opaque redirector. */
+internal fun safeBrowserPage(raw: String?, policy: ProviderTextNavigation?): String? {
+    if (raw.isNullOrBlank()) return null
+    val uri = Uri.parse(raw)
+    if (!TextSearchPolicy.isSafeBrowserLink(uri)) return null
+    if (policy != null && policy.isOpaqueRedirect(uri)) return null
+    return raw
+}
+
 private const val REDIRECT_WINDOW_MS = 10_000L
 
 private fun blockedResponse() = WebResourceResponse("text/plain", "UTF-8", byteArrayOf().inputStream())
@@ -411,7 +425,8 @@ private fun hasNetwork(context: Context): Boolean {
     val context = LocalContext.current
     val host = remember(session, context) { ResultsSheet(context, session, onHandoff) }
     val colors = MaterialTheme.colorScheme
+    val sheetColors = colors.sheetColors()
     ResultsSheetPane(host, colors.surface, modifier) {
-        it.updateContent(colors.surface.toArgb(), colors.onSurface.toArgb(), colors.primary.toArgb())
+        it.updateContent(sheetColors)
     }
 }
