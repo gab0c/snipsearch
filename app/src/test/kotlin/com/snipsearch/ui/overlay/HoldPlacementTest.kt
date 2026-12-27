@@ -143,6 +143,21 @@ class HoldPlacementTest {
         assertEquals(narrowPortrait.width, widestHoldChoice(2, 72f, button(narrowPortrait.center), narrowPortrait, spacing, readable = 140f), 0.01f)
     }
 
+    @Test fun largeTextInShortWindowsStaysClearOfTheFinger() {
+        for (scale in listOf(1f, 1.3f, 1.6f, 2f)) {
+            val tall = maxOf(48f, 40f * scale + 12f)
+            val readable = minOf(260f, 66f + 74f * scale)
+            for (height in 200..360 step 10) for (rtl in listOf(false, true)) for (x in 24..496 step 20) {
+                val area = Rect(0f, 0f, 520f, height.toFloat())
+                val b = button(Offset(x.toFloat(), height * 0.4f))
+                val name = 66f + 147f * scale
+                val width = minOf(260f, name, widestHoldChoice(2, tall, b, area, spacing, readable)).toInt()
+                val sizes = List(2) { IntSize(width, if (width < name.toInt()) tall.toInt() else 48) }
+                check(holdChoiceRects(sizes, b, area, spacing, rtl), sizes, b, area, "font $scale, $height tall, button at $x, rtl=$rtl")
+            }
+        }
+    }
+
     @Test fun translateButtonInTopRightCornerFansToStartSide() {
         val translate = Rect(portrait.right - 132f, portrait.top + 4f, portrait.right - 8f, portrait.top + 52f)
         for (count in 1..2) {

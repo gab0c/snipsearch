@@ -2,13 +2,18 @@
 <!-- Marks Brave Search as a search engine choice. Our own drawing, bundled in the app. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
-    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-    <path android:pathData="M8.4,1.4 H15.6 L17.5,3.7 Q19.5,3 20.6,4.1 L22.2,5.8 L21.6,7.1 L22.3,8.7 L20,16.8 Q19.6,18.3 18.2,19.2 L12.8,22.6 Q12,23.1 11.2,22.6 L5.8,19.2 Q4.4,18.3 4,16.8 L1.7,8.7 L2.4,7.1 L1.8,5.8 L3.4,4.1 Q4.5,3 6.5,3.7 Z">
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:pathData="M9.13,3.16 C9.6,0.7 14.4,0.7 14.87,3.16 C16.7,1.45 20.58,4.27 19.52,6.53 C22,6.22 23.49,10.79 21.3,12 C23.49,13.21 22,17.77 19.52,17.47 C20.58,19.73 16.7,22.55 14.87,20.84 C14.4,23.3 9.6,23.3 9.13,20.84 C7.3,22.55 3.42,19.73 4.48,17.47 C2,17.78 0.51,13.21 2.7,12 C0.51,10.79 2,6.22 4.48,6.53 C3.42,4.27 7.3,1.45 9.13,3.16 Z">
         <aapt:attr name="android:fillColor">
-            <gradient android:startX="3" android:startY="15" android:endX="20" android:endY="11"
-                android:startColor="#FF6200" android:centerColor="#FF420D" android:endColor="#F62B08" />
+            <gradient android:startX="4" android:startY="4" android:endX="18" android:endY="20"
+                android:startColor="#FF7910" android:centerColor="#FF4B0A" android:endColor="#F23612" />
         </aapt:attr>
     </path>
-    <path android:fillColor="#FF4422" android:pathData="M8.4,1.4 H15.6 L17.5,3.7 Q19.5,3 20.6,4.1 Q18.6,3.8 17,5.6 L12,7 L7,5.6 Q5.4,3.8 3.4,4.1 Q4.5,3 6.5,3.7 Z" />
-    <path android:fillColor="#FFFFFF" android:pathData="M7,5 L9.4,5.5 C10.3,5.4 11.2,4.8 12,4.8 C12.8,4.8 13.7,5.4 14.6,5.5 L17,5 L19.3,8.2 Q20,9.1 19,10.1 L17.2,12 Q16.6,12.6 17,13.5 Q17.8,15.1 15.6,16.1 Q13.8,15.6 12.7,14.1 L15,12.5 Q15.3,12.3 15.1,11.9 L14.3,10.4 Q14,9.8 14.7,9.5 L17.5,8 Q15,7.3 12.8,8.2 L13.4,11.6 Q12,12.1 10.6,11.6 L11.2,8.2 Q9,7.3 6.5,8 L9.3,9.5 Q10,9.8 9.7,10.4 L8.9,11.9 Q8.7,12.3 9,12.5 L11.3,14.1 Q10.2,15.6 8.4,16.1 Q6.2,15.1 7,13.5 Q7.4,12.6 6.8,12 L5,10.1 Q4,9.1 4.7,8.2 Z M9,17.4 L11.5,16.2 Q12,16 12.5,16.2 L15,17.4 L12.4,19.5 Q12,19.8 11.6,19.5 Z" />
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M6.3,9 C4.1,7 5.1,4.4 7,5.1 L9.2,6.2 Q12,4.7 14.8,6.2 L17,5.1 C18.9,4.4 19.9,7 17.7,9 Q18.3,12 16.4,14 Q16.4,16.6 14.5,16.6 Q13.3,16.6 12,15.6 Q10.7,16.6 9.5,16.6 Q7.6,16.6 7.6,14 Q5.7,12 6.3,9 Z" />
+    <path android:fillColor="#F4460A"
+        android:pathData="M7.9,9 Q9.5,9 10.7,10.1 L10.1,11.6 Q8.1,11.4 7.9,9 Z M16.1,9 Q14.5,9 13.3,10.1 L13.9,11.6 Q15.9,11.4 16.1,9 Z M9.8,13.1 Q12,12.3 14.2,13.1 Q14,14.4 12,15.9 Q10,14.4 9.8,13.1 Z" />
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M9.2,18 Q12,18.5 14.8,18 Q12,22 9.2,18 Z" />
 </vector>

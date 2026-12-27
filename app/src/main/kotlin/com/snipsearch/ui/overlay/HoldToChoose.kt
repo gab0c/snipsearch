@@ -341,6 +341,7 @@ internal fun HoldChoicesLayer(host: HoldChoicesHost, modifier: Modifier = Modifi
     val density = LocalDensity.current
     val insets = WindowInsets.safeDrawing
     val opened = host.open
+    val lineHeight = MaterialTheme.typography.labelLarge.lineHeight
     Layout(
         content = {
             opened?.choices?.forEachIndexed { index, choice ->
@@ -360,8 +361,10 @@ internal fun HoldChoicesLayer(host: HoldChoicesHost, modifier: Modifier = Modifi
         val spacing = HoldSpacing(GAP.toPx(), CLEARANCE.toPx(), BOW.toPx())
         val widest = if (opened == null) 0f else {
             // A column opens over or under its button, so the room beside it doesn't matter.
-            val readable = if (opened.column) Float.POSITIVE_INFINITY else PILL_READABLE.toPx()
-            minOf(PILL_MAX.toPx(), widestHoldChoice(measurables.size, PILL_TALLEST.toPx(), opened.button, area, spacing, readable))
+            val readable = if (opened.column) Float.POSITIVE_INFINITY
+            else minOf(PILL_MAX.toPx(), (PILL_HEIGHT + PILL_END).toPx() + NAME_READABLE.toPx())
+            val tallest = maxOf(PILL_HEIGHT.toPx(), 2 * (lineHeight.toPx() + PILL_TEXT_MARGIN.toPx()))
+            minOf(PILL_MAX.toPx(), widestHoldChoice(measurables.size, tallest, opened.button, area, spacing, readable))
         }
         val tiles = measurables.map { it.measure(Constraints(maxWidth = widest.toInt())) }
         val rects = if (opened == null) emptyList() else holdChoiceRects(
@@ -423,7 +426,7 @@ private fun ChoiceTile(choice: HoldChoice, hold: OpenHold, index: Int) {
                 }
                 Text(
                     choice.name,
-                    Modifier.padding(vertical = 6.dp),
+                    Modifier.padding(vertical = PILL_TEXT_MARGIN),
                     style = MaterialTheme.typography.labelLarge,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -453,12 +456,11 @@ private val CLEARANCE = 20.dp
 private val BOW = 16.dp
 private val MARGIN = 8.dp
 private val PILL_HEIGHT = 48.dp
-/** Room to allow for a name on two lines of large text. */
-private val PILL_TALLEST = 72.dp
 private val PILL_END = 18.dp
 private val PILL_MAX = 260.dp
-/** Room for an icon and a name such as "Copy with line breaks" on two lines. Grows with the font size. */
-private val PILL_READABLE = 140.sp
+private val PILL_TEXT_MARGIN = 6.dp
+/** Room for a name such as "Copy with line breaks" on two lines. */
+private val NAME_READABLE = 74.sp
 private const val FAN_DURATION_MILLIS = 150
 private const val FAN_STAGGER_MILLIS = 25
 private const val FAN_GROWTH = 1.06f

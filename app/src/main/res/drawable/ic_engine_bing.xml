@@ -2,23 +2,18 @@
 <!-- Marks Bing as a search engine choice. Our own drawing, bundled in the app. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:aapt="http://schemas.android.com/aapt"
-    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-    <path android:pathData="M4.6,2.5 Q4.6,0.8 6.1,1.6 L9.2,3.4 Q10.1,4 10.1,5.5 V20 L6.1,20.6 Q4.6,19.9 4.6,18.2 Z">
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:pathData="M4,2.5 Q4,1 5.5,1.7 L8,3 Q9,3.6 9,5 V10.9 L4,14 Z">
         <aapt:attr name="android:fillColor">
-            <gradient android:startX="7" android:startY="2" android:endX="7" android:endY="20"
-                android:startColor="#24C5F6" android:centerColor="#078CEB" android:endColor="#102A79" />
+            <gradient android:startX="7" android:startY="2" android:endX="7" android:endY="14"
+                android:startColor="#28C2FC" android:centerColor="#097FF0" android:endColor="#133AB6" />
         </aapt:attr>
     </path>
-    <path android:pathData="M4.6,17.7 C4.6,19.2 5.7,19.6 7.2,18.7 L16.6,13.1 L20,13.5 Q20.4,15.6 19,17 Q18.5,17.5 17.8,17.9 L10.9,22.1 Q9.3,23.1 7.7,22.1 L5.9,21 Q4.6,20.2 4.6,17.7 Z">
+    <path android:fillType="evenOdd" android:pathData="M4,14 C4,9.7 7.5,7.1 12.3,6.7 L20.5,6 V14 A8.25,8.25 0 0,1 4,14 Z M8.6,14 A3.65,3.65 0 0,0 15.9,14 V10.6 L12.1,10.8 Q8.6,11 8.6,14 Z">
         <aapt:attr name="android:fillColor">
-            <gradient android:startX="6" android:startY="21" android:endX="19" android:endY="15"
-                android:startColor="#2050C9" android:centerColor="#009CDB" android:endColor="#0A307C" />
-        </aapt:attr>
-    </path>
-    <path android:pathData="M12,8.3 Q11.4,6.4 13.3,7.1 L17.3,8.8 C20.6,10 21.7,14.3 19,17 C19.2,15.7 18,14.7 16.1,14 L14.7,13.5 Q13.3,13 12.9,11.5 Z">
-        <aapt:attr name="android:fillColor">
-            <gradient android:startX="12" android:startY="8" android:endX="19" android:endY="16"
-                android:startColor="#3EE5CF" android:centerColor="#11C9E0" android:endColor="#0087DC" />
+            <gradient android:startX="8" android:startY="21" android:endX="17" android:endY="7"
+                android:startColor="#1948DE" android:centerColor="#018FEE" android:endColor="#0FCEBF" />
         </aapt:attr>
     </path>
 </vector>
