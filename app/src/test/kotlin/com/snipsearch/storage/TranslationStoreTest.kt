@@ -32,9 +32,6 @@ class TranslationStoreTest {
         assertFalse(TranslationStore(context).confirmed("a"))
         assertTrue(TranslationStore(context).confirmed("b"))
         assertEquals("zh-CN", TranslationStore(context).target)
-
-        restored.target = "es-419"
-        assertEquals("es-419", TranslationStore(context).target)
     }
 
     @Test fun theLastPicksPersistPerSideAsTagsOnly() {

@@ -43,8 +43,6 @@
     <string name="help_sent_image_body">Only the selected area goes to your search engine, and only when you search.</string>
     <string name="help_sent_google_title">Google Translate</string>
     <string name="help_sent_google_body">Screen text goes to Google when you translate. SnipSearch asks the first time. After that, translating, switching to Google, or changing languages sends text right away. The image stays on your phone.</string>
-    <string name="help_sent_deepl_title" translatable="false">DeepL</string>
-    <string name="help_sent_deepl_body">Screen text and your API key go to DeepL when you translate. SnipSearch asks the first time. With a free key, DeepL may use the text to train its models.</string>
     <string name="help_sent_device_title">On-device translation</string>
     <string name="help_sent_device_body">Sends nothing. Downloading a language contacts Mozilla, or GitHub if that fails.</string>
     <string name="help_sent_browser_title">Links</string>

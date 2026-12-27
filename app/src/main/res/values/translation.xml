@@ -1,12 +1,10 @@
 <resources>
     <string name="translate_google">Google Translate</string>
-    <string name="translate_deepl" translatable="false">DeepL</string>
     <string name="translate_screen">Translate screen</string>
     <string name="translate_screen_with">Translate screen with %1$s</string>
     <string name="translate_provider">Translate with %1$s. Choose another service</string>
     <string name="translate_on_device">On device</string>
     <string name="translate_disclosure">Send screen text to %1$s? After this, translating, switching to it, or changing languages sends text without asking. The image stays on your phone.</string>
-    <string name="deepl_caution">With a free key, DeepL may use the text to train its models.</string>
 
     <string name="translate_submit">Translate</string>
     <string name="translate_exit">Show original</string>
@@ -24,13 +22,8 @@
     <string name="translate_empty">No text found.</string>
     <string name="translate_limit">Too much text to translate at once.</string>
     <string name="translate_same">Choose a different target language.</string>
-    <string name="translate_offline">%1$s needs network access.</string>
+    <string name="translate_offline">Google Translate needs network access.</string>
     <string name="translate_failed">Couldn’t translate. Try picking the source language.</string>
-    <string name="deepl_rejected">DeepL didn\'t accept your key. Check it in Settings.</string>
-    <string name="deepl_quota">Your DeepL quota is used up.</string>
-    <string name="deepl_busy">DeepL is busy. Wait a moment and try again.</string>
-    <string name="deepl_unreachable">Couldn\'t reach DeepL. Check your connection.</string>
-    <string name="deepl_key_unreadable">Couldn’t read your DeepL key. Unlock your phone, or re-add it in Settings.</string>
     <string name="translate_verify">Complete Google verification, then try again.</string>
     <string name="translate_retry">Try again</string>
     <string name="packs_title">On-device translation</string>

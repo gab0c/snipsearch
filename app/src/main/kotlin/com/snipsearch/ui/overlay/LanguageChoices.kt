@@ -39,10 +39,8 @@ private const val MAX_HELD = 3
 private const val MAX_SUGGESTED = 5
 
 /** [tag] or, when the provider names its regions differently, another form of the same language. */
-internal fun offeredTag(tag: String, options: List<String>): String? =
+private fun offeredTag(tag: String, options: List<String>): String? =
     tag.takeIf { it in options } ?: options.firstOrNull { sameLanguage(it, tag) }
-        // Some services read any Chinese under one name.
-        ?: tag.substringBefore('-').takeIf { it in options }
 
 /** Simplified and Traditional Chinese count as two languages. */
 private fun sameLanguage(a: String, b: String) =

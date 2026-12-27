@@ -45,8 +45,6 @@ class LanguageChoicesTest {
         // Another region of the same language is still another choice; Traditional Chinese is not Simplified.
         assertEquals(listOf("en-GB"), menu(false, target = "en-US", options = regional, picked = listOf("en-GB", "zh-TW")).held)
         assertEquals(emptyList<String>(), menu(true, target = "en-US", options = listOf("en", "zh-CN"), picked = listOf("zh-TW")).held)
-        // A service that reads any Chinese under one name covers both.
-        assertEquals(listOf("zh"), menu(true, target = "en-US", options = listOf("en", "zh"), picked = listOf("zh-TW")).held)
     }
 
     @Test fun theListPutsLikelyLanguagesFirstWithoutRepeatingThem() {

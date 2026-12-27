@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.snipsearch.ui.theme.FADE_MILLIS
 import kotlin.math.roundToInt
 
@@ -358,7 +359,9 @@ internal fun HoldChoicesLayer(host: HoldChoicesHost, modifier: Modifier = Modifi
         )
         val spacing = HoldSpacing(GAP.toPx(), CLEARANCE.toPx(), BOW.toPx())
         val widest = if (opened == null) 0f else {
-            minOf(PILL_MAX.toPx(), widestHoldChoice(measurables.size, PILL_TALLEST.toPx(), opened.button, area, spacing))
+            // A column opens over or under its button, so the room beside it doesn't matter.
+            val readable = if (opened.column) Float.POSITIVE_INFINITY else PILL_READABLE.toPx()
+            minOf(PILL_MAX.toPx(), widestHoldChoice(measurables.size, PILL_TALLEST.toPx(), opened.button, area, spacing, readable))
         }
         val tiles = measurables.map { it.measure(Constraints(maxWidth = widest.toInt())) }
         val rects = if (opened == null) emptyList() else holdChoiceRects(
@@ -454,6 +457,8 @@ private val PILL_HEIGHT = 48.dp
 private val PILL_TALLEST = 72.dp
 private val PILL_END = 18.dp
 private val PILL_MAX = 260.dp
+/** Room for an icon and a name such as "Copy with line breaks" on two lines. Grows with the font size. */
+private val PILL_READABLE = 140.sp
 private const val FAN_DURATION_MILLIS = 150
 private const val FAN_STAGGER_MILLIS = 25
 private const val FAN_GROWTH = 1.06f

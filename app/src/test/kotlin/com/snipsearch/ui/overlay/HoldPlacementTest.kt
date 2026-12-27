@@ -128,6 +128,21 @@ class HoldPlacementTest {
         assertEquals(portrait.width, widestHoldChoice(3, 72f, button(portrait.center), portrait, spacing), 0.01f)
     }
 
+    @Test fun longNamesWrapToStayBesideTheButtonWhereverItIs() {
+        for (x in portrait.left.toInt() + 24..portrait.right.toInt() - 24 step 5) {
+            val b = button(Offset(x.toFloat(), 420f))
+            // "Copy with line breaks" is about 213 dp on one line.
+            val width = minOf(213f, widestHoldChoice(2, 72f, b, portrait, spacing, readable = 140f))
+            assertTrue("$width at $x", width >= 140f)
+            val sizes = List(2) { IntSize(width.toInt(), 60) }
+            val rects = holdChoiceRects(sizes, b, portrait, spacing, rtl = false)
+            check(rects, sizes, b, portrait, "copy at $x")
+            assertTrue("copy at $x: $rects", rects.all { it.right <= b.left } || rects.all { it.left >= b.right })
+        }
+        // Too little room beside the button for two lines: full names stack above or below as before.
+        assertEquals(narrowPortrait.width, widestHoldChoice(2, 72f, button(narrowPortrait.center), narrowPortrait, spacing, readable = 140f), 0.01f)
+    }
+
     @Test fun translateButtonInTopRightCornerFansToStartSide() {
         val translate = Rect(portrait.right - 132f, portrait.top + 4f, portrait.right - 8f, portrait.top + 52f)
         for (count in 1..2) {

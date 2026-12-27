@@ -2,7 +2,6 @@ package com.snipsearch.ui.overlay
 
 import android.content.Intent
 import androidx.annotation.DrawableRes
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.LocalConfiguration
@@ -47,7 +46,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.snipsearch.R
@@ -55,6 +53,7 @@ import com.snipsearch.ui.theme.appear
 import com.snipsearch.ui.theme.easeSize
 import com.snipsearch.ui.theme.SLIDE_MILLIS
 import com.snipsearch.search.GoogleTranslate
+import com.snipsearch.search.TranslationProvider
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -76,7 +75,7 @@ internal fun TranslateButton(provider: Int, services: List<TranslateService>, on
                 val name = stringResource(service.name)
                 HoldChoice(
                     name, stringResource(R.string.translate_screen_with, name),
-                    { ServiceIcon(service.icon, service.brandIcon, 6.dp) },
+                    { Icon(painterResource(service.icon), null, Modifier.size(24.dp)) },
                     service.pick,
                 )
             },
@@ -90,23 +89,12 @@ internal fun TranslateButton(provider: Int, services: List<TranslateService>, on
     }
 }
 
-/** A service's own mark keeps its colors on a white disc; the others take the text color. */
-@Composable
-private fun ServiceIcon(@DrawableRes icon: Int, brand: Boolean, rim: Dp) {
-    if (brand) {
-        Box(Modifier.background(Color.White, CircleShape).padding(rim)) { Image(painterResource(icon), null, Modifier.size(24.dp)) }
-    } else {
-        Icon(painterResource(icon), null, Modifier.size(24.dp))
-    }
-}
+/** A phone stands for translation that stays on it. */
+@DrawableRes
+internal fun serviceIcon(provider: TranslationProvider): Int = if (provider.remote) R.drawable.ic_translate else R.drawable.ic_on_device
 
 /** One service the held Translate button offers. */
-internal class TranslateService(
-    @param:StringRes val name: Int,
-    @param:DrawableRes val icon: Int,
-    val brandIcon: Boolean = false,
-    val pick: () -> Unit,
-)
+internal class TranslateService(@param:StringRes val name: Int, @param:DrawableRes val icon: Int, val pick: () -> Unit)
 
 @Composable
 internal fun TranslationControls(state: ScreenTranslation) {
@@ -262,14 +250,9 @@ private fun TranslationStatus(state: ScreenTranslation) {
     }
     val notice = Modifier.padding(horizontal = 16.dp, vertical = 6.dp).semantics { liveRegion = LiveRegionMode.Polite }
     if (state.needsConsent && !state.blocks.isNullOrEmpty()) {
-        val base = stringResource(R.string.translate_disclosure, stringResource(state.name))
-        val disclosure = state.provider.caution?.let { "$base ${stringResource(it)}" } ?: base
-        Text(disclosure, notice, style = MaterialTheme.typography.bodyMedium)
+        Text(stringResource(R.string.translate_disclosure, stringResource(state.name)), notice, style = MaterialTheme.typography.bodyMedium)
     }
-    if (error != null) {
-        val text = if (error == R.string.translate_offline) stringResource(error, stringResource(state.name)) else stringResource(error)
-        Text(text, notice, style = MaterialTheme.typography.bodyMedium)
-    }
+    if (error != null) Text(stringResource(error), notice, style = MaterialTheme.typography.bodyMedium)
     if ((state.needsConsent && !state.blocks.isNullOrEmpty()) || error == R.string.translate_offline) {
         val local = state.providers.firstOrNull { !it.remote }
         if (local != null) {
@@ -334,7 +317,7 @@ private fun ProviderChoice(state: ScreenTranslation) {
                 DropdownMenuItem(
                     text = { Text(stringResource(provider.name)) },
                     onClick = { expanded = false; state.choose(provider) },
-                    leadingIcon = { ServiceIcon(provider.icon, provider.brandIcon, 2.dp) },
+                    leadingIcon = { Icon(painterResource(serviceIcon(provider)), null, Modifier.size(24.dp)) },
                 )
             }
         }

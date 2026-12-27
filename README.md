@@ -20,7 +20,7 @@
 
 - **Select and search any text.** Drag across words to search or copy them, even in images or in apps that block selection. Addresses open in a maps app, dates draft a calendar event, and phone numbers, emails, coupons, and tracking codes get their own buttons. Tap **…** when several actions match.
 - **Hold a button for more.** Hold **Search** to pick another search engine once, **Copy** to join wrapped lines or keep them, **Translate** to switch services, or a language to pick a likely one.
-- **[Translate in place](#translate-a-screen).** Read translations right over the original text. Translate offline on your phone with Mozilla's Firefox Translations models, or online with Google Translate or DeepL.
+- **[Translate in place](#translate-a-screen).** Read translations right over the original text. Translate offline on your phone with Mozilla's Firefox Translations models, or online with Google Translate.
 - **Search or copy images.** Circle anything to crop it, then search with Google Lens, Bing Visual Search, or Yandex, or copy it to paste elsewhere.
 - **Read QR codes and barcodes.** Codes are decoded on your phone. Tap a link to open it, or hold it to copy. Tap other codes to copy them. Wi-Fi codes show only the network name. Crowded codes group into a numbered list.
 - **View results in place.** Results from Google, DuckDuckGo, Brave Search, or Startpage open over the frozen screen. Links you tap open in your browser, and Back returns to your selection.
@@ -39,7 +39,7 @@ flowchart LR
     end
     subgraph web ["Only after you tap Search or Translate"]
         text["Text search<br>Google, DuckDuckGo,<br>Brave, Startpage"]
-        translate["Screen text<br>Google Translate or DeepL"]
+        translate["Screen text<br>Google Translate"]
         image["Image search<br>Google Lens,<br>Bing, Yandex"]
     end
     subgraph downloads ["Only when you tap Download in Settings"]
@@ -70,8 +70,6 @@ Open SnipSearch and tap the translate button, or hold it to switch services. It 
 To try it, open SnipSearch over [Japanese Wikipedia's Mount Fuji article](https://ja.wikipedia.org/wiki/富士山) and translate with **On device**.
 
 **Google Translate.** No download required, but needs network access. SnipSearch asks before the first time it sends visible screen text to Google; after that, translating or changing languages sends text right away. The screenshot stays on your phone. Tap **Ask again** beside Google Translate in Settings to re-enable the prompt. Google's web service can rate-limit requests; if verification appears, complete it and tap **Try again**.
-
-**DeepL.** Add your own key in Settings under **DeepL API key** (stored encrypted). SnipSearch asks before the first time it sends screen text to DeepL. With a free key, DeepL may use the text to train its models.
 
 ## Privacy and security
 

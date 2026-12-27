@@ -1,18 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Neutral letter tile for Brave Search (Brave Terms of Use forbid using trademarks/logos without prior written consent). See docs/engine-icons.md. -->
+<!-- Marks Brave Search as a search engine choice. Our own drawing, bundled in the app. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp"
-    android:height="24dp"
-    android:viewportWidth="24"
-    android:viewportHeight="24">
-    <path
-        android:fillColor="#525866"
-        android:pathData="M 12 1 A 11 11 0 1 1 12 23 A 11 11 0 1 1 12 1 Z" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:fillType="evenOdd"
-        android:pathData="M 5.4 6.8 H 10.0 C 11.9 6.8 13.0 7.7 13.0 9.2 C 13.0 10.2 12.4 11.0 11.5 11.4 C 12.7 11.8 13.4 12.7 13.4 14.0 C 13.4 15.8 12.1 17.2 10.0 17.2 H 5.4 Z M 7.6 8.7 V 10.8 H 9.7 C 10.5 10.8 11.0 10.4 11.0 9.75 C 11.0 9.1 10.5 8.7 9.7 8.7 Z M 7.6 12.6 V 15.3 H 9.9 C 10.8 15.3 11.3 14.8 11.3 13.95 C 11.3 13.1 10.8 12.6 9.9 12.6 Z" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M 14.7 9.8 H 16.7 V 11.1 C 17.1 10.2 17.8 9.6 18.8 9.6 C 19.0 9.6 19.2 9.65 19.4 9.7 V 11.8 C 19.1 11.7 18.8 11.65 18.5 11.65 C 17.4 11.65 16.8 12.3 16.8 13.5 V 17.2 H 14.7 Z" />
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:pathData="M8.4,1.4 H15.6 L17.5,3.7 Q19.5,3 20.6,4.1 L22.2,5.8 L21.6,7.1 L22.3,8.7 L20,16.8 Q19.6,18.3 18.2,19.2 L12.8,22.6 Q12,23.1 11.2,22.6 L5.8,19.2 Q4.4,18.3 4,16.8 L1.7,8.7 L2.4,7.1 L1.8,5.8 L3.4,4.1 Q4.5,3 6.5,3.7 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:startX="3" android:startY="15" android:endX="20" android:endY="11"
+                android:startColor="#FF6200" android:centerColor="#FF420D" android:endColor="#F62B08" />
+        </aapt:attr>
+    </path>
+    <path android:fillColor="#FF4422" android:pathData="M8.4,1.4 H15.6 L17.5,3.7 Q19.5,3 20.6,4.1 Q18.6,3.8 17,5.6 L12,7 L7,5.6 Q5.4,3.8 3.4,4.1 Q4.5,3 6.5,3.7 Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M7,5 L9.4,5.5 C10.3,5.4 11.2,4.8 12,4.8 C12.8,4.8 13.7,5.4 14.6,5.5 L17,5 L19.3,8.2 Q20,9.1 19,10.1 L17.2,12 Q16.6,12.6 17,13.5 Q17.8,15.1 15.6,16.1 Q13.8,15.6 12.7,14.1 L15,12.5 Q15.3,12.3 15.1,11.9 L14.3,10.4 Q14,9.8 14.7,9.5 L17.5,8 Q15,7.3 12.8,8.2 L13.4,11.6 Q12,12.1 10.6,11.6 L11.2,8.2 Q9,7.3 6.5,8 L9.3,9.5 Q10,9.8 9.7,10.4 L8.9,11.9 Q8.7,12.3 9,12.5 L11.3,14.1 Q10.2,15.6 8.4,16.1 Q6.2,15.1 7,13.5 Q7.4,12.6 6.8,12 L5,10.1 Q4,9.1 4.7,8.2 Z M9,17.4 L11.5,16.2 Q12,16 12.5,16.2 L15,17.4 L12.4,19.5 Q12,19.8 11.6,19.5 Z" />
 </vector>

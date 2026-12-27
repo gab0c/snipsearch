@@ -32,55 +32,9 @@ internal suspend fun postTranslation(
     cookie: String? = null,
     open: (URL) -> HttpsURLConnection = { it.openConnection() as HttpsURLConnection },
 ): TranslationResponse? {
-    if (endpoint != GOOGLE_TRANSLATE_ENDPOINT) {
-        body.fill(0)
-        return null
-    }
-    val headers = if (cookie != null) listOf("Cookie" to cookie) else emptyList()
-    return postRequest(endpoint, contentType, body, headers, open) { status, context ->
-        if (status !in 200..399 && status != 403 && status != 429) return@postRequest null
-        val cookies = headerFields.entries.filter { "Set-Cookie".equals(it.key, ignoreCase = true) }.flatMap { it.value }
-        if (status in 300..399) return@postRequest TranslationResponse(status, "", getHeaderField("Location"), cookies)
-        readBody(status, cookies, throwOnInvalidSequence = status < 400, context = context)
-    }
-}
-
-/** Takes ownership of [body]. Posts only to DeepL's API, on the host [key] belongs to, without cookies or redirects. */
-internal suspend fun postDeepL(
-    key: String,
-    body: ByteArray,
-    open: (URL) -> HttpsURLConnection = { it.openConnection() as HttpsURLConnection },
-): TranslationResponse? {
-    if (!isValidDeepLKey(key)) {
-        body.fill(0)
-        return null
-    }
-    val endpoint = if (key.endsWith(":fx")) DEEPL_FREE_ENDPOINT else DEEPL_PRO_ENDPOINT
-    return postRequest(
-        endpoint,
-        "application/json",
-        body,
-        listOf("Authorization" to "DeepL-Auth-Key $key"),
-        open,
-    ) { status, context ->
-        when (status) {
-            200 -> readBody(status, emptyList(), throwOnInvalidSequence = true, context = context)
-            in 100..599 -> TranslationResponse(status, "")
-            else -> null
-        }
-    }
-}
-
-private suspend fun postRequest(
-    endpoint: String,
-    contentType: String,
-    body: ByteArray,
-    headers: List<Pair<String, String>>,
-    open: (URL) -> HttpsURLConnection,
-    receive: HttpsURLConnection.(status: Int, context: CoroutineContext) -> TranslationResponse?,
-): TranslationResponse? {
     val unsent = AtomicReference<ByteArray?>(body)
     try {
+        if (endpoint != GOOGLE_TRANSLATE_ENDPOINT) return null
         val size = body.size
         if (size !in 1..128 * 1024) return null
         // Neither a blocked platform resolver nor disconnect() should hold up dismissal.
@@ -94,7 +48,7 @@ private suspend fun postRequest(
                             pending.invokeOnCancellation {
                                 translationIo.execute { runCatching { connection.disconnect() } }
                             }
-                            connection.send(contentType, headers, size, unsent, pending.context, receive)
+                            connection.post(contentType, cookie, size, unsent, pending.context)
                         } finally {
                             connection.disconnect()
                         }
@@ -112,13 +66,12 @@ private suspend fun postRequest(
     }
 }
 
-private fun HttpsURLConnection.send(
+private fun HttpsURLConnection.post(
     contentType: String,
-    headers: List<Pair<String, String>>,
+    cookie: String?,
     size: Int,
     unsent: AtomicReference<ByteArray?>,
     context: CoroutineContext,
-    receive: HttpsURLConnection.(status: Int, context: CoroutineContext) -> TranslationResponse?,
 ): TranslationResponse? {
     context.ensureActive()
     instanceFollowRedirects = false
@@ -132,7 +85,7 @@ private fun HttpsURLConnection.send(
     setRequestProperty("Connection", "close")
     setRequestProperty("Cache-Control", "no-store")
     setRequestProperty("Content-Type", contentType)
-    for ((name, value) in headers) setRequestProperty(name, value)
+    if (cookie != null) setRequestProperty("Cookie", cookie)
     setFixedLengthStreamingMode(size)
     context.ensureActive()
     outputStream.use { stream ->
@@ -145,15 +98,10 @@ private fun HttpsURLConnection.send(
         }
     }
     context.ensureActive()
-    return receive(responseCode, context)
-}
-
-private fun HttpsURLConnection.readBody(
-    status: Int,
-    cookies: List<String>,
-    throwOnInvalidSequence: Boolean,
-    context: CoroutineContext,
-): TranslationResponse? {
+    val status = responseCode
+    if (status !in 200..399 && status != 403 && status != 429) return null
+    val cookies = headerFields.entries.filter { "Set-Cookie".equals(it.key, ignoreCase = true) }.flatMap { it.value }
+    if (status in 300..399) return TranslationResponse(status, "", getHeaderField("Location"), cookies)
     val limit = MAX_RESPONSE_BYTES
     if (contentLengthLong > limit) return if (status >= 400) TranslationResponse(status, "", cookies = cookies) else null
     val buffer = ByteArray(limit + 1)
@@ -170,7 +118,7 @@ private fun HttpsURLConnection.readBody(
         }
         context.ensureActive()
         if (count > limit && status < 400) return null
-        val text = buffer.decodeToString(0, minOf(count, limit), throwOnInvalidSequence = throwOnInvalidSequence)
+        val text = buffer.decodeToString(0, minOf(count, limit), throwOnInvalidSequence = status < 400)
         return TranslationResponse(status, text, cookies = cookies)
     } finally {
         buffer.fill(0)

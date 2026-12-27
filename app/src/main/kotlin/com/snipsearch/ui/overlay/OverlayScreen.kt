@@ -768,7 +768,7 @@ internal fun BoxScope.TextSelection(
         TranslateButton(
             translation.name,
             services = translation.providers.filter { it.id != translation.provider.id }.map { provider ->
-                TranslateService(provider.name, provider.icon, provider.brandIcon) {
+                TranslateService(provider.name, serviceIcon(provider)) {
                     translation.openWith(provider, visibleBlocks())
                 }
             },
