@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/media/demo.gif" width="280" alt="SnipSearch searches selected text, copies and identifies artwork with Google Lens, opens a QR link, and translates the Japanese Wikipedia article on Mount Fuji into English on the phone.">
+  <img src="docs/media/demo.gif" width="280" alt="SnipSearch searches selected text with Brave Search, identifies artwork with Google Lens, opens a QR link, and translates the Japanese Wikipedia article on Mount Fuji into English on the phone.">
 </p>
 
 ## What it does
