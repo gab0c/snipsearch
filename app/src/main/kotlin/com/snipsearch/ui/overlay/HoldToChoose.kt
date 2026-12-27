@@ -75,7 +75,6 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.snipsearch.ui.theme.FADE_MILLIS
 import kotlin.math.roundToInt
 
@@ -341,7 +340,7 @@ internal fun HoldChoicesLayer(host: HoldChoicesHost, modifier: Modifier = Modifi
     val density = LocalDensity.current
     val insets = WindowInsets.safeDrawing
     val opened = host.open
-    val lineHeight = MaterialTheme.typography.labelLarge.lineHeight
+    val nameStyle = MaterialTheme.typography.labelLarge
     Layout(
         content = {
             opened?.choices?.forEachIndexed { index, choice ->
@@ -360,10 +359,13 @@ internal fun HoldChoicesLayer(host: HoldChoicesHost, modifier: Modifier = Modifi
         )
         val spacing = HoldSpacing(GAP.toPx(), CLEARANCE.toPx(), BOW.toPx())
         val widest = if (opened == null) 0f else {
+            // Android enlarges small text more than large values, so everything here follows the letter size.
+            val letters = nameStyle.fontSize.toPx()
+            val line = letters * (nameStyle.lineHeight.value / nameStyle.fontSize.value)
             // A column opens over or under its button, so the room beside it doesn't matter.
             val readable = if (opened.column) Float.POSITIVE_INFINITY
-            else minOf(PILL_MAX.toPx(), (PILL_HEIGHT + PILL_END).toPx() + NAME_READABLE.toPx())
-            val tallest = maxOf(PILL_HEIGHT.toPx(), 2 * (lineHeight.toPx() + PILL_TEXT_MARGIN.toPx()))
+            else minOf(PILL_MAX.toPx(), (PILL_HEIGHT + PILL_END).toPx() + letters * NAME_READABLE)
+            val tallest = maxOf(PILL_HEIGHT.toPx(), 2 * (line + PILL_TEXT_MARGIN.toPx()))
             minOf(PILL_MAX.toPx(), widestHoldChoice(measurables.size, tallest, opened.button, area, spacing, readable))
         }
         val tiles = measurables.map { it.measure(Constraints(maxWidth = widest.toInt())) }
@@ -459,8 +461,8 @@ private val PILL_HEIGHT = 48.dp
 private val PILL_END = 18.dp
 private val PILL_MAX = 260.dp
 private val PILL_TEXT_MARGIN = 6.dp
-/** Room for a name such as "Copy with line breaks" on two lines. */
-private val NAME_READABLE = 74.sp
+/** Room for a name such as "Copy with line breaks" on two lines, in letter heights. */
+private const val NAME_READABLE = 5.3f
 private const val FAN_DURATION_MILLIS = 150
 private const val FAN_STAGGER_MILLIS = 25
 private const val FAN_GROWTH = 1.06f
