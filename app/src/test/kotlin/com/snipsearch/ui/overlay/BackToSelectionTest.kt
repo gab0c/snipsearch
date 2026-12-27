@@ -62,7 +62,7 @@ class BackToSelectionTest {
             assertTrue(layer.customActions().single { it.label == selectImage }.action())
             activity.frames()
             val cropMode = activity.getString(R.string.overlay_screenshot_crop_mode)
-            val searchImage = activity.getString(R.string.visual_search_description)
+            val searchImage = activity.getString(R.string.overlay_search_image_with, "Google Lens")
             val box = activity.getString(R.string.overlay_crop_box_description)
             assertTrue(activity.hasNode(cropMode))
             activity.frames()

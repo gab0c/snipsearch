@@ -18,21 +18,25 @@ internal class PrivacySettingsModel(
 ) {
     var strict by mutableStateOf(prefs.strict); private set
     var savedMinutes by mutableStateOf(prefs.idleMinutes); private set
-    var draft by mutableStateOf(initialDraft?.let(::sanitize) ?: savedMinutes.toString()); private set
+    var draft by mutableStateOf(initialDraft ?: savedMinutes.toString()); private set
+    /** The mode was switched on this screen, which also cleared cookies and site data. */
+    var modeSwitched by mutableStateOf(false); private set
 
-    /** The draft as a valid timeout, or null while it is empty or out of range. */
-    val draftMinutes: Int? get() = draft.toIntOrNull()?.takeIf { it in MIN_MINUTES..MAX_MINUTES }
+    /** The draft as a valid timeout, or null while it is empty, out of range or not a number. */
+    val draftMinutes: Int? get() = parseMinutes(draft)
     /** The draft equals the timeout in effect. */
     val isSaved: Boolean get() = draftMinutes == savedMinutes
     val canApply: Boolean get() = !strict && draftMinutes.let { it != null && it != savedMinutes }
 
-    fun edit(text: String) { draft = sanitize(text) }
+    /** Keeps what was typed or pasted, so an invalid value reads as invalid and never as another number. */
+    fun edit(text: String) { draft = if (text.length <= MAX_DRAFT) text else text.take(MAX_DRAFT) + "…" }
 
     fun changeStrict(value: Boolean) {
         if (value == strict) return
         prefs.strict = value
         strict = value
         draft = savedMinutes.toString()
+        modeSwitched = true
         applyPolicy()
     }
 
@@ -47,11 +51,23 @@ internal class PrivacySettingsModel(
         return true
     }
 
-    private fun sanitize(text: String) = text.filter { it in '0'..'9' }.take(MAX_DIGITS)
-
     companion object {
         const val MIN_MINUTES = 1
         const val MAX_MINUTES = 1440
-        private const val MAX_DIGITS = 4
+        private const val MAX_DRAFT = 32
+
+        /** Reads digits of any script. Anything but digits, apart from spaces and marks around them, is invalid. */
+        internal fun parseMinutes(text: String): Int? {
+            val digits = text.trim { it.isWhitespace() || Character.getType(it) == Character.FORMAT.toInt() }
+            if (digits.isEmpty()) return null
+            var value = 0
+            for (codePoint in digits.codePoints().toArray()) {
+                val digit = Character.digit(codePoint, 10)
+                if (digit < 0) return null
+                value = value * 10 + digit
+                if (value > MAX_MINUTES) return null
+            }
+            return value.takeIf { it >= MIN_MINUTES }
+        }
     }
 }

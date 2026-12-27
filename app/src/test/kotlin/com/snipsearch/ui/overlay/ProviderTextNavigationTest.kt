@@ -78,8 +78,25 @@ class ProviderTextNavigationTest {
     }
 
     @Test fun loadFailureCopyIsProviderNeutral() {
-        val text = org.robolectric.RuntimeEnvironment.getApplication().getString(com.snipsearch.R.string.overlay_search_unavailable)
-        assertFalse(text, text.contains("Google"))
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        for (message in listOf(
+            com.snipsearch.R.string.overlay_search_unavailable, com.snipsearch.R.string.overlay_search_offline,
+            com.snipsearch.R.string.overlay_search_offline_hint, com.snipsearch.R.string.overlay_search_unreachable,
+            com.snipsearch.R.string.overlay_search_timeout, com.snipsearch.R.string.overlay_search_retry_hint,
+        )) assertFalse(context.getString(message, "Engine").contains("Google"))
+    }
+
+    @Test fun safeBrowserPageAcceptsCurrentHttpAndHttpsPagesAndRejectsUnsafeOrOpaqueUrls() {
+        assertEquals("https://search.brave.com/news?q=guide", safeBrowserPage("https://search.brave.com/news?q=guide", brave))
+        assertEquals("http://example.org/page", safeBrowserPage("http://example.org/page", brave))
+        assertNull(safeBrowserPage("https://search.brave.com/go/v1/opaqueToken", brave))
+        assertNull(safeBrowserPage("https://www.google.com/goto?url=opaqueToken1234567890", ProviderTextNavigation.GOOGLE))
+        assertNull(safeBrowserPage("https://user:pass@search.brave.com/news?q=guide", brave))
+        assertNull(safeBrowserPage("javascript:alert(1)", brave))
+        assertNull(safeBrowserPage("about:blank", brave))
+        assertNull(safeBrowserPage("chrome-error://chromewebdata/", brave))
+        assertNull(safeBrowserPage("", brave))
+        assertNull(safeBrowserPage(null, brave))
     }
 
     @Test fun braveGoHopsAreOpaqueOnlyOnBraveAndNeverUnwrapped() {

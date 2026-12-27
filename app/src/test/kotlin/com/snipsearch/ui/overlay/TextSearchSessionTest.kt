@@ -421,6 +421,32 @@ class TextSearchSessionTest {
         val edge = selectionToolbarPosition(androidx.compose.ui.geometry.Offset(390f, 40f), size, toolbar, 8f, 12f, 24f, 24f)
         assertEquals(282, edge.x)
         assertEquals(48, edge.y)
+        // A cutout on the right in landscape: the bubble stays out of it, on either side of the anchor.
+        fun cutout(x: Float) = selectionToolbarPosition(androidx.compose.ui.geometry.Offset(x, 330f), size, toolbar, 8f, 12f, 24f, 24f, 30f, 50f).x
+        assertEquals(228, cutout(220f))
+        assertEquals(142, cutout(250f))
+        assertEquals(42, cutout(-90f))
+    }
+
+    @Test fun toolbarLeavesTheClipboardPreviewsCornerAfterACopyUntilTheSelectionChanges() {
+        val canvas = IntSize(400, 800)
+        val toolbar = IntSize(100, 48)
+        val corner = IntSize(280, 150)
+        val space = ClipboardPreviewSpace()
+        val low = androidx.compose.ui.geometry.Offset(60f, 700f)
+        fun at(selection: Any?, anchor: androidx.compose.ui.geometry.Offset = low) = space.place(selection, toolbar, canvas, corner, 24f) {
+            selectionToolbarPosition(anchor, canvas, toolbar, 8f, 12f, 24f, it)
+        }
+        val usual = at("a")
+        assertEquals(708, usual.y)
+        space.copied("a")
+        assertTrue(at("a").y + toolbar.height <= canvas.height - corner.height)
+        // Another selection while the preview is still up avoids it too, and a toolbar elsewhere stays put.
+        assertTrue(at("b").y + toolbar.height <= canvas.height - corner.height)
+        assertEquals(308, at("a", androidx.compose.ui.geometry.Offset(60f, 300f)).y)
+        space.showing = false
+        assertTrue("no second jump", at("a").y < usual.y)
+        assertEquals(usual, at("b"))
     }
 
     @Test fun imageToolbarSitsUnderTheBoxThenAboveItThenOverIt() {
@@ -497,4 +523,21 @@ class TextSearchSessionTest {
         assertNull(session.target)
     }
 
+    @Test fun browserTargetFollowsCurrentSafePageAndFallsBackToOriginalSearch() {
+        val session = TextSearchSession(context, cookies = immediateCookies(), online = { true })
+        session.submit("guide", com.snipsearch.search.BuiltInProviders.BRAVE)
+        val original = session.target
+        assertEquals(original, session.browserTarget)
+        val web = requireNotNull(session.webView)
+        web.alpha = 1f
+        val news = "https://search.brave.com/news?q=guide"
+        web.loadUrl(news)
+        assertEquals(news, session.browserTarget)
+        for (url in listOf("https://search.brave.com/go/v1/opaqueToken", "https://user:pass@example.org/", "about:blank")) {
+            web.loadUrl(url)
+            assertEquals(original, session.browserTarget)
+        }
+        session.close()
+        assertNull(session.browserTarget)
+    }
 }

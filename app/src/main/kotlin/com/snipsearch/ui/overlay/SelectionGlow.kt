@@ -144,7 +144,7 @@ internal fun haloOpacity(idleMillis: Long): Float {
 internal fun rememberPendingStrokeAge(points: List<Offset>?): androidx.compose.runtime.LongState {
     val age = remember(points) { mutableLongStateOf(0L) }
     LaunchedEffect(points) {
-        if (points == null || points.size < 2) return@LaunchedEffect
+        if (points == null) return@LaunchedEffect
         if (!ValueAnimator.areAnimatorsEnabled()) {
             age.longValue = 180L
             return@LaunchedEffect
@@ -222,3 +222,18 @@ internal class PendingOutline(points: List<Offset>, width: Float) {
         drawPath(centerline, Color.White, style = Stroke(5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
+
+/**
+ * Marks a tap that waits for OCR: a white ring at the finger's spot with a blue pulse spreading from
+ * it, so the tap visibly registered. With animations off the ring stays still.
+ */
+internal fun DrawScope.drawPendingTap(point: Offset, ageMillis: Long) {
+    val phase = (ageMillis % PENDING_TAP_PULSE_MILLIS) / PENDING_TAP_PULSE_MILLIS.toFloat()
+    val ring = 11.dp.toPx()
+    drawCircle(haloColor.copy(alpha = 0.55f * (1f - phase)), ring + phase * 14.dp.toPx(), point)
+    drawCircle(Color.Black.copy(alpha = 0.4f), ring, point, style = Stroke(5.dp.toPx()))
+    drawCircle(Color.White, ring, point, style = Stroke(3.dp.toPx()))
+    drawCircle(Color.White, 3.dp.toPx(), point)
+}
+
+private const val PENDING_TAP_PULSE_MILLIS = 900L

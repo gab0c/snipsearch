@@ -1,6 +1,7 @@
 package com.snipsearch.search
 
 import android.content.Context
+import android.icu.util.ULocale
 import androidx.annotation.StringRes
 import com.snipsearch.R
 import com.snipsearch.translation.ondevice.OnDeviceTranslation
@@ -14,15 +15,29 @@ internal val TRANSLATION_LANGUAGES = listOf(
     "ru", "sk", "sl", "es", "sv", "th", "tr", "uk", "vi",
 )
 
+/** Name the writing system rather than a country for the two Chinese choices. */
+internal fun languageName(tag: String, locale: Locale = Locale.getDefault()): String {
+    val displayTag = when (tag) {
+        "zh-CN" -> "zh-Hans"
+        "zh-TW" -> "zh-Hant"
+        else -> tag
+    }
+    // ICU words a script for use inside a name, as in "Chinese (Simplified)", which java.util.Locale doesn't.
+    return ULocale.getDisplayName(displayTag, ULocale.forLocale(locale))
+}
+
 /** The offered language closest to [locale], or English when the system language is not offered. */
-internal fun systemTranslationTarget(locale: Locale = Locale.getDefault()): String {
+internal fun systemTranslationTarget(locale: Locale = Locale.getDefault()): String = offeredLanguage(locale) ?: "en"
+
+/** The offered language closest to [locale], or null. */
+internal fun offeredLanguage(locale: Locale): String? {
     val tag = when (val language = locale.language) {
         "zh" -> if (locale.script == "Hant" || (locale.script.isEmpty() && locale.country in setOf("TW", "HK", "MO"))) "zh-TW" else "zh-CN"
         "iw" -> "he"
         "in" -> "id"
         else -> language
     }
-    return tag.takeIf { it in TRANSLATION_LANGUAGES } ?: "en"
+    return tag.takeIf { it in TRANSLATION_LANGUAGES }
 }
 
 /** One explicit screen translation. The block index is also its position in the response. */
@@ -40,10 +55,20 @@ internal data class TranslationRequest(val texts: List<String>, val source: Stri
 }
 
 internal sealed interface TranslationResult {
-    data class Success(val texts: List<String>, val detectedSource: String?) : TranslationResult {
+    data class Success(
+        val texts: List<String>,
+        /** Non-target languages by block count, including those without an installed model. */
+        val sources: Map<String, Int> = emptyMap(),
+        val missing: Set<String> = emptySet(),
+        val unidentified: Boolean = false,
+    ) : TranslationResult {
+        val detectedSource get() = sources.maxByOrNull { it.value }?.key
         override fun toString() = "Success(${texts.size} blocks)"
     }
     data object Failed : TranslationResult
+    data object Clearing : TranslationResult
+    data object Cleared : TranslationResult
+    data object ClearFailed : TranslationResult
     /** The provider needs the user to complete an interactive check before a retry. */
     data object Challenge : TranslationResult
 }
@@ -78,9 +103,12 @@ internal object TranslationProviders {
         GoogleTranslate(context, scope)
     }
 
+    /** The providers that receive screen text, and so need the user's agreement. */
+    val remote: List<TranslationProvider> = listOf(google)
+
     /**
-     * The providers the overlay offers, in order of preference. On-device translation comes first when
-     * language packs are installed, because screen text never leaves the phone.
+     * The providers the overlay offers, in order of preference. On-device translation comes first,
+     * because screen text never leaves the phone. Without a language it needs, the overlay offers the download.
      */
-    fun available(context: Context): List<TranslationProvider> = listOfNotNull(OnDeviceTranslation.provider(context), google)
+    fun available(context: Context): List<TranslationProvider> = listOf(OnDeviceTranslation.provider(context)) + remote
 }

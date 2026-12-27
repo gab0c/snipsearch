@@ -14,6 +14,15 @@ import android.text.StaticLayout
 import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.absoluteOffset
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.AbsoluteAlignment
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.traversalIndex
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -63,7 +72,7 @@ internal fun translationBlocks(lines: List<OcrLine>, ink: (PixelRegion) -> RowIn
             } else {
                 2 * here.height
             }
-            if (next != null && maxOf(next.left - here.right, here.left - next.right) < limit) continue
+            if (next != null && emptySpace(here, next, words) < limit) continue
             val text = line.text.substring(words[start].characters.first, words[i].characters.last + 1).trim()
             val bounds = words.subList(start, i + 1).map { it.bounds }.reduce(::union)
             val firstWidth = words[start].bounds.width
@@ -88,9 +97,35 @@ internal fun translationBlocks(lines: List<OcrLine>, ink: (PixelRegion) -> RowIn
     }
     return paragraphs.map { rows ->
         val boxes = rows.map { it.bounds }
-        TranslationBlock(rows.joinToString(" ") { it.text }, boxes.reduce(::union), boxes, rows.map { it.text })
+        TranslationBlock(joinRows(rows.map { it.text }), boxes.reduce(::union), boxes, rows.map { it.text })
     }
 }
+
+/**
+ * The widest empty stretch between two neighbors in reading order. In a right-to-left line, the other words of a
+ * Latin name can stand between them.
+ */
+private fun emptySpace(a: PixelRegion, b: PixelRegion, words: List<OcrWord>): Int {
+    var edge = minOf(a.right, b.right)
+    val end = maxOf(a.left, b.left)
+    var widest = 0
+    for (word in words.map { it.bounds }.sortedBy { it.left }) {
+        if (word.right <= edge || word.left >= end) continue
+        widest = maxOf(widest, word.left - edge)
+        edge = word.right
+    }
+    return maxOf(widest, end - edge)
+}
+
+/** Japanese, Chinese and Thai wrap inside a sentence without a space, other scripts at one. */
+private fun joinRows(rows: List<String>): String = buildString {
+    for (row in rows) {
+        if (isNotEmpty() && !(isUnspaced(last()) && isUnspaced(row.first()))) append(' ')
+        append(row)
+    }
+}
+
+private fun isUnspaced(c: Char) = isUnspacedScript(c.toString()) || c in "、。，！？：；「」『』（）・ー"
 
 private class Row(
     val text: String,
@@ -114,16 +149,26 @@ private fun canWrap(paragraph: List<Row>, row: Row): Boolean {
     val next = row.bounds
     val height = maxOf(previous.height, next.height)
     val gap = next.top - previous.bottom
-    val margin = maxOf(next.right, paragraph.maxOf { it.bounds.right })
+    // Arabic and Hebrew start at the right edge and end at the left one.
+    val rightToLeft = TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(last.text, 0, last.text.length)
+    val indent = if (rightToLeft) previous.right - next.right else next.left - previous.left
+    val spare = if (rightToLeft) {
+        previous.left - minOf(next.left, paragraph.minOf { it.bounds.left })
+    } else {
+        maxOf(next.right, paragraph.maxOf { it.bounds.right }) - previous.right
+    }
     // A list item's second line may hang under its text instead of its bullet.
-    val hanging = paragraph.size == 1 && paragraph.first().text.first() in BULLETS && next.left - previous.left in 0..2 * height
+    val hanging = paragraph.size == 1 && paragraph.first().text.first() in BULLETS && indent in 0..2 * height
+    // Japanese and Chinese lines sit further apart for their height, and an opening bracket such as 「 leaves half
+    // a character empty before it.
+    val ideographic = isIdeographic(last.text) && isIdeographic(row.text)
     val wraps = abs(previous.height - next.height) <= height / 3 &&
-        gap in -height / 6..height * 3 / 4 &&
+        gap in -height / 6..(if (ideographic) height else height * 3 / 4) &&
         // A short line ends its paragraph, such as a comment's last word above a "Translate to English" button.
         previous.width >= maxOf(4 * height, next.width * 2 / 3) &&
         // A line wraps only when the next word didn't fit, so one ending well short of the margin ends its paragraph.
-        previous.right + row.firstWord + height >= margin &&
-        (minOf(abs(previous.left - next.left), abs(previous.right - next.right)) <= height / 2 || hanging) &&
+        row.firstWord + height >= spare &&
+        (minOf(abs(previous.left - next.left), abs(previous.right - next.right)) <= (if (ideographic) height else height / 2) || hanging) &&
         row.text.first() !in BULLETS &&
         // A title's details are smaller. Width tells sizes apart within a few percent; height, which a clipped
         // bracket can skew, has to agree so that a line in another font stays with its sentence.
@@ -134,9 +179,9 @@ private fun canWrap(paragraph: List<Row>, row: Row): Boolean {
             (last.ink.has(row.ink.main) && row.ink.has(last.ink.main)))
     if (!wraps) return false
     if (!row.hasLetters) {
-        // A number row only ends a wrapped sentence ("1897.", "45 %.", "18:30."), starting at the line's left edge.
+        // A number row only ends a wrapped sentence ("1897.", "45 %.", "18:30."), starting at the line's edge.
         // A counter ("Recent comments" / "42"), a badge or a bare time stays apart, untranslated in place.
-        if (!endsWithTerminator(row.text) || abs(previous.left - next.left) > height / 2) return false
+        if (!endsWithTerminator(row.text) || abs(indent) > height / 2) return false
         if (paragraph.none { it.hasLetters }) return false
         if (endsSentence(last.text)) return false
         if (last.wordCount < 2 && paragraph.size == 1 && !isUnspacedScript(last.text)) return false
@@ -159,21 +204,23 @@ private fun isPunctuation(line: OcrLine, word: OcrWord): Boolean =
 private fun isDash(line: OcrLine, word: OcrWord): Boolean =
     line.text.substring(word.characters.first, word.characters.last + 1).all { it in "-–—" }
 
-private fun isUnspacedScript(text: String): Boolean = text.any { c ->
+private fun isUnspacedScript(text: String): Boolean =
+    isIdeographic(text) || text.any { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.THAI }
+
+private fun isIdeographic(text: String): Boolean = text.any { c ->
     val script = Character.UnicodeScript.of(c.code)
-    script == Character.UnicodeScript.HAN || script == Character.UnicodeScript.HIRAGANA ||
-        script == Character.UnicodeScript.KATAKANA || script == Character.UnicodeScript.THAI
+    script == Character.UnicodeScript.HAN || script == Character.UnicodeScript.HIRAGANA || script == Character.UnicodeScript.KATAKANA
 }
 
 private fun endsSentence(text: String): Boolean {
     val trimmed = text.trimEnd('"', '\'', '”', '’', '“', '‘', '»', '«', ')', ']', '}', '」', '』', '）', '】')
     val last = trimmed.lastOrNull() ?: return false
-    if (last in "!?…。！？") return true
+    if (last in "!?…。！？؟۔।") return true
     return last == '.' && !ORDINAL_OR_ABBREV_END.matches(trimmed)
 }
 
 private fun endsWithTerminator(text: String): Boolean =
-    text.trimEnd('"', '\'', '”', '’', '“', '‘', '»', '«', ')', ']', '}', '」', '』', '）', '】').lastOrNull()?.let { it in ".!?…。！？" } == true
+    text.trimEnd('"', '\'', '”', '’', '“', '‘', '»', '«', ')', ']', '}', '」', '』', '）', '】').lastOrNull()?.let { it in ".!?…。！？؟۔।" } == true
 
 private fun sameColor(a: Int, b: Int, tolerance: Int): Boolean {
     return abs(Color.red(a) - Color.red(b)) <= tolerance && abs(Color.green(a) - Color.green(b)) <= tolerance &&
@@ -574,10 +621,32 @@ private fun labelSpace(
 internal fun TranslatedTextLayer(
     viewport: CropViewport,
     labels: List<TranslatedLabel>,
-    description: String,
+    blocks: List<TranslationBlock>,
+    texts: List<String>,
     modifier: Modifier = Modifier,
 ) {
-    Canvas(modifier.fillMaxSize().semantics { contentDescription = description }) {
+    Box(modifier.fillMaxSize().semantics { isTraversalGroup = true }, contentAlignment = AbsoluteAlignment.TopLeft) {
+        DrawTranslations(viewport, labels)
+        // Keep the original reading order and include paragraphs that needed no translation.
+        val density = LocalDensity.current
+        blocks.forEachIndexed { index, block ->
+            val text = texts.getOrNull(index) ?: return@forEachIndexed
+            val bounds = viewport.toCanvas(block.bounds)
+            Spacer(
+                Modifier.absoluteOffset { IntOffset(bounds.left.roundToInt(), bounds.top.roundToInt()) }
+                    .size(with(density) { bounds.width.toDp() }, with(density) { bounds.height.toDp() })
+                    .semantics {
+                        contentDescription = text
+                        traversalIndex = index.toFloat()
+                    },
+            )
+        }
+    }
+}
+
+@Composable
+private fun DrawTranslations(viewport: CropViewport, labels: List<TranslatedLabel>) {
+    Canvas(Modifier.fillMaxSize()) {
         drawContext.canvas.nativeCanvas.withSave {
             translate(viewport.offset.x, viewport.offset.y)
             scale(viewport.scale, viewport.scale)
@@ -744,7 +813,7 @@ internal fun sampleColors(source: Bitmap, line: PixelRegion): Pair<Int, Int> {
     edges.fill(0)
     val light = Color.luminance(background)
     var foreground = if (light > 0.18f) Color.BLACK else Color.WHITE
-    var bestContrast = 3f
+    var bestContrast = 4.5f
     for (row in 1..3) {
         for (i in 0 until 32) {
             val ink = sample(i, box.top + row * box.height / 4)

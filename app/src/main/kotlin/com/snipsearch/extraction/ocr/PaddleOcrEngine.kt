@@ -15,6 +15,7 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.nio.IntBuffer
 import java.nio.channels.FileChannel
+import java.util.Locale
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
@@ -41,7 +42,7 @@ internal class PaddleOcrEngine private constructor(
     private val recScratches: Array<DirectFloatScratch>,
     private val recRefineScratches: Array<WordBoundsScratch>,
     private val recExecutor: ExecutorService,
-    private val cyrillic: LazyRecognizer? = null,
+    private val readers: Map<ScriptReader, LazyRecognizer<OrtSession>> = emptyMap(),
 ) : OcrEngine {
     override fun recognize(
         argb: IntBuffer,
@@ -101,48 +102,74 @@ internal class PaddleOcrEngine private constructor(
                     isCancelled = isCancelled,
                 )
             },
-        ) { shape, output, _ ->
+        ) { shape, output, _, _ ->
             require(shape.contentEquals(longArrayOf(1, 1, detHeight.toLong(), detWidth.toLong())))
             TextDetector.regions(output.floatBuffer!!, detWidth, detHeight, detRegionScratch)
         } ?: return emptyList()
         val detMs = (System.nanoTime() - detStartNanos) / 1_000_000L
         onDetected(regions.size, detMs)
+        if (regions.isEmpty()) releaseUnusedReaders()
         if (regions.isEmpty() || isCancelled()) return emptyList()
 
         val recBundle = awaitRecognizer(isCancelled) ?: return emptyList()
         val results = arrayOfNulls<OcrLine>(regions.size)
         val pixels = PixelSource(argb, width, height, stride, isRgba)
-        recognizeRegions(recBundle, pixels, regions, regions.indices.toList(), scaleX, scaleY, results, isCancelled)
-        if (cyrillic != null && !isCancelled()) {
-            rereadCyrillic(cyrillic, pixels, regions, scaleX, scaleY, results, isCancelled)
+        val scripts = arrayOfNulls<LineScript>(regions.size)
+        recognizeRegions(pixels, regions.indices.toList(), regions, scaleX, scaleY, isCancelled) { index, worker ->
+            val reading = recognizeLine(recBundle, worker, regions[index], scaleX, scaleY, probeScript = readers.isNotEmpty())
+            results[index] = assembleOcrLine(reading)
+            scripts[index] = reading.script
         }
-        return if (isCancelled()) emptyList() else results.filterNotNull()
+        if (readers.isNotEmpty() && !isCancelled()) {
+            val reread = rereadScripts(recBundle, pixels, regions, scaleX, scaleY, results, scripts, isCancelled)
+            if (!isCancelled()) rereadCyrillic(pixels, regions, scaleX, scaleY, results, reread, isCancelled)
+            releaseUnusedReaders()
+        }
+        return if (isCancelled()) emptyList() else RightToLeftLine.normalizePersian(results.filterNotNull())
+    }
+
+    /** Each open recognizer takes 75 MB or more, and the next scan is most likely of the same screen or language. */
+    private fun releaseUnusedReaders() = readers.values.forEach { it.releaseUnlessUsed() }
+
+    /** One recognition worker's image view and scratch buffers. */
+    private class Worker(val image: CropImage, val scratch: DirectFloatScratch, val refineScratch: WordBoundsScratch)
+
+    /** A line read by one recognizer: its words from left to right, and Tiny's guess at its script. */
+    private class LineReading(val words: List<RightToLeftLine.VisualWord>, val script: LineScript?)
+
+    private fun assembleOcrLine(reading: LineReading): OcrLine? {
+        val text = StringBuilder()
+        val words = ArrayList<OcrWord>(reading.words.size)
+        for ((index, word) in reading.words.withIndex()) {
+            if (index > 0) text.append(' ')
+            val start = text.length
+            text.append(word.text)
+            if (word.bounds.width > 0 && word.bounds.height > 0) words += OcrWord(start until text.length, word.bounds)
+        }
+        return assembleOcrLine(text.toString(), words)
     }
 
     private class PixelSource(val argb: IntBuffer, val width: Int, val height: Int, val stride: Int, val isRgba: Boolean) {
         fun image() = CropImage(argb.duplicate(), width, height, stride, isRgba)
     }
 
-    /** Recognizes [indices] of [regions] with [recognizer] into [results], spread over the recognition workers. */
+    /** Runs [read] for each of [indices], spread over the recognition workers. */
     private fun recognizeRegions(
-        recognizer: OpenedRecognizer<OrtSession>,
         pixels: PixelSource,
-        regions: List<TextRegion>,
         indices: List<Int>,
+        regions: List<TextRegion>,
         scaleX: Double,
         scaleY: Double,
-        results: Array<OcrLine?>,
         isCancelled: () -> Boolean,
+        read: (index: Int, worker: Worker) -> Unit,
     ) {
-        val session = recognizer.session
-        val decoder = recognizer.decoder
+        if (indices.isEmpty()) return
+        fun worker(id: Int) = Worker(pixels.image(), recScratches[id], recRefineScratches[id])
         if (indices.size == 1 || recWorkerCount <= 1) {
-            val image = pixels.image()
-            val scratch = recScratches[0]
-            val refineScratch = recRefineScratches[0]
+            val worker = worker(0)
             for (index in indices) {
                 if (isCancelled()) break
-                results[index] = recognizeLine(session, decoder, scratch, refineScratch, image, regions[index], scaleX, scaleY)
+                read(index, worker)
             }
             return
         }
@@ -150,72 +177,116 @@ internal class PaddleOcrEngine private constructor(
         val order = indices.sortedByDescending { regions[it].aspectRatio(scaleX, scaleY) }.toIntArray()
         val nextTask = AtomicInteger(0)
         val aborted = AtomicBoolean(false)
-        val workerCount = minOf(recWorkerCount, order.size)
         executeAndAwaitAll(
             executor = recExecutor,
-            taskCount = workerCount,
+            taskCount = minOf(recWorkerCount, order.size),
             onAbort = { aborted.set(true) },
         ) { workerId ->
-            val workerImage = pixels.image()
-            val scratch = recScratches[workerId]
-            val refineScratch = recRefineScratches[workerId]
+            val worker = worker(workerId)
             while (!isCancelled() && !aborted.get()) {
                 val orderIdx = nextTask.getAndIncrement()
                 if (orderIdx >= order.size) break
-                val regionIdx = order[orderIdx]
-                results[regionIdx] = recognizeLine(
-                    session = session,
-                    decoder = decoder,
-                    scratch = scratch,
-                    refineScratch = refineScratch,
-                    image = workerImage,
-                    region = regions[regionIdx],
-                    scaleX = scaleX,
-                    scaleY = scaleY,
-                )
+                read(order[orderIdx], worker)
             }
         }
     }
 
     /**
-     * Tiny has no Cyrillic keys and reads Cyrillic as Latin look-alikes. Lines that look like that are read
-     * again with the Cyrillic recognizer, opened the first time a screen needs it, and its reading replaces
-     * Tiny's only where it is mostly Cyrillic. A failure keeps Tiny's lines.
+     * Reads the lines [LineScript.plan] picked again with the recognizer of their script. Its reading replaces
+     * Tiny's only when it has letters of that script. Returns the lines replaced. A failure keeps Tiny's lines.
      */
-    private fun rereadCyrillic(
-        recognizer: LazyRecognizer,
+    private fun rereadScripts(
+        tiny: OpenedRecognizer<OrtSession>,
         pixels: PixelSource,
         regions: List<TextRegion>,
         scaleX: Double,
         scaleY: Double,
         results: Array<OcrLine?>,
+        scripts: Array<LineScript?>,
+        isCancelled: () -> Boolean,
+    ): Set<Int> {
+        val replaced = HashSet<Int>()
+        for ((script, candidates) in LineScript.plan(scripts.asList())) {
+            val recognizer = readers[script] ?: continue
+            reread(script, recognizer, candidates.size, regions.size) { opened ->
+                val lines = arrayOfNulls<OcrLine>(regions.size)
+                recognizeRegions(pixels, candidates, regions, scaleX, scaleY, isCancelled) { index, worker ->
+                    lines[index] = if (script.rightToLeft) {
+                        val words = scripts[index]!!.segments.flatMap { segment ->
+                            val part = regions[index].slice(segment.start, segment.end)
+                            if (segment.foreign) {
+                                recognizeLine(opened, worker, part, scaleX, scaleY, script).words
+                            } else {
+                                recognizeLine(tiny, worker, part, scaleX, scaleY).words
+                            }
+                        }
+                        RightToLeftLine.assemble(words)
+                    } else {
+                        assembleOcrLine(recognizeLine(opened, worker, regions[index], scaleX, scaleY, script))
+                    }
+                }
+                if (isCancelled()) return@reread 0
+                val accepted = candidates.filter { lines[it] != null && LineScript.accept(script, lines[it]!!.text, hanLine = scripts[it]?.reader == null) }
+                for (index in accepted) results[index] = lines[index]
+                replaced += accepted
+                accepted.size
+            }
+            if (isCancelled()) break
+        }
+        return replaced
+    }
+
+    /**
+     * Tiny has no Cyrillic keys and reads Cyrillic as Latin look-alikes. Lines that look like that are read
+     * again with the Cyrillic recognizer, and its reading replaces Tiny's only where it is mostly Cyrillic.
+     */
+    private fun rereadCyrillic(
+        pixels: PixelSource,
+        regions: List<TextRegion>,
+        scaleX: Double,
+        scaleY: Double,
+        results: Array<OcrLine?>,
+        alreadyReread: Set<Int>,
         isCancelled: () -> Boolean,
     ) {
-        val candidates = CyrillicReading.candidates(results.map { it?.text })
+        val recognizer = readers[ScriptReader.CYRILLIC] ?: return
+        val candidates = CyrillicReading.candidates(results.mapIndexed { index, line -> line?.text.takeIf { index !in alreadyReread } })
         if (candidates.isEmpty()) return
+        reread(ScriptReader.CYRILLIC, recognizer, candidates.size, regions.size) { opened ->
+            val lines = arrayOfNulls<OcrLine>(regions.size)
+            recognizeRegions(pixels, candidates, regions, scaleX, scaleY, isCancelled) { index, worker ->
+                lines[index] = assembleOcrLine(recognizeLine(opened, worker, regions[index], scaleX, scaleY))
+            }
+            if (isCancelled()) return@reread 0
+            candidates.count { index ->
+                // A low-confidence reading of a large heading drops every word; Tiny's look-alikes may still map back.
+                val read = lines[index] ?: results[index] ?: return@count false
+                val line = read.copy(text = CyrillicReading.unmixScripts(read.text))
+                CyrillicReading.accept(line.text).also { if (it) results[index] = line }
+            }
+        }
+    }
+
+    /** Opens [recognizer] if needed and logs what [read] kept. A failure leaves the lines as they are. */
+    private fun reread(
+        script: ScriptReader,
+        recognizer: LazyRecognizer<OrtSession>,
+        candidates: Int,
+        total: Int,
+        read: (OpenedRecognizer<OrtSession>) -> Int,
+    ) {
+        val name = script.name.lowercase(Locale.ROOT)
         val start = System.nanoTime()
         try {
             val opened = recognizer.get() ?: return
             val openMs = (System.nanoTime() - start) / 1_000_000L
-            val reread = arrayOfNulls<OcrLine>(regions.size)
-            recognizeRegions(opened, pixels, regions, candidates, scaleX, scaleY, reread, isCancelled)
-            if (isCancelled()) return
-            var replaced = 0
-            for (index in candidates) {
-                // A low-confidence reading of a large heading drops every word; Tiny's look-alikes may still map back.
-                val read = reread[index] ?: results[index] ?: continue
-                val line = read.copy(text = CyrillicReading.unmixScripts(read.text))
-                if (CyrillicReading.accept(line.text)) {
-                    results[index] = line
-                    replaced++
-                }
-            }
+            val kept = read(opened)
             runCatching {
-                Log.i(TAG, "cyrillic: reread ${candidates.size} of ${regions.size} lines, kept $replaced, " +
+                Log.i(TAG, "$name: reread $candidates of $total lines, kept $kept, " +
                     "${(System.nanoTime() - start) / 1_000_000L} ms (opening $openMs ms)")
             }
         } catch (failure: Exception) {
-            runCatching { Log.w(TAG, "cyrillic recognizer failed: ${failure.javaClass.simpleName}") }
+            runCatching { Log.w(TAG, "$name recognizer failed: ${failure.javaClass.simpleName}") }
         }
     }
 
@@ -232,38 +303,58 @@ internal class PaddleOcrEngine private constructor(
         }
     }
 
-    private fun recognizeLine(
-        session: OrtSession,
-        decoder: CtcBeamDecoder,
-        scratch: DirectFloatScratch,
-        refineScratch: WordBoundsScratch,
-        image: CropImage,
-        region: TextRegion,
-        scaleX: Double,
-        scaleY: Double,
-    ): OcrLine? {
+    /**
+     * [region] cut to its ink. The detector's box grows with a superscript or a tall neighbour, and the script
+     * recognizers, Arabic above all, misread letters that fill much less of the height than they were trained on.
+     */
+    private fun trimToInk(region: TextRegion, worker: Worker, scaleX: Double, scaleY: Double): TextRegion {
         val height = 48
         val contentWidth = ceil(height * region.aspectRatio(scaleX, scaleY)).toInt().coerceIn(16, REC_MAX_WIDTH)
-        // PP-OCRv6_tiny_rec has exact horizontal stride 8 (3x stride-2 downsamples).
-        val width = (((contentWidth + 7) / 8) * 8).coerceAtLeast(16)
+        val floatCount = 3 * contentWidth * height
+        val planar = worker.scratch.planarArray(floatCount)
+        try {
+            fillRecognizerInput(worker.image, region, scaleX, scaleY, contentWidth, contentWidth, height, planar)
+            val rows = WordBoundsRefiner.inkRows(planar, contentWidth, contentWidth, height, worker.refineScratch) ?: return region
+            return region.trim(rows.start, rows.endInclusive)
+        } finally {
+            planar.fill(0f, 0, floatCount)
+        }
+    }
+
+    /** Reads one line, or a part of it. [reader] is null for Tiny. Tiny reports the line's script if [probeScript]. */
+    private fun recognizeLine(
+        recognizer: OpenedRecognizer<OrtSession>,
+        worker: Worker,
+        line: TextRegion,
+        scaleX: Double,
+        scaleY: Double,
+        reader: ScriptReader? = null,
+        probeScript: Boolean = false,
+    ): LineReading {
+        val image = worker.image
+        val region = if (reader == null) line else trimToInk(line, worker, scaleX, scaleY)
+        val height = 48
+        val aspectRatio = region.aspectRatio(scaleX, scaleY)
+        val natural = ceil(height * aspectRatio).toInt().coerceIn(16, REC_MAX_WIDTH)
+        // PP-OCRv6_tiny_rec has exact horizontal stride 8 (3x stride-2 downsamples), as do the other recognizers.
+        val width = (((natural + 7) / 8) * 8).coerceAtLeast(16)
+        val mirrored = reader?.mirrored == true
+        // A flipped line fills its last step, so its steps line up with the unflipped pixels.
+        val contentWidth = if (mirrored) width else natural
         val floatCount = 3 * width * height
-        val planar = scratch.planarArray(floatCount)
+        val planar = worker.scratch.planarArray(floatCount)
         return infer(
-            session = session,
-            scratch = scratch,
+            session = recognizer.session,
+            scratch = worker.scratch,
             width = width,
             height = height,
             fill = { input, _ ->
-                if (abs(region.dy) < 1e-6) {
-                    fillHorizontalRecognizerInput(image, region, scaleX, scaleY, contentWidth, width, height, planar)
-                } else {
-                    fillAngledRecognizerInput(image, region, scaleX, scaleY, contentWidth, width, height, planar)
-                }
+                fillRecognizerInput(image, region, scaleX, scaleY, contentWidth, width, height, planar)
                 input.position(0)
-                input.put(planar, 0, floatCount)
+                if (mirrored) putMirrored(planar, width, floatCount, input) else input.put(planar, 0, floatCount)
                 true
             },
-        ) { shape, output, tokenOutput ->
+        ) { shape, output, tokenOutput, scriptOutput ->
             val steps = shape[1].toInt()
             require(shape.contentEquals(longArrayOf(1, steps.toLong())) && output.type == OnnxJavaType.FLOAT)
             val ids = tokenOutput ?: error("Recognizer token output is missing")
@@ -271,34 +362,82 @@ internal class PaddleOcrEngine private constructor(
             val maxProbabilities = output.floatBuffer ?: error("Recognizer confidence output has no FLOAT buffer")
             require(ids.type == OnnxJavaType.INT64 && tokenIds.capacity() == steps)
             require(maxProbabilities.capacity() == steps)
-            val decodedWords = decoder.decodeTokensWithConfidence(tokenIds, maxProbabilities, steps)
-            val words = filterRecognizedWords(
-                decodedWords, width.toDouble() / (contentWidth * steps) * region.aspectRatio(scaleX, scaleY),
-            )
-            if (words.isEmpty()) return@infer null
-            // `planar` already holds the rectified float tensor written during fill().
-            val refinedSpans = WordBoundsRefiner.refine(planar, width, contentWidth, height, steps, words, refineScratch)
-            val text = StringBuilder()
-            val outputWords = ArrayList<OcrWord>(words.size)
-            words.forEachIndexed { index, word ->
-                if (index > 0) text.append(' ')
-                val start = text.length
-                text.append(word.text)
-                val end = text.length
-                val span = refinedSpans[index]
-                val box = region.bounds(
-                    start = span.hStart,
-                    end = span.hEnd,
-                    scaleX = scaleX,
-                    scaleY = scaleY,
-                    width = image.width,
-                    height = image.height,
-                    vStart = span.vStart,
-                    vEnd = span.vEnd,
-                )
-                if (box.width > 0 && box.height > 0) outputWords += OcrWord(start until end, box)
+            val decoder = recognizer.decoder
+            val script = if (probeScript) {
+                val scores = scriptOutput?.floatBuffer ?: error("Recognizer script output is missing")
+                require(scores.capacity() == steps * LineScript.SCRIPTS)
+                // Steps past the line's end hold padding.
+                val contentSteps = minOf(steps, (contentWidth + 7) / 8)
+                val probabilities = FloatArray(contentSteps * LineScript.SCRIPTS)
+                scores.duplicate().get(probabilities)
+                try {
+                    LineScript.of(probabilities, contentSteps) { decoder.glyphs(tokenIds, maxProbabilities, contentSteps) }
+                        .inFractionsOf(contentWidth / 8.0)
+                } finally {
+                    probabilities.fill(0f)
+                }
+            } else {
+                null
             }
-            assembleOcrLine(text.toString(), outputWords)
+            val decodedWords = if (reader == ScriptReader.ARABIC) {
+                val stops = FullStops.find(planar, width, contentWidth, height)
+                FullStops.insert(decoder.glyphs(tokenIds, maxProbabilities, steps), stops).toWords()
+            } else {
+                decoder.decodeTokensWithConfidence(tokenIds, maxProbabilities, steps).asAppears(mirrored, steps)
+            }
+            val words = filterRecognizedWords(
+                decodedWords, width.toDouble() / (contentWidth * steps) * aspectRatio,
+            )
+            if (words.isEmpty()) return@infer LineReading(emptyList(), script)
+            // `planar` already holds the rectified float tensor written during fill().
+            val refinedSpans = WordBoundsRefiner.refine(planar, width, contentWidth, height, steps, words, worker.refineScratch)
+            LineReading(
+                words.mapIndexed { index, word ->
+                    val span = refinedSpans[index]
+                    val box = region.bounds(
+                        start = span.hStart,
+                        end = span.hEnd,
+                        scaleX = scaleX,
+                        scaleY = scaleY,
+                        width = image.width,
+                        height = image.height,
+                        vStart = span.vStart,
+                        vEnd = span.vEnd,
+                    )
+                    RightToLeftLine.VisualWord(word.text, box)
+                },
+                script,
+            )
+        } ?: LineReading(emptyList(), null)
+    }
+
+    /** Copies the planes of [planar] with every row reversed. */
+    private fun putMirrored(planar: FloatArray, width: Int, floatCount: Int, input: FloatBuffer) {
+        val row = FloatArray(width)
+        try {
+            for (start in 0 until floatCount step width) {
+                for (x in 0 until width) row[x] = planar[start + width - 1 - x]
+                input.put(row)
+            }
+        } finally {
+            row.fill(0f)
+        }
+    }
+
+    private fun fillRecognizerInput(
+        image: CropImage,
+        region: TextRegion,
+        scaleX: Double,
+        scaleY: Double,
+        contentWidth: Int,
+        width: Int,
+        height: Int,
+        out: FloatArray,
+    ) {
+        if (abs(region.dy) < 1e-6) {
+            fillHorizontalRecognizerInput(image, region, scaleX, scaleY, contentWidth, width, height, out)
+        } else {
+            fillAngledRecognizerInput(image, region, scaleX, scaleY, contentWidth, width, height, out)
         }
     }
 
@@ -420,7 +559,7 @@ internal class PaddleOcrEngine private constructor(
         width: Int,
         height: Int,
         fill: (FloatBuffer, DirectFloatScratch) -> Boolean,
-        read: (LongArray, InferenceOutput, InferenceOutput?) -> T,
+        read: (LongArray, InferenceOutput, InferenceOutput?, InferenceOutput?) -> T,
     ): T? {
         val floatCount = 3 * width * height
         val input = scratch.floatBuffer(floatCount)
@@ -432,10 +571,12 @@ internal class PaddleOcrEngine private constructor(
             OnnxTensor.createTensor(environment, input, shape).use { tensor ->
                 session.run(mapOf(session.inputNames.single() to tensor)).use { result ->
                     val output = result[0] as OnnxTensor
-                    val auxiliary = if (result.size() > 1) result[1] as OnnxTensor else null
+                    fun extra(index: Int) = if (result.size() > index) inferenceOutput(result[index] as OnnxTensor) else null
                     inferenceOutput(output).use { outputData ->
-                        auxiliary?.let(::inferenceOutput).use { auxiliaryData ->
-                            return read(output.info.shape, outputData, auxiliaryData)
+                        extra(1).use { tokens ->
+                            extra(2).use { scripts ->
+                                return read(output.info.shape, outputData, tokens, scripts)
+                            }
                         }
                     }
                 }
@@ -461,7 +602,7 @@ internal class PaddleOcrEngine private constructor(
             recBundleFuture = recBundleFuture,
             detector = detector,
             scrubScratches = {
-                cyrillic?.close()
+                readers.values.forEach { it.close() }
                 detRegionScratch.scrub()
                 detScratch.scrub()
                 recScratches.forEach { it.scrub() }
@@ -475,20 +616,33 @@ internal class PaddleOcrEngine private constructor(
         val decoder: CtcBeamDecoder,
     )
 
-    /** A recognizer opened on first use and closed with the engine. Used only from the engine's worker. */
-    internal class LazyRecognizer(private val open: () -> OpenedRecognizer<OrtSession>) : Closeable {
-        private var opened: OpenedRecognizer<OrtSession>? = null
+    /** A recognizer opened when a scan needs it, kept while each scan does, and closed with the engine. */
+    internal class LazyRecognizer<S : AutoCloseable>(private val open: () -> OpenedRecognizer<S>) : Closeable {
+        private var opened: OpenedRecognizer<S>? = null
+        private var used = false
         private var closed = false
 
         @Synchronized
-        fun get(): OpenedRecognizer<OrtSession>? {
+        fun get(): OpenedRecognizer<S>? {
             if (closed) return null
+            used = true
             return opened ?: open().also { opened = it }
+        }
+
+        /** Ends a scan: closes the recognizer if the scan didn't use it. */
+        @Synchronized
+        fun releaseUnlessUsed() {
+            if (!used) release()
+            used = false
         }
 
         @Synchronized
         override fun close() {
             closed = true
+            release()
+        }
+
+        private fun release() {
             opened?.let { runCatching { it.session.close() } }
             opened = null
         }
@@ -1029,8 +1183,8 @@ internal class PaddleOcrEngine private constructor(
             detector: AssetFileDescriptor,
             recognizer: AssetFileDescriptor,
             dictionary: AssetFileDescriptor,
-            /** Reads the Cyrillic recognizer and its keys, called only when a screen first needs them. */
-            loadCyrillic: (() -> Pair<ModelSource, ByteArray>)? = null,
+            /** Reads a script's recognizer and its keys, called only when a screen first needs them. */
+            loadReader: ((ScriptReader) -> Pair<ModelSource, ByteArray>)? = null,
         ): PaddleOcrEngine {
             val environment = OrtEnvironment.getEnvironment()
             environment.setTelemetry(false)
@@ -1085,9 +1239,9 @@ internal class PaddleOcrEngine private constructor(
                         recScratches = Array(recWorkers) { DirectFloatScratch() },
                         recRefineScratches = Array(recWorkers) { WordBoundsScratch() },
                         recExecutor = resources.recExecutor,
-                        cyrillic = loadCyrillic?.let { load ->
+                        readers = if (loadReader == null) emptyMap() else ScriptReader.entries.associateWith { script ->
                             LazyRecognizer {
-                                val (source, keys) = load()
+                                val (source, keys) = loadReader(script)
                                 try {
                                     val alphabet = keys.inputStream().bufferedReader(Charsets.UTF_8).use { it.readLines() }
                                     require(alphabet.isNotEmpty())

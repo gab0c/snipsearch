@@ -77,7 +77,7 @@ class PrivacySettingsActivityTest {
             // The default comes first and is explained beside its radio button, with its time under it.
             val order = nodes.flatMap { it.texts }
             val inOrder = listOf(
-                R.string.privacy_intro, R.string.privacy_keep, R.string.privacy_keep_body, R.string.privacy_ttl,
+                R.string.privacy_intro, R.string.privacy_switch_clears, R.string.privacy_keep, R.string.privacy_keep_body, R.string.privacy_ttl,
                 R.string.privacy_strict, R.string.privacy_strict_body, R.string.privacy_clear_body, R.string.privacy_clear_session,
             ).map { order.indexOf(activity.getString(it)) }
             assertEquals(inOrder.sorted(), inOrder)

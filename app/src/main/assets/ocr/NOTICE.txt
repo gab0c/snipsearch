@@ -1,6 +1,10 @@
-PP-OCRv6 Tiny detection/recognition models, PP-OCRv5 Cyrillic recognition model, and character dictionaries
+PP-OCRv6 Tiny detection/recognition models, PP-OCRv6 Small recognition model, PP-OCRv5 Cyrillic, Korean, Arabic,
+Devanagari and Thai recognition models, and character dictionaries
 Copyright (c) PaddlePaddle Authors. Licensed under the Apache License, Version 2.0
 (https://www.apache.org/licenses/LICENSE-2.0).
+
+PP-OCRv6 Small Hebrew recognition model and character dictionary
+Fine-tuned from PP-OCRv6 Small by Hugging Face user cruziii. Licensed under the Apache License, Version 2.0.
 
 SnipSearch optimized graph structure (eliminating Identity nodes, canceling
 redundant Transpose/Squeeze pairs, folding BatchNormalization and Conv/
@@ -10,7 +14,7 @@ layers to DynamicQuantizeLinear + MatMulInteger, and exported compact INT64
 ArgMax token IDs and FLOAT maximum probabilities per time step (keeping Softmax
 internal with no full character tensor copied to Kotlin). Upstream ONNX exports
 and inference configurations come from the official PaddlePaddle repositories on
-Hugging Face.
+Hugging Face, except the Hebrew recognizer.
 
 Detector source
 https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_det_onnx/tree/2ba1506c0380b8f0b03dd142459aac66d4421f6c
@@ -24,7 +28,12 @@ inference.yml  SHA-256 66170210bad538e83fff3c4a3867e547d6bf20b50d64b20347c4b913f
 To regenerate the bundled models and dictionary from the upstream files:
   python3 scripts/quantize-ocr-model.py --extract-dict rec_inference.yml app/src/main/assets/ocr/ppocrv6_tiny_keys.txt
   python3 scripts/quantize-ocr-model.py det_inference.onnx app/src/main/assets/ocr/PP-OCRv6_tiny_det_infer.onnx --optimize-graph --quantize-weights
-  python3 scripts/quantize-ocr-model.py rec_inference.onnx app/src/main/assets/ocr/PP-OCRv6_tiny_rec_infer.onnx --optimize-graph --quantize-weights --replace-softmax-with-argmax --confidence-mode softmax --dynamic-quant-matmul
+  python3 scripts/quantize-ocr-model.py rec_inference.onnx app/src/main/assets/ocr/PP-OCRv6_tiny_rec_infer.onnx --optimize-graph --quantize-weights --replace-softmax-with-argmax --confidence-mode softmax --dynamic-quant-matmul --script-probe scripts/ocr-script-probe.json
+
+The recognizer's third output, the writing system of each step, is SnipSearch's own linear layer (scripts/ocr-script-probe.json).
+scripts/train-ocr-script-probe.py trains it on words from the Unicode CLDR (Unicode License v3) drawn in Google Fonts
+(SIL Open Font License) and on Material Icons (Apache License 2.0), all at revisions pinned in the script. None of
+them is included in the app.
 
 Cyrillic recognizer and dictionary source
 https://huggingface.co/PaddlePaddle/cyrillic_PP-OCRv5_mobile_rec_onnx/tree/2cef88145434beb8afa9dd82d77d799eb1ad7b29
@@ -35,3 +44,29 @@ The Cyrillic export uses opset 7 and stores weights as Constant nodes. The same 
 initializers and rewrites Slice and BatchNormalization for opset 13 before the steps above:
   python3 scripts/quantize-ocr-model.py --extract-dict cyrillic_inference.yml app/src/main/assets/ocr/ppocrv5_cyrillic_keys.txt
   python3 scripts/quantize-ocr-model.py cyrillic_inference.onnx app/src/main/assets/ocr/cyrillic_PP-OCRv5_mobile_rec_infer.onnx --optimize-graph --quantize-weights --replace-softmax-with-argmax --confidence-mode softmax --dynamic-quant-matmul
+
+Recognizers for other writing systems. Each folder is on https://huggingface.co/ at the revision after "@".
+SHA-256 of inference.onnx, then of inference.yml:
+Japanese    PaddlePaddle/PP-OCRv6_small_rec_onnx@b8f84f0b80c529de40b4fbb3544b84fa7233a513
+  5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634
+  ab078671bb49f06228eadccd34f1bb501e157f7a047095ffb943ba81512c77d1
+Korean      PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx@5c6f574b8e2230adf4287b33e736d71b9fabd28e
+  92f0b7785e64fc9090106a241cf4c1eb97472824558272751b88a2a4476d3a08
+  f757fa1c40e99edcf27e9cce879b93eb2a51fa46f5ef39095689b8c37dd75998
+Arabic      PaddlePaddle/arabic_PP-OCRv5_mobile_rec_onnx@14aaedcd75825982689ecf5cd64ab33ee083215a
+  799113ebf267fbe742deb99eb36e8d42c9ddc5291ceacf92add41b4d52a59110
+  21368419e6c016c31db55d316d59e11c128e1913e6e6fe10287084710043d3a6
+Devanagari  PaddlePaddle/devanagari_PP-OCRv5_mobile_rec_onnx@251aec19e36739540d35e2cc943f6aa7503b98e5
+  cb789212ce96c69d3e74728ae4309d179281d68cb3945d0616b67cafab41c986
+  9bd172dd26440c8ce94d1cde5d5baea6aefdc7cf3c5c8492e0beedef656d4e54
+Thai        PaddlePaddle/th_PP-OCRv5_mobile_rec_onnx@1d4adbbafb1034a2fd6618498575b81ea7b69f69
+  27618be66018f8598ac0a526a593f9f1cebf794e7eded93428e8fb016e537f5f
+  f6ba7fefc38ca1ff398ddafa75d67d16e0b3757c4e6c833adffee98a981766c9
+Hebrew      cruziii/ppocr-historical-ocr-onnx@96698c7c463b92e00fb7de287235fea21d4af1ba
+  hebrew/ppocrv6_hebrew_fp32.onnx  77fe15941c7e366627383f27170d74312d07b66e20e12b577d6d7306afeef534
+  hebrew/hebrew_dict.txt           88f334a9c43bd7a9188e4e6aedc2766787e5d24f92e6a1b2f7b9bafef83a9f70
+
+Dictionaries come from inference.yml with --extract-dict, as above. The Hebrew one is hebrew_dict.txt unchanged.
+The models are made with the Tiny recognizer's options without --script-probe, plus --fold-affine for all but
+PP-OCRv6 Small for Japanese. It folds each scale and offset PP-OCRv5 learned per layer into the convolutions next to it:
+  python3 scripts/quantize-ocr-model.py korean_inference.onnx app/src/main/assets/ocr/korean_PP-OCRv5_mobile_rec_infer.onnx --optimize-graph --fold-affine --quantize-weights --replace-softmax-with-argmax --confidence-mode softmax --dynamic-quant-matmul

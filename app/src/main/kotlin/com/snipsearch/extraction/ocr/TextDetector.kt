@@ -234,6 +234,12 @@ internal data class TextRegion(
     fun x(horizontal: Double, vertical: Double) = u(horizontal) * dx - v(vertical) * dy
     fun y(horizontal: Double, vertical: Double) = u(horizontal) * dy + v(vertical) * dx
 
+    /** The part of the line between two fractions of its length. */
+    fun slice(from: Double, to: Double) = copy(left = u(from), right = u(to))
+
+    /** The line without what is above and below two fractions of its height. */
+    fun trim(from: Double, to: Double) = copy(top = v(from), bottom = v(to))
+
     fun aspectRatio(scaleX: Double, scaleY: Double): Double =
         (right - left) * hypot(dx * scaleX, dy * scaleY) /
             ((bottom - top) * hypot(dy * scaleX, dx * scaleY))

@@ -33,6 +33,13 @@ internal object FixtureCatalog {
         FixtureEntry("landscape_two_pane", isNegativeControl = false, build = ::buildLandscapeTwoPane),
         FixtureEntry("occluded_cropped_scaled", isNegativeControl = false, build = ::buildOccludedCroppedScaled),
         FixtureEntry("cyrillic_article", isNegativeControl = false, build = ::buildCyrillicArticle),
+        FixtureEntry("japanese_article", isNegativeControl = false, build = ScriptFixtures::buildJapaneseArticle),
+        FixtureEntry("korean_feed", isNegativeControl = false, build = ScriptFixtures::buildKoreanFeed),
+        FixtureEntry("arabic_article", isNegativeControl = false, build = ScriptFixtures::buildArabicArticle),
+        FixtureEntry("hebrew_chat", isNegativeControl = false, build = ScriptFixtures::buildHebrewChat),
+        FixtureEntry("hindi_news", isNegativeControl = false, build = ScriptFixtures::buildHindiNews),
+        FixtureEntry("thai_settings", isNegativeControl = false, build = ScriptFixtures::buildThaiSettings),
+        FixtureEntry("mixed_scripts", isNegativeControl = false, build = ScriptFixtures::buildMixedScripts),
     )
 
     fun allIds(): List<String> = entries.map { it.id }
@@ -50,7 +57,7 @@ internal object FixtureCatalog {
         return spec.lines.first { it.id == word.lineId }.bounds
     }
 
-    private fun dragLineLtr(
+    internal fun dragLineLtr(
         id: String,
         spec: TextFixtureSpec,
         regionId: String,
@@ -78,7 +85,7 @@ internal object FixtureCatalog {
         )
     }
 
-    private fun dragLineRtl(
+    internal fun dragLineRtl(
         id: String,
         spec: TextFixtureSpec,
         regionId: String,
@@ -102,7 +109,7 @@ internal object FixtureCatalog {
         )
     }
 
-    private fun tapWord(
+    internal fun tapWord(
         id: String,
         spec: TextFixtureSpec,
         regionId: String,
@@ -553,7 +560,13 @@ internal object FixtureCatalog {
         r.drawTextBlock("Perfect. Closing session now.", 354f, 1026f, 640, 34f, textWhite, "msg_out_2", RegionRole.CHAT_BUBBLE, typeface = sans)
         r.drawTextBlock("14:28", 900f, 1114f, 96, 24f, Color.rgb(204, 251, 241), "msg_out_2_time", RegionRole.UI_CHROME, typeface = sans)
 
-        r.addExpectedEntities(DetectedEntity(EntityKind.URL, "https://docs.example.org/notes"))
+        r.addExpectedEntities(
+            DetectedEntity(EntityKind.DATE_TIME, "14:22"),
+            DetectedEntity(EntityKind.URL, "https://docs.example.org/notes"),
+            DetectedEntity(EntityKind.DATE_TIME, "14:25"),
+            DetectedEntity(EntityKind.DATE_TIME, "14:26"),
+            DetectedEntity(EntityKind.DATE_TIME, "14:28"),
+        )
 
         return r.build { spec ->
             spec.copy(
@@ -602,6 +615,7 @@ internal object FixtureCatalog {
         r.drawBarcode(116, 1344, 560, 140, "TRK98241077", BarcodeFormat.CODE_128, TextLayoutRecorder.EntityKindForCode.BARCODE)
 
         r.addExpectedEntities(
+            DetectedEntity(EntityKind.DATE_TIME, "2026-11-28"),
             DetectedEntity(EntityKind.URL, "https://shop.example.org/orders/4821"),
             DetectedEntity(EntityKind.EMAIL, "support@example.org"),
             DetectedEntity(EntityKind.PHONE, "+14155550199"),

@@ -47,14 +47,16 @@ internal class VisualSearchSession(
     private val onDismiss: () -> Unit = {},
     bridgeFactory: (((UploadBridgeState) -> Unit) -> WebViewFormUploadBridge)? = null,
 ) : AutoCloseable {
-    enum class Phase { IDLE, PREPARING, RESULTS, OFFLINE, ERROR, CLEARED, CLOSED }
+    enum class Phase { IDLE, PREPARING, RESULTS, OFFLINE, UNREACHABLE, TIMED_OUT, ERROR, CLEARED, CLOSED }
 
     var phase by mutableStateOf(Phase.IDLE); private set
     var isBridgeSubmitting by mutableStateOf(false); private set
+    /** The engine this search uses, as the overlay names it. */
+    val engineName: String get() = provider?.let { SearchEngine.of(it).label }.orEmpty()
     val isLens get() = provider == BuiltInProviders.GOOGLE_LENS
     /** Marks a committed result. A Lens URL is session-bound and must never be launched. */
     var resultsPage by mutableStateOf<Uri?>(null); private set
-    /** Includes consent and CAPTCHA pages, even when Open in browser is unavailable. */
+    /** Includes consent and CAPTCHA pages, even when they offer no browser button. */
     var pageCommitted by mutableStateOf(false); private set
 
     private var crop: Bitmap? = null
@@ -83,24 +85,37 @@ internal class VisualSearchSession(
 
     val isOpen get() = phase != Phase.IDLE && phase != Phase.CLOSED
 
-    /** Called only by the explicit crop Search action. Ownership remains with the overlay. */
-    fun begin(lockedCrop: Bitmap) {
+    /** The sheet explains a problem instead of showing results; only a tap searches again. */
+    val failed get() = when (phase) {
+        Phase.OFFLINE, Phase.UNREACHABLE, Phase.TIMED_OUT, Phase.ERROR, Phase.CLEARED -> true
+        else -> false
+    }
+
+    /**
+     * Called only by the explicit crop Search action. Ownership remains with the overlay. [engine]
+     * applies to this search and its retries; without one the engine chosen in Settings is used.
+     */
+    fun begin(lockedCrop: Bitmap, engine: SearchProviderConfig.BrowserFormVisualProvider? = null) {
         if (phase == Phase.CLOSED) return
         cancel()
         crop = lockedCrop
+        provider = engine ?: chosenProvider()
+        request()
+    }
+
+    private fun chosenProvider(): SearchProviderConfig.BrowserFormVisualProvider? {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val id = try {
             prefs.getString(KEY_PROVIDER_ID, DEFAULT_PROVIDER_ID) ?: DEFAULT_PROVIDER_ID
         } catch (_: ClassCastException) {
             DEFAULT_PROVIDER_ID
         }
-        provider = (BuiltInProviders.byId(id)?.config as? SearchProviderConfig.BrowserFormVisualProvider)
+        return (BuiltInProviders.byId(id)?.config as? SearchProviderConfig.BrowserFormVisualProvider)
             ?: (BuiltInProviders.byId(DEFAULT_PROVIDER_ID)?.config as? SearchProviderConfig.BrowserFormVisualProvider)
-        request()
     }
 
     fun retry() {
-        if (phase != Phase.OFFLINE && phase != Phase.ERROR && phase != Phase.CLEARED) return
+        if (!failed) return
         request()
     }
 
@@ -175,13 +190,13 @@ internal class VisualSearchSession(
                 }
                 is UploadSubmissionResult.Failed -> {
                     isBridgeSubmitting = false
-                    phase = if (result.reason == UploadFailureReason.OFFLINE) Phase.OFFLINE else Phase.ERROR
+                    phase = phaseOf(result.reason)
                 }
             }
         }
     }
 
-    /** Re-submit only the original locked crop, after the user taps Open in browser. */
+    /** Re-submit only the original locked crop, after the user taps Search again in browser. */
     fun openLensInBrowser(onOpened: () -> Unit) {
         val image = crop ?: return
         val page = resultsPage ?: return
@@ -259,7 +274,7 @@ internal class VisualSearchSession(
                     isBridgeSubmitting = false
                     resultsPage = null
                     generation++
-                    phase = if (state.reason == UploadFailureReason.OFFLINE) Phase.OFFLINE else Phase.ERROR
+                    phase = phaseOf(state.reason)
                     pendingEncoding?.close()
                     pendingEncoding = null
                     bridge.cancelActiveSubmission()
@@ -268,6 +283,13 @@ internal class VisualSearchSession(
                 else -> Unit
             }
         }
+    }
+
+    private fun phaseOf(reason: UploadFailureReason) = when (reason) {
+        UploadFailureReason.OFFLINE -> Phase.OFFLINE
+        UploadFailureReason.UNREACHABLE -> Phase.UNREACHABLE
+        UploadFailureReason.TIMEOUT -> Phase.TIMED_OUT
+        else -> Phase.ERROR
     }
 
     private fun handleGlobalClear() {
@@ -316,6 +338,7 @@ internal class VisualSearchSession(
         if (phase == Phase.RESULTS) bridge.attachTo(parent)
     }
 
+    fun canGoBack(): Boolean = phase == Phase.RESULTS && bridge.canGoBack()
     fun goBack(): Boolean = phase == Phase.RESULTS && bridge.goBack()
 
     /** Whether the results page can scroll up, so a downward drag belongs to the page. */

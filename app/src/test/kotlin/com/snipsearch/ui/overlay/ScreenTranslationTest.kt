@@ -9,6 +9,7 @@ import com.snipsearch.search.TranslationProvider
 import com.snipsearch.search.TranslationRequest
 import com.snipsearch.search.TranslationResult
 import com.snipsearch.storage.TranslationStore
+import com.snipsearch.translation.packs.PackState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -73,8 +74,8 @@ class ScreenTranslationTest {
         assertTrue(fakes[0].closed)
         assertEquals("de", fakes[1].requests.single().target)
         assertTrue(controller.loading)
-        fakes[1].callback!!(TranslationResult.Success(listOf("Reisenotizen"), null))
-        fakes[0].callback!!(TranslationResult.Success(listOf("Notes de voyage"), null))
+        fakes[1].callback!!(TranslationResult.Success(listOf("Reisenotizen")))
+        fakes[0].callback!!(TranslationResult.Success(listOf("Notes de voyage")))
         assertFalse(controller.loading)
         assertEquals(listOf("Reisenotizen"), controller.success?.texts)
         assertEquals("de", store.target)
@@ -110,6 +111,17 @@ class ScreenTranslationTest {
         assertEquals("de", fakes[1].requests.single().target)
     }
 
+    @Test fun aFinishedDownloadTriggersTranslationOnceNothingElseIsPending() {
+        val downloading = PackState.Downloading(1, 2)
+        assertFalse(readyToTranslate(listOf(PackState.Available)))
+        assertFalse(readyToTranslate(listOf(downloading)))
+        assertFalse(readyToTranslate(listOf(PackState.Installed, downloading)))
+        assertFalse(readyToTranslate(listOf(PackState.Installed, PackState.Queued)))
+        assertFalse(readyToTranslate(listOf(PackState.Failed(PackState.Reason.Network))))
+        assertTrue(readyToTranslate(listOf(PackState.Installed)))
+        assertTrue(readyToTranslate(listOf(PackState.Installed, PackState.Available)))
+    }
+
     @Test fun theBarStaysWhereItIsDraggedUntilTheTranslationCloses() {
         val fakes = mutableListOf<Fake>()
         val controller = ScreenTranslation(context, scope, listOf(provider(remote = false, fakes))) { false }
@@ -117,7 +129,7 @@ class ScreenTranslationTest {
         assertEquals(1f, controller.controlsPosition)
         controller.dragControls(-0.25f)
         controller.languages("en", "de")
-        fakes.last().callback!!(TranslationResult.Success(listOf("Reisenotizen"), null))
+        fakes.last().callback!!(TranslationResult.Success(listOf("Reisenotizen")))
         assertEquals(0.75f, controller.controlsPosition)
         // A tap away sends it to the farther end, wherever it was left.
         controller.moveControls()
@@ -134,6 +146,27 @@ class ScreenTranslationTest {
         assertEquals(1f, controller.controlsPosition)
     }
 
+    @Test fun picksAreRememberedAndDetectedLanguagesStayInMemory() {
+        val fakes = mutableListOf<Fake>()
+        val controller = ScreenTranslation(context, scope, listOf(provider(remote = false, fakes))) { false }
+        controller.open(blocks)
+        fakes.last().callback!!(TranslationResult.Success(listOf("Travel notes"), mapOf("nl" to 2, "da" to 1)))
+        assertEquals(mapOf("nl" to 2, "da" to 1), controller.onScreen)
+        // They stay on offer while a source is set by hand.
+        controller.languages("da", "en")
+        fakes.last().callback!!(TranslationResult.Success(listOf("Travel notes"), mapOf("da" to 1)))
+        assertEquals(mapOf("nl" to 2, "da" to 1), controller.onScreen)
+        controller.languages("da", "fr")
+        controller.languages("auto", "fr")
+        assertEquals(listOf("da"), controller.picked(source = true))
+        assertEquals(listOf("fr"), controller.picked(source = false))
+
+        controller.close()
+        assertTrue(controller.onScreen.isEmpty())
+        assertEquals(listOf("da"), ScreenTranslation(context, scope, listOf(provider(remote = false, fakes))) { false }.picked(source = true))
+        assertFalse(context.getSharedPreferences("translation", Context.MODE_PRIVATE).all.values.any { "nl" in it.toString() })
+    }
+
     @Test fun goingOfflineBeforeARetryClosesTheTranslatorAndShowsWhy() {
         val fakes = mutableListOf<Fake>()
         TranslationStore(context).confirm("fake")
@@ -146,6 +179,23 @@ class ScreenTranslationTest {
         assertTrue(fakes.single().closed)
         assertNull(controller.result)
         assertEquals(R.string.translate_offline, controller.message)
+    }
+
+    @Test fun anOfflineFirstAttemptKeepsTheConsentPromptAndDoesNotSubmitOnReconnect() {
+        val fakes = mutableListOf<Fake>()
+        var online = false
+        val state = ScreenTranslation(context, scope, listOf(provider(true, fakes))) { online }
+        state.open(blocks)
+        state.submit()
+        assertTrue(state.needsConsent)
+        assertEquals(R.string.translate_offline, state.message)
+        online = true
+        state.languages("auto", "fr")
+        assertTrue(state.needsConsent)
+        assertTrue(fakes.isEmpty())
+        state.submit()
+        assertFalse(state.needsConsent)
+        assertEquals(1, fakes.single().requests.size)
     }
 
     @Test fun offlineRemoteProviderAndEmptyScreensNeverCreateATranslator() {
@@ -192,7 +242,7 @@ class ScreenTranslationTest {
         assertTrue(remoteFakes.single().closed)
         assertEquals("en", controller.target)
         assertEquals(TranslationRequest(listOf("Travel notes"), "ru", "en"), localFakes[2].requests.single())
-        localFakes[2].callback!!(TranslationResult.Success(listOf("Travel notes"), null))
+        localFakes[2].callback!!(TranslationResult.Success(listOf("Travel notes")))
         assertEquals("local", store.provider)
 
         // A source the next provider lacks becomes Detect.
@@ -212,5 +262,25 @@ class ScreenTranslationTest {
         val before = localFakes.size
         other.choose(narrow)
         assertEquals(before, localFakes.size)
+    }
+
+    @Test fun aDownloadThatFinishesAfterSwitchingServicesSendsNothing() {
+        val localFakes = mutableListOf<Fake>()
+        val remoteFakes = mutableListOf<Fake>()
+        val local = provider(remote = false, localFakes, id = "local")
+        val remote = provider(remote = true, remoteFakes, id = "remote")
+        val controller = ScreenTranslation(context, scope, listOf(local, remote)) { true }
+        controller.open(blocks)
+        val stopped = TranslationResult.Success(listOf("Travel notes"), missing = setOf("fr"))
+        localFakes.single().callback!!(stopped)
+        controller.choose(remote)
+        controller.resume(stopped)
+        assertTrue(remoteFakes.isEmpty())
+        assertFalse(TranslationStore(context).confirmed("remote"))
+        // Still on the same service, it translates by itself.
+        controller.choose(local)
+        localFakes.last().callback!!(stopped)
+        controller.resume(stopped)
+        assertEquals(3, localFakes.sumOf { it.requests.size })
     }
 }

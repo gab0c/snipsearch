@@ -1,5 +1,6 @@
 package com.snipsearch.ui.settings
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -46,8 +47,8 @@ import com.snipsearch.storage.SetupStore
 import com.snipsearch.ui.theme.SnipTheme
 
 /**
- * The setup slideshow. Settings opens it on a fresh launch the first time and whenever
- * SnipSearch is not the digital assistant; its last button in Settings opens it on request.
+ * The setup slideshow. Settings opens it on the first launch only, so a user who skips it is not
+ * asked again; a card and a row in Settings, and the tile while it cannot capture, open it on request.
  */
 class SetupActivity : ComponentActivity() {
     internal var assistantEnabled by mutableStateOf(false)
@@ -70,6 +71,10 @@ class SetupActivity : ComponentActivity() {
                         guide = guide,
                         onOpenAssistantSettings = ::openAssistantSettingsOrExplain,
                         onFinish = ::finish,
+                        onPractice = {
+                            startActivity(Intent(this, PracticeActivity::class.java))
+                            finish()
+                        },
                     )
                 }
             }
@@ -99,6 +104,7 @@ private fun SetupSlideshow(
     guide: OpenGuide,
     onOpenAssistantSettings: () -> Unit,
     onFinish: () -> Unit,
+    onPractice: () -> Unit,
 ) {
     val slides = SetupSlide.entries
     // The requested slide is the saved state. The pager scrolls to each request, even back to a
@@ -116,7 +122,7 @@ private fun SetupSlideshow(
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
         HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth()) { index ->
             SetupSlideContent(
-                slides[index], index, slides.size, roleHeld, guide, onOpenAssistantSettings,
+                slides[index], index, slides.size, roleHeld, guide, onOpenAssistantSettings, onPractice,
                 active = index == pager.settledPage,
             )
         }

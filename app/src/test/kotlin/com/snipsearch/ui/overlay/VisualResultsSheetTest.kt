@@ -14,6 +14,9 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import com.snipsearch.R
+import com.snipsearch.search.CookieSessionManager
+import com.snipsearch.search.UploadBridgeState
+import com.snipsearch.search.UploadFailureReason
 import com.snipsearch.search.WebViewFormUploadBridge
 import org.junit.Assert.*
 import org.junit.Test
@@ -61,17 +64,36 @@ class VisualResultsSheetTest {
         }
     }
 
-    private class Fixture(provider: String = "google-lens") {
+    private class Fixture(provider: String = "google-lens", private val cookies: CookieSessionManager = immediateCookies()) {
         val activity: Activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         val jobs = ArrayDeque<Runnable>()
         lateinit var page: Page
-        private val cookies = immediateCookies()
         var online = true
         val session = VisualSearchSession(activity, cookies = cookies, online = { online },
             encodeExecutor = Executor { jobs.addLast(it) }, bridgeFactory = { callback ->
                 WebViewFormUploadBridge(activity, isNetworkAvailable = { true }, cookieSessionManager = { cookies },
-                    createWebView = { Page(activity).also { page = it } }, onStateChanged = callback)
+                    createWebView = { Page(activity).also { page = it } }, onStateChanged = callback.also { deliver = it })
             })
+        private lateinit var deliver: (UploadBridgeState) -> Unit
+
+        fun fail(reason: UploadFailureReason) {
+            deliver(UploadBridgeState.Failed(reason))
+            refresh()
+        }
+
+        fun refresh() {
+            sheet.updateContent(SheetThemeColors.DefaultDark)
+            sheet.measure(View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY))
+            sheet.layout(0, 0, 1000, 1000)
+        }
+
+        fun button(text: Int): Button? = arrayListOf<View>().also {
+            sheet.findViewsWithText(it, activity.getString(text), View.FIND_VIEWS_WITH_TEXT)
+        }.filterIsInstance<Button>().singleOrNull { it.isShown }
+
+        fun shows(message: String) = arrayListOf<View>().also {
+            sheet.findViewsWithText(it, message, View.FIND_VIEWS_WITH_TEXT)
+        }.any { it.isShown }
         val crop: Bitmap = Bitmap.createBitmap(20, 20, Bitmap.Config.ARGB_8888)
         val header = 24 * activity.resources.displayMetrics.density
         private var time = 1_000L
@@ -91,7 +113,7 @@ class VisualResultsSheetTest {
             body = FrameLayout(activity)
             sheet = visualResultsSheet(activity, session, body, onBack = { backs++; session.cancel() }) { handoffs++ }
             activity.setContentView(sheet, ViewGroup.LayoutParams(1000, 1000))
-            sheet.updateContent(0xff202124.toInt(), 0xffffffff.toInt(), 0xff9ccbff.toInt())
+            sheet.updateContent(SheetThemeColors.DefaultDark)
             shadowOf(Looper.getMainLooper()).idle()
             sheet.measure(View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY))
             sheet.layout(0, 0, 1000, 1000)
@@ -222,6 +244,15 @@ class VisualResultsSheetTest {
             f.drag(400f + f.header, 700f)
             assertFalse(f.session.isOpen)
             assertEquals(2, f.backs)
+
+            // A Back press takes the same way, at full size too.
+            f.search()
+            f.encode()
+            f.session.showResultsPage(null)
+            assertTrue(f.sheet.goBack())
+            f.idle()
+            assertFalse(f.session.isOpen)
+            assertEquals(3, f.backs)
             assertEquals(0, f.handoffs)
             assertTrue(f.jobs.isEmpty())
             assertFalse(f.crop.isRecycled)
@@ -234,11 +265,19 @@ class VisualResultsSheetTest {
         f.encode()
         val header = (f.sheet.getChildAt(0) as ViewGroup).getChildAt(0) as ViewGroup
         val browser = (0 until header.childCount).map(header::getChildAt).filterIsInstance<Button>()
-            .single { it.contentDescription == f.activity.getString(R.string.overlay_open_browser) }
+            .single()
+        // Lens results belong to this session, so the browser has to upload the crop again.
+        val label = if (f.session.isLens) R.string.overlay_search_again_browser else R.string.overlay_open_browser
+        assertEquals(f.activity.getString(label), browser.contentDescription)
+        assertEquals(browser.contentDescription, browser.tooltipText)
+        assertEquals(
+            if (f.session.isLens) R.drawable.ic_search else R.drawable.ic_north_east,
+            shadowOf(browser.compoundDrawablesRelative[2]).createdFromResId,
+        )
         // Nothing to hand off until the upload's results page has loaded.
         assertEquals(View.GONE, browser.visibility)
         f.session.showResultsPage(page)
-        f.sheet.updateContent(0xff202124.toInt(), 0xffffffff.toInt(), 0xff9ccbff.toInt())
+        f.sheet.updateContent(SheetThemeColors.DefaultDark)
         f.sheet.measure(View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY))
         f.sheet.layout(0, 0, 1000, 1000)
         return browser
@@ -264,6 +303,71 @@ class VisualResultsSheetTest {
             assertFalse(f.session.isOpen)
             assertNull(f.session.resultsPage)
             assertEquals(1, f.page.uploads)
+        } finally { f.close() }
+    }
+
+    @Test fun anUnreachableOrSlowEngineIsNamedAndNotReportedAsOffline() {
+        val f = Fixture()
+        try {
+            val lens = "Google Lens"
+            for ((reason, expected) in mapOf(
+                UploadFailureReason.UNREACHABLE to (f.activity.getString(R.string.overlay_search_unreachable, lens) to f.activity.getString(R.string.overlay_search_retry_hint)),
+                UploadFailureReason.TIMEOUT to (f.activity.getString(R.string.overlay_search_timeout, lens) to f.activity.getString(R.string.overlay_search_retry_hint)),
+                UploadFailureReason.OFFLINE to (f.activity.getString(R.string.overlay_search_offline) to f.activity.getString(R.string.overlay_search_offline_hint)),
+            )) {
+                val (title, hint) = expected
+                f.search()
+                f.encode()
+                f.fail(reason)
+                assertTrue(title, f.shows(title))
+                assertTrue(hint, f.shows(hint))
+                assertNull("back stays in the header", f.button(R.string.visual_cancel))
+                assertTrue("only a tap uploads again", f.jobs.isEmpty())
+                assertTrue(requireNotNull(f.button(R.string.overlay_retry)).performClick())
+                assertEquals(1, f.jobs.size)
+                f.jobs.clear()
+                f.session.cancel()
+            }
+        } finally { f.close() }
+    }
+
+    @Test fun clearingAgainAfterAFailedClearNeverUploadsTheImageAgain() {
+        var broken = false
+        var removals = 0
+        var last = 1_000L
+        val f = Fixture(cookies = CookieSessionManager(object : CookieSessionManager.Backend {
+            override fun remove(done: () -> Unit) {
+                removals++
+                if (broken) error("synthetic") else done()
+            }
+            override fun seed(origin: String, done: (Boolean) -> Unit) = done(true)
+            override fun clearStorage() = Unit
+        }, { false }, { 60_000L }, { last }, { last = it }, { 1_500L }))
+        try {
+            f.search()
+            f.encode()
+            val uploads = f.page.uploads
+            broken = true
+            f.session.clearSession()
+            f.refresh()
+            assertTrue(f.shows(f.activity.getString(R.string.overlay_image_clear_failed_title)))
+            assertTrue(f.shows(f.activity.getString(R.string.overlay_image_clear_failed_hint)))
+            val before = removals
+            assertTrue(requireNotNull(f.button(R.string.overlay_clear_again)).performClick())
+            f.refresh()
+            assertEquals("cleared again", before + 1, removals)
+            broken = false
+            assertTrue(requireNotNull(f.button(R.string.overlay_clear_again)).performClick())
+            f.idle()
+            f.refresh()
+            // Cleared at last. Only the separate search button may send the image.
+            assertNull(f.button(R.string.overlay_clear_again))
+            assertTrue(f.shows(f.activity.getString(R.string.visual_session_ended_title)))
+            assertEquals(VisualSearchSession.Phase.CLEARED, f.session.phase)
+            assertTrue(f.jobs.isEmpty())
+            assertEquals(uploads, f.page.uploads)
+            assertTrue(requireNotNull(f.button(R.string.overlay_search_again)).performClick())
+            assertEquals(1, f.jobs.size)
         } finally { f.close() }
     }
 

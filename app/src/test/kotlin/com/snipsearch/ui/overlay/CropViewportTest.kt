@@ -31,7 +31,7 @@ class CropViewportTest {
     @Test
     fun cornersResizeWithoutFlippingOrExceedingImageBounds() {
         val region = PixelRegion(20, 25, 60, 65)
-        val image = IntSize(100, 100)
+        val image = PixelRegion(0, 0, 100, 100)
         assertEquals(PixelRegion(50, 55, 60, 65), CropCorner.TOP_LEFT.resize(region, Offset(90f, 90f), image, 10))
         assertEquals(PixelRegion(20, 25, 100, 100), CropCorner.BOTTOM_RIGHT.resize(region, Offset(90f, 90f), image, 10))
         assertEquals(PixelRegion(20, 0, 30, 65), CropCorner.TOP_RIGHT.resize(region, Offset(-90f, -90f), image, 10))
@@ -79,7 +79,7 @@ class CropViewportTest {
     @Test
     fun movingKeepsTheBoxSizeAndClampsEachEdgeToTheImage() {
         val region = PixelRegion(20, 30, 60, 50)
-        val image = IntSize(100, 80)
+        val image = PixelRegion(0, 0, 100, 80)
         assertEquals(PixelRegion(35, 20, 75, 40), moveCrop(region, Offset(15.4f, -9.6f), image))
         assertEquals(PixelRegion(0, 30, 40, 50), moveCrop(region, Offset(-500f, 0f), image))
         assertEquals(PixelRegion(60, 30, 100, 50), moveCrop(region, Offset(500f, 0f), image))
@@ -99,16 +99,16 @@ class CropViewportTest {
         val grab = Offset(box.left + 60f, box.top + 60f)
         val target = requireNotNull(cropDragTarget(box, grab, 32f))
         assertSame(CropDrag.Move, target)
-        val moved = target.apply(original, Offset(60f, -20f) / viewport.scale, viewport.image, 10)
+        val moved = target.apply(original, Offset(60f, -20f) / viewport.scale, viewport.visible, 10)
         assertEquals(PixelRegion(70, 0, 130, 60), moved)
         // The grabbed point keeps its offset inside the moved box.
         assertEquals(grab + Offset(60f, -20f), viewport.toCanvas(moved).topLeft + (grab - box.topLeft))
         // Past an edge the box stops, then tracks again on the way back: no drift.
-        assertEquals(PixelRegion(140, 0, 200, 60), target.apply(original, Offset(900f, -20f) / viewport.scale, viewport.image, 10))
-        assertEquals(moved, target.apply(original, Offset(60f, -20f) / viewport.scale, viewport.image, 10))
+        assertEquals(PixelRegion(140, 0, 200, 60), target.apply(original, Offset(900f, -20f) / viewport.scale, viewport.visible, 10))
+        assertEquals(moved, target.apply(original, Offset(60f, -20f) / viewport.scale, viewport.visible, 10))
         // Corner targets still resize from the same original box.
         val corner = requireNotNull(cropDragTarget(box, box.bottomRight, 32f))
-        assertEquals(PixelRegion(40, 10, 130, 80), corner.apply(original, Offset(60f, 20f) / viewport.scale, viewport.image, 10))
+        assertEquals(PixelRegion(40, 10, 130, 80), corner.apply(original, Offset(60f, 20f) / viewport.scale, viewport.visible, 10))
     }
 
     @Test
@@ -117,5 +117,23 @@ class CropViewportTest {
             PixelRegion(120, 250, 180, 300),
             PixelRegion(10, 25, 40, 50).mapBetween(PixelRegion(0, 0, 100, 100), PixelRegion(100, 200, 300, 400)),
         )
+    }
+
+    @Test fun cropsLeaveOutTheRowsUnderTheLiveStatusBar() {
+        // A half-size capture: the status bar's 90 canvas pixels hide its first 45 rows.
+        val viewport = CropViewport(IntSize(540, 1170), IntSize(1080, 2340), hiddenTop = 90)
+        assertEquals(PixelRegion(0, 45, 540, 1170), viewport.visible)
+        assertEquals(45, tapSquare(viewport, Offset(540f, 100f), 3f).top)
+        assertEquals(45, viewport.selection(Rect(0f, 0f, 1080f, 600f), padding = 20f, minimum = 30f).top)
+        assertEquals(PixelRegion(100, 45, 200, 145), moveCrop(PixelRegion(100, 300, 200, 400), Offset(0f, -900f), viewport.visible))
+        assertEquals(45, CropCorner.TOP_LEFT.resize(PixelRegion(100, 300, 200, 400), Offset(0f, -900f), viewport.visible, 10).top)
+        // Everything selected is everything visible.
+        assertEquals(viewport.visible, viewport.selection(Rect(0f, 0f, 1080f, 2340f), padding = 20f, minimum = 30f))
+    }
+
+    @Test fun cropPlaceIsRelativeToTheVisibleScreen() {
+        val screen = PixelRegion(0, 100, 1000, 2100)
+        assertEquals(CropPlace(30, 25, 10, 50, false, false, false, false), cropPlace(PixelRegion(100, 1100, 400, 1600), screen))
+        assertEquals(CropPlace(100, 5, 0, 0, true, true, true, false), cropPlace(PixelRegion(0, 100, 1000, 200), screen))
     }
 }

@@ -15,6 +15,7 @@ import androidx.compose.ui.semantics.getOrNull
 import com.snipsearch.R
 import com.snipsearch.ui.theme.SnipTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -47,6 +48,22 @@ class ScreenAccessHelpTest {
             requireNotNull(node(R.string.setup_screen_button).config[SemanticsActions.OnClick].action).invoke()
             requireNotNull(node(R.string.overlay_close).config[SemanticsActions.OnClick].action).invoke()
             assertEquals(1 to 1, opened to closed)
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    /** A slow capture asks for another try first, and never claims the setting is off. */
+    @Test fun aTimeoutOffersAnotherTryBeforeSettings() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
+        try {
+            val activity = controller.get()
+            val taps = mutableListOf<String>()
+            activity.setContent {
+                SnipTheme { CaptureTimeoutHelp({ taps += "retry" }, { taps += "settings" }, { taps += "close" }) }
+            }
+            val buttons = activity.semantics().filter { SemanticsActions.OnClick in it.config }
+            buttons.forEach { requireNotNull(it.config[SemanticsActions.OnClick].action).invoke() }
+            assertEquals(listOf("retry", "settings", "close"), taps)
+            assertFalse(activity.semantics().any { it.label == activity.getString(R.string.screen_help_body) })
         } finally { controller.pause().stop().destroy() }
     }
 
