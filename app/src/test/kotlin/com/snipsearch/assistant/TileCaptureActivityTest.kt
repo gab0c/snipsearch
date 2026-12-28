@@ -1,6 +1,7 @@
 package com.snipsearch.assistant
 
 import android.os.Looper
+import android.view.ViewGroup
 import android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -105,6 +106,29 @@ class TileCaptureActivityTest {
 
         assertEquals(0, shows)
         assertTrue(controller.get().isFinishing)
+    }
+
+    @Test
+    fun staysToOfferSetupWhenThereIsNoSessionToShow() {
+        TileCaptureActivity.showOverlay = {
+            shows++
+            false
+        }
+        val controller = resumed()
+        val activity = controller.get()
+        // Focus without an attached window, so the Compose card is set but never drawn. Drawing it
+        // here would leave Compose running in this process and stall the overlay's screen tests.
+        activity.onWindowFocusChanged(true)
+        idle(TileCaptureGate.SETTLE_MS)
+
+        assertEquals(1, shows)
+        assertFalse(activity.isFinishing)
+        // The window hid itself for the capture; the message needs it back, with input.
+        assertEquals(1f, activity.window.attributes.alpha, 0f)
+        assertEquals(0, activity.window.attributes.flags and FLAG_NOT_FOCUSABLE)
+        assertTrue(activity.findViewById<ViewGroup>(android.R.id.content).childCount > 0)
+        idle(TileCaptureGate.FOCUS_TIMEOUT_MS)
+        assertEquals(1, shows)
     }
 
     private fun resumed(): ActivityController<TileCaptureActivity> =

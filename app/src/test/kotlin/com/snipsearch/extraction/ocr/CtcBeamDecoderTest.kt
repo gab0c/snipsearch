@@ -130,4 +130,22 @@ class CtcBeamDecoderTest {
         assertEquals(words, filterRecognizedWords(words, .1))
     }
 
+
+    @Test
+    fun glyphsKeepEachCharactersStepsConfidenceAndSpacing() {
+        val tokens = LongBuffer.wrap(longArrayOf(0, 1, 1, 0, 3, 2, 0, 9))
+        val confidence = FloatBuffer.wrap(floatArrayOf(1f, 0.8f, 0.6f, 1f, 1f, 0.9f, 1f, 1f))
+        val glyphs = decoder.glyphs(tokens, confidence, 8)
+        assertEquals(listOf("a", "b"), glyphs.map { it.text })
+        assertEquals(listOf(1 to 3, 5 to 6), glyphs.map { it.firstStep to it.endStep })
+        assertEquals(listOf(false, true), glyphs.map { it.spaced })
+        assertEquals(0.7f, glyphs[0].confidence, 1e-6f)
+    }
+
+    @Test
+    fun wordsReadFromAMirroredLineReturnToWhereTheyAppear() {
+        val words = listOf(DecodedWord("(אב", 1, 3), DecodedWord("ג)", 6, 7))
+        assertEquals(listOf(DecodedWord("(ג", 3, 4), DecodedWord("בא)", 7, 9)), words.asAppears(mirrored = true, steps = 10))
+        assertEquals(words, words.asAppears(mirrored = false, steps = 10))
+    }
 }

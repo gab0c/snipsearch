@@ -15,6 +15,7 @@ import com.snipsearch.search.TRANSLATION_LANGUAGES
 import com.snipsearch.search.TranslationProvider
 import com.snipsearch.search.TranslationRequest
 import com.snipsearch.search.TranslationResult
+import com.snipsearch.translation.packs.PackCatalog
 import com.snipsearch.translation.packs.PackDownloader
 import com.snipsearch.translation.packs.PackDownloads
 import com.snipsearch.translation.packs.PackStore
@@ -28,18 +29,21 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Translation on the phone with Firefox Translations models, offered once a language is downloaded in
- * Settings (see `translation.packs`). Screen text never leaves the process and nothing about it is
- * written to storage.
+ * Translation on the phone with Firefox Translations models. Languages download only after a tap on
+ * Download, in Settings or in the language bar (see `translation.packs`). Screen text never leaves the
+ * process and nothing about it is written to storage.
  */
 internal object OnDeviceTranslation {
+    const val PROVIDER_ID = "on-device"
+    val PROVIDER_NAME = R.string.translate_on_device
+
     private class Shared(val models: OnDeviceModels, val downloads: PackDownloads)
 
     @Volatile
     private var shared: Shared? = null
 
-    /** The on-device provider, offering the languages its packs cover, or null when none is installed. */
-    fun provider(context: Context): TranslationProvider? = provider(setup(context).models)
+    /** Keep all downloadable languages selectable while packs arrive, including the saved target. */
+    fun provider(context: Context): TranslationProvider = provider(setup(context).models)
 
     /** Language downloads, shared by every screen in the process. */
     fun downloads(context: Context): PackDownloads = setup(context).downloads
@@ -71,14 +75,13 @@ internal object OnDeviceTranslation {
         }
     }
 
-    internal fun provider(models: OnDeviceModels): TranslationProvider? {
-        val pairs = models.packs.pairs
-        if (pairs.isEmpty()) return null
+    internal fun provider(models: OnDeviceModels): TranslationProvider {
+        val pairs = PackCatalog.directions.map { it.pair }
         val targets = pairs.map { it.substringAfter('-') }.toSet()
         val sources = pairs.map { it.substringBefore('-') }.toSet() + if (targets.any { it != "en" }) setOf("en") else emptySet()
         fun offered(codes: Set<String>) = TRANSLATION_LANGUAGES.filter { OnDeviceScreenTranslator.language(it) in codes }
         return TranslationProvider(
-            "on-device", R.string.translate_on_device, remote = false,
+            PROVIDER_ID, PROVIDER_NAME, remote = false,
             sources = offered(sources), targets = offered(targets),
         ) { _, _ -> OnDeviceScreenTranslator(models) }
     }
@@ -208,46 +211,74 @@ internal class OnDeviceScreenTranslator(
         val target = language(request.target)
         val texts = request.texts
         val detect = request.source == "auto"
-        val sources: List<String?> = if (detect) {
-            // The target is a candidate too, so its blocks are recognized and left alone even with only packs into it.
-            SourceLanguageGuess.guessEach(texts, packs.pairs.map { it.substringBefore('-') }.toSet() + "en" + target)
-        } else {
-            List(texts.size) { language(request.source) }
+        // A browser address like ja.wikipedia.org gives "ja" a vote for Estonian.
+        // Ignore standalone links in Detect, preserving the original text and block positions.
+        val detectionTexts = if (!detect) texts else texts.map { text ->
+            if (WEB_ADDRESS.matches(text.trim())) "" else text
         }
-        val foreign = texts.indices.groupBy { sources[it] }.filterKeys { it != null && it != target }
-        val routes = foreign.mapValues { (source, _) -> route(source!!, target) }
-        if (foreign.isNotEmpty() && routes.values.all { it == null }) return TranslationResult.Failed
+        val detection = if (detect) {
+            // The target is a candidate too, so its blocks are recognized and left alone even with only packs into it.
+            val available = packs.pairs.map { it.substringBefore('-') }.toSet() + "en" + target
+            // Include uninstalled languages so the overlay can offer their download.
+            val chinese = setOf("zh", "zh_hant")
+            val catalogued = PackCatalog.languages.keys + "en"
+            val candidates = TRANSLATION_LANGUAGES.map(::language).filter {
+                it in catalogued && when (it) {
+                    in chinese -> it in available || available.none(chinese::contains)
+                    else -> true
+                }
+            }
+            SourceLanguageGuess.detect(detectionTexts, candidates, installed = available - "en" - target, target)
+        } else {
+            val chosen = language(request.source)
+            SourceLanguageGuess.Detection(List(texts.size) { chosen }, offers = setOf(chosen))
+        }
+        val sources = detection.languages
+        fun tag(code: String) = TRANSLATION_LANGUAGES.first { language(it) == code }
+        // The language with the most blocks first, so its download is offered first.
+        val foreign = texts.indices.filter { sources[it] != null && sources[it] != target && sources[it] != SourceLanguageGuess.UNKNOWN }
+            .groupBy { requireNotNull(sources[it]) }.entries.sortedByDescending { it.value.size }
+        val missing = linkedSetOf<String>()
+        val unknown = sources.indices.any { sources[it] == SourceLanguageGuess.UNKNOWN || sources[it] == null && detectionTexts[it].any(Char::isLetter) }
         val started = SystemClock.elapsedRealtime()
         val joiner = if (target in NO_SPACES) "" else " "
         val out = texts.toMutableList()
         var loadMs = 0L
         var sentenceCount = 0
-        for ((source, indices) in foreign) {
-            val route = routes.getValue(source) ?: continue
+        languages@ for ((source, indices) in foreign) {
+            val route = route(source, target)
+            if (route == null) {
+                if (source !in detection.offers) continue  // named, but too little text to ask for a download
+                if (source != "en" && "$source-en" !in packs.pairs) missing += tag(source)
+                if (target != "en" && "en-$target" !in packs.pairs) missing += tag(target)
+                continue
+            }
             val blocks = indices.map { SentenceSplitter.split(texts[it], source) }
-            var sentences = blocks.flatten().map { UppercaseNormalizer.normalize(it, source!!) }
+            var sentences = blocks.flatten().map { UppercaseNormalizer.normalize(it, source) }
             sentenceCount += sentences.size
             for (pair in route) {
                 val loadStart = SystemClock.elapsedRealtime()
-                val engine = models.engine(pair)
+                val engine = try {
+                    models.engine(pair)
+                } catch (failure: java.io.IOException) {
+                    // Verification removes a damaged direction. Keep translating other languages.
+                    if (pair in packs.pairs) throw failure
+                    missing += tag(if (pair.startsWith("en-")) target else source)
+                    continue@languages
+                }
                 loadMs += SystemClock.elapsedRealtime() - loadStart
                 check()
                 sentences = engine.translate(sentences, check)
             }
             var next = 0
             indices.forEachIndexed { k, index ->
-                val translated = blocks[k].indices.map { sentences[next++] }
+                val translated = blocks[k].map { TranslatedNumbers.restore(it, sentences[next++], source, target) }
                 out[index] = translated.joinToString(joiner).trim().ifEmpty { texts[index] }
             }
         }
-        val translated = foreign.filterKeys { routes[it] != null }
-        Log.i(TAG, "${translated.keys.joinToString { routes.getValue(it)!!.joinToString("+") }.ifEmpty { "nothing to translate" }}: " +
-            "$sentenceCount sentences in ${translated.values.sumOf { it.size }} of ${texts.size} blocks, " +
+        Log.i(TAG, "$sentenceCount sentences in ${texts.size} blocks, " +
             "${SystemClock.elapsedRealtime() - started} ms (loading $loadMs ms)")
-        val detected = translated.maxByOrNull { it.value.size }?.key
-            ?: sources.filter { it != null && it != SourceLanguageGuess.UNKNOWN }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
-        // Reported as the app's language tag, such as zh-CN for the zh pack, for the language bar to name.
-        return TranslationResult.Success(out, detected?.let { code -> TRANSLATION_LANGUAGES.firstOrNull { language(it) == code } })
+        return TranslationResult.Success(out, foreign.map { (code, indices) -> tag(code) to indices.size }.toMap(), missing, unknown)
     }
 
     /** The packs that translate [source] to [target]: directly, or through English. */
@@ -268,6 +299,10 @@ internal class OnDeviceScreenTranslator(
 
     companion object {
         private const val TAG = "SnipTranslate"
+        // Browsers omit the scheme. Include country domains beyond the link chip's suffix list.
+        private val WEB_ADDRESS = Regex(
+            """(?i)(?:https?://)?(?:[a-z0-9][a-z0-9-]{0,62}\.){1,127}[a-z]{2,63}(?::[0-9]{1,5})?(?:[/?#]\S*)?""",
+        )
         private val NO_SPACES = setOf("ja", "zh", "zh_hant", "th", "lo", "km", "my")
 
         /**

@@ -1,6 +1,7 @@
 package com.snipsearch.search
 
 import android.net.Uri
+import android.webkit.WebViewClient
 import java.util.Locale
 
 /** Supported in-memory upload image formats re-encoded without EXIF or device metadata. */
@@ -28,7 +29,12 @@ enum class UploadImageFormat(
 
 /** Terminal or recoverable failure reasons emitted by [WebViewFormUploadBridge]. */
 enum class UploadFailureReason {
+    /** SnipSearch itself has no network access. */
     OFFLINE,
+    /** The network is up, but the search engine's server could not be reached. */
+    UNREACHABLE,
+    /** The search engine's server did not answer in time. */
+    TIMEOUT,
     CLOSED,
     INVALID_REQUEST,
     INVALID_IMAGE,
@@ -36,6 +42,18 @@ enum class UploadFailureReason {
     WEBVIEW_UNAVAILABLE,
     LOAD_ERROR,
     SUBMISSION_CANCELLED,
+    ;
+
+    companion object {
+        /** Why the main page failed to load, from WebView's [errorCode] and whether SnipSearch is [online]. */
+        internal fun ofPageError(errorCode: Int, online: Boolean): UploadFailureReason = when {
+            !online -> OFFLINE
+            errorCode == WebViewClient.ERROR_TIMEOUT -> TIMEOUT
+            errorCode == WebViewClient.ERROR_HOST_LOOKUP || errorCode == WebViewClient.ERROR_CONNECT ||
+                errorCode == WebViewClient.ERROR_IO -> UNREACHABLE
+            else -> LOAD_ERROR
+        }
+    }
 }
 
 /** Observable lifecycle state of [WebViewFormUploadBridge]. */

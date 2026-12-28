@@ -14,8 +14,9 @@ import com.snipsearch.security.SessionMemory
  * [refusalMemoryMs] and applied when the session is shown. The session does not
  * wait longer than [captureWaitMs] for a capture that never arrives.
  *
- * `onHandleScreenshot(null)` means screen capture is off in system settings. A secure
- * window is a separate signal: [onAssistBlocked] with `true`.
+ * `onHandleScreenshot(null)` means screen capture is off in system settings, and a capture that
+ * never arrives means only that. A secure window is a separate signal, [onAssistBlocked] with
+ * `true`. It wins over both, whichever arrives first.
  */
 class SessionController(
     val memory: SessionMemory = SessionMemory(),
@@ -24,13 +25,14 @@ class SessionController(
     private val clock: () -> Long = { SystemClock.elapsedRealtime() },
     private val refusalMemoryMs: Long = REFUSAL_MEMORY_MS,
     val captureWaitMs: Long = CAPTURE_WAIT_MS,
-    val noticeVisibleMs: Long = NOTICE_VISIBLE_MS,
+    private val noticeVisibleMs: () -> Long = { NOTICE_VISIBLE_MS },
 ) {
     enum class Ui {
         UNCHANGED,
         WAITING,
         OVERLAY,
         NOTICE_SCREEN_ACCESS_OFF,
+        NOTICE_CAPTURE_TIMEOUT,
         NOTICE_SECURE_WINDOW,
         HIDDEN,
     }
@@ -50,6 +52,8 @@ class SessionController(
     private var shown = false
     private var closed = false
     private var terminal = false
+    // The notice on screen guessed why there is no capture; a secure-window signal corrects it.
+    private var guessedNotice = false
     private var secure = false
     private var waitingForCapture = false
     private var captureRequested = false
@@ -87,7 +91,7 @@ class SessionController(
     }
 
     fun onAssistBlocked(blocked: Boolean): Effect {
-        if (!blocked || closed || !accepting || terminal) {
+        if (!blocked || closed || !accepting || (terminal && !guessedNotice)) {
             return Effect()
         }
         secure = true
@@ -125,8 +129,7 @@ class SessionController(
         if (closed || terminal || !waitingForCapture) {
             return Effect()
         }
-        waitingForCapture = false
-        return notice(Ui.NOTICE_SCREEN_ACCESS_OFF)
+        return notice(Ui.NOTICE_CAPTURE_TIMEOUT)
     }
 
     fun onHide() {
@@ -134,6 +137,7 @@ class SessionController(
         accepting = false
         shown = false
         terminal = false
+        guessedNotice = false
         secure = false
         waitingForCapture = false
         captureRequested = false
@@ -179,14 +183,15 @@ class SessionController(
         return true
     }
 
-    /** The secure-window notice hides by itself; screen access help stays until the user acts. */
+    /** The secure-window notice hides by itself; the others stay until the user acts. */
     private fun notice(ui: Ui): Effect {
         terminal = true
+        guessedNotice = ui != Ui.NOTICE_SECURE_WINDOW
         waitingForCapture = false
         scrub()
         return Effect(
             ui = ui,
-            hideAfterMs = if (ui == Ui.NOTICE_SECURE_WINDOW) noticeVisibleMs else null,
+            hideAfterMs = if (ui == Ui.NOTICE_SECURE_WINDOW) noticeVisibleMs() else null,
             cancelCaptureTimeout = true,
         )
     }
@@ -211,6 +216,11 @@ class SessionController(
     companion object {
         const val REFUSAL_MEMORY_MS = 3_000L
         const val CAPTURE_WAIT_MS = 2_500L
-        const val NOTICE_VISIBLE_MS = 1_500L
+
+        /** Without an accessibility timeout, long enough to read the one-line notice. */
+        const val NOTICE_VISIBLE_MS = 2_500L
+
+        /** Android lets people ask for up to two minutes, too long to cover the app underneath. */
+        const val NOTICE_VISIBLE_MAX_MS = 30_000L
     }
 }

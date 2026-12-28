@@ -458,6 +458,46 @@ class TranslatedTextLayerTest {
     }
 
     @Test
+    fun aRightToLeftLineThatEndsShortEndsItsParagraph() {
+        val blocks = translationBlocks(
+            listOf(
+                row("هذه الجملة الأولى طويلة وتصل إلى الهامش", 100, 100, 920, 140),
+                row("وهنا تنتهي الفقرة الأولى مبكرا", 400, 152, 920, 192),
+                row("هذه فقرة ثانية طويلة وتصل إلى الهامش", 100, 204, 920, 244),
+            ),
+        )
+        assertEquals(
+            listOf("هذه الجملة الأولى طويلة وتصل إلى الهامش وهنا تنتهي الفقرة الأولى مبكرا", "هذه فقرة ثانية طويلة وتصل إلى الهامش"),
+            blocks.map { it.text },
+        )
+    }
+
+    @Test
+    fun aLatinNameInsideARightToLeftLineDoesNotSplitIt() {
+        // As it appears: בזמיין, Google, Play, בחנות. "Play" stands between "בחנות" and "Google".
+        fun line(vararg lefts: Int): OcrLine {
+            val text = "בחנות Google Play בזמיין"
+            val words = Regex("\\S+").findAll(text).toList()
+            return OcrLine(text, words.mapIndexed { i, word -> OcrWord(word.range, PixelRegion(lefts[i], 100, lefts[i] + 130, 140)) })
+        }
+        assertEquals(listOf("בחנות Google Play בזמיין"), translationBlocks(listOf(line(550, 250, 400, 100))).map { it.text })
+        // A label far to the left is still its own.
+        assertEquals(listOf("בחנות Google Play", "בזמיין"), translationBlocks(listOf(line(850, 550, 700, 100))).map { it.text })
+    }
+
+    @Test
+    fun wrappedJapaneseAndThaiLinesJoinWithoutASpace() {
+        fun joined(first: String, second: String) =
+            translationBlocks(listOf(row(first, 100, 100, 920, 140), row(second, 100, 152, 860, 192))).single().text
+        assertEquals("音節文字のことである。漢字をもとにして作られた。", joined("音節文字のことである。漢字をもと", "にして作られた。"))
+        // An encyclopedia's line spacing, and a line that opens with a bracket.
+        val spaced = listOf(row("心に居住するアイヌ民族の言語である。", 57, 1680, 1200, 1728), row("「孤立した言語」であるが、方言差がある", 87, 1773, 1220, 1821))
+        assertEquals("心に居住するアイヌ民族の言語である。「孤立した言語」であるが、方言差がある", translationBlocks(spaced).single().text)
+        assertEquals("เมืองหลวงของประเทศไทย", joined("เมืองหลวงของ", "ประเทศไทย"))
+        assertEquals("새로운 지하철 노선이 개통됩니다", joined("새로운 지하철 노선이", "개통됩니다"))
+    }
+
+    @Test
     fun samplesRowInkOnlyWhenItIsClear() {
         val white = Color.rgb(241, 241, 241)
         val grey = Color.rgb(170, 170, 170)
@@ -525,6 +565,20 @@ class TranslatedTextLayerTest {
             )
         }.toList()
         return OcrLine(text, words)
+    }
+
+    @Test
+    fun lowContrastInkFallsBackToBlackOrWhite() {
+        val bitmap = Bitmap.createBitmap(120, 40, Bitmap.Config.ARGB_8888)
+        for ((paper, ink, expected) in listOf(
+            Triple(Color.WHITE, Color.rgb(140, 140, 140), Color.BLACK),
+            Triple(Color.BLACK, Color.rgb(95, 95, 95), Color.WHITE),
+        )) {
+            bitmap.eraseColor(paper)
+            bitmap.setPixel(0, 20, ink)
+            assertEquals(paper to expected, sampleColors(bitmap, PixelRegion(0, 0, 120, 40)))
+        }
+        bitmap.recycle()
     }
 
     @Test

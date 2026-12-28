@@ -81,6 +81,39 @@
         "cyr_headline_tap",
         "cyr_body_ltr",
         "cyr_nav_tap"
+      ],
+      "japanese_article": [
+        "ja_headline_tap",
+        "ja_body_ltr",
+        "ja_nav_tap"
+      ],
+      "korean_feed": [
+        "ko_headline_tap",
+        "ko_body_ltr"
+      ],
+      "arabic_article": [
+        "ar_word_tap",
+        "ar_body_rtl",
+        "ar_number_ltr"
+      ],
+      "hebrew_chat": [
+        "he_word_tap",
+        "he_body_rtl",
+        "he_number_ltr"
+      ],
+      "hindi_news": [
+        "hi_word_tap",
+        "hi_body_ltr"
+      ],
+      "thai_settings": [
+        "th_item_tap",
+        "th_sub_ltr"
+      ],
+      "mixed_scripts": [
+        "mix_english_ltr",
+        "mix_japanese_tap",
+        "mix_arabic_rtl",
+        "mix_hebrew_rtl"
       ]
     },
     "requireAllQrChecks": true,

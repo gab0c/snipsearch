@@ -165,7 +165,8 @@ class SessionControllerTest {
         val controller = controller()
         controller.onShow(InvocationRouter.INVOCATION_TYPE_GESTURE, screenshotAlreadyRequested = true)
         val timedOut = controller.onCaptureTimeout()
-        assertEquals(SessionController.Ui.NOTICE_SCREEN_ACCESS_OFF, timedOut.ui)
+        // A slow capture is not a refusal, so it must not blame the screen access setting.
+        assertEquals(SessionController.Ui.NOTICE_CAPTURE_TIMEOUT, timedOut.ui)
         assertNull(timedOut.hideAfterMs)
         val again = controller.onCaptureTimeout()
         assertEquals(SessionController.Ui.UNCHANGED, again.ui)
@@ -200,6 +201,47 @@ class SessionControllerTest {
         assertNull(controller.memory.screenshot)
         assertTrue(bytes.all { it == 0.toByte() })
         assertEquals(SessionController.Ui.UNCHANGED, controller.onScreenshot(bitmap()).ui)
+    }
+
+    @Test
+    fun aProtectedScreenIsReportedWhicheverSignalArrivesFirst() {
+        val nullScreenshot = { c: SessionController -> c.onScreenshot(null) }
+        val blackScreenshot = { c: SessionController -> c.onScreenshot(bitmap()) }
+        val blocked = { c: SessionController -> c.onAssistBlocked(blocked = true) }
+        val timeout = { c: SessionController -> c.onCaptureTimeout() }
+        val orders = mapOf(
+            "null, blocked" to listOf(nullScreenshot, blocked),
+            "blocked, null" to listOf(blocked, nullScreenshot),
+            "black, blocked" to listOf(blackScreenshot, blocked),
+            "blocked, black" to listOf(blocked, blackScreenshot),
+            "timeout, blocked" to listOf(timeout, blocked),
+        )
+        for ((order, signals) in orders) {
+            for (showAfter in 0..signals.size) {
+                if (showAfter > 0 && signals[0] === timeout) continue
+                val controller = controller()
+                val bytes = byteArrayOf(3, 1)
+                controller.memory.addImageBuffer(bytes)
+                var last = SessionController.Ui.UNCHANGED
+                var hideAfterMs: Long? = null
+                fun record(effect: SessionController.Effect) {
+                    if (effect.ui == SessionController.Ui.UNCHANGED) return
+                    last = effect.ui
+                    hideAfterMs = effect.hideAfterMs
+                }
+                for (step in 0..signals.size) {
+                    if (step == showAfter) {
+                        record(controller.onShow(InvocationRouter.INVOCATION_TYPE_GESTURE, screenshotAlreadyRequested = true))
+                    }
+                    signals.getOrNull(step)?.let { record(it(controller)) }
+                }
+                val case = "$order, shown after $showAfter"
+                assertEquals(case, SessionController.Ui.NOTICE_SECURE_WINDOW, last)
+                assertEquals(case, SessionController.NOTICE_VISIBLE_MS, hideAfterMs)
+                assertNull(case, controller.memory.screenshot)
+                assertTrue(case, bytes.all { it == 0.toByte() })
+            }
+        }
     }
 
     @Test

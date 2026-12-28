@@ -7,8 +7,11 @@ import com.snipsearch.extraction.PixelRegion
 import kotlin.math.ceil
 import kotlin.math.floor
 
-/** Fits the complete image into the overlay even when the session has different insets. */
-internal class CropViewport(val image: IntSize, val canvas: IntSize) {
+/**
+ * Fits the complete image into the overlay even when the session has different insets. The live
+ * status bar hides the top [hiddenTop] canvas pixels of the image, so no crop may include them.
+ */
+internal class CropViewport(val image: IntSize, val canvas: IntSize, hiddenTop: Int = 0) {
     val scale = minOf(canvas.width.toFloat() / image.width, canvas.height.toFloat() / image.height)
     val offset = Offset(
         (canvas.width - image.width * scale) / 2,
@@ -16,6 +19,11 @@ internal class CropViewport(val image: IntSize, val canvas: IntSize) {
     )
     val frame = Rect(offset, offset + Offset(image.width * scale, image.height * scale))
     val imageBounds = PixelRegion(0, 0, image.width, image.height)
+
+    /** The part of the image the user can see, and so can crop. */
+    val visible = PixelRegion(
+        0, ceil((hiddenTop - offset.y) / scale).toInt().coerceIn(0, image.height - 1), image.width, image.height,
+    )
 
     fun toCanvas(region: PixelRegion) = Rect(
         offset.x + region.left * scale,
@@ -29,8 +37,8 @@ internal class CropViewport(val image: IntSize, val canvas: IntSize) {
     fun selection(points: Rect, padding: Float, minimum: Float): PixelRegion {
         val start = toImage(points.topLeft)
         val end = toImage(points.bottomRight)
-        val x = paddedAxis(start.x, end.x, padding / scale, minimum / scale, image.width)
-        val y = paddedAxis(start.y, end.y, padding / scale, minimum / scale, image.height)
+        val x = paddedAxis(start.x, end.x, padding / scale, minimum / scale, visible.left, visible.right)
+        val y = paddedAxis(start.y, end.y, padding / scale, minimum / scale, visible.top, visible.bottom)
         return PixelRegion(x.first, y.first, x.second, y.second)
     }
 
@@ -39,11 +47,12 @@ internal class CropViewport(val image: IntSize, val canvas: IntSize) {
         end: Float,
         padding: Float,
         minimum: Float,
+        first: Int,
         limit: Int,
     ): Pair<Int, Int> {
         val center = (start + end) / 2
-        val extent = maxOf(end - start + 2 * padding, minimum).coerceAtMost(limit.toFloat())
-        val lower = (center - extent / 2).coerceIn(0f, limit - extent)
+        val extent = maxOf(end - start + 2 * padding, minimum).coerceAtMost((limit - first).toFloat())
+        val lower = (center - extent / 2).coerceIn(first.toFloat(), limit - extent)
         return floor(lower).toInt() to ceil(lower + extent).toInt().coerceAtMost(limit)
     }
 }

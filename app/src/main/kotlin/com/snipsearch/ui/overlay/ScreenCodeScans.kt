@@ -189,8 +189,7 @@ internal class ScreenCodeScans(
 
 private const val TAG = "SnipCodes"
 
-/** Chip actions for [codes]: each code, plus an open-link action for a web link. */
-internal fun List<ScreenCode>.toEntities(): List<DetectedEntity> = flatMap { code ->
-    val url = code.webUrl
-    if (url != null) listOf(code.entity, DetectedEntity(EntityKind.URL, url)) else listOf(code.entity)
+/** Offer one action per distinct payload in a selection. Grouped symbols retain their own rows. */
+internal fun List<ScreenCode>.toEntities(): List<DetectedEntity> = map { code ->
+    if (code.webUrl != null) DetectedEntity(EntityKind.URL, code.entity.value) else code.entity
 }.distinct()

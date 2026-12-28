@@ -276,6 +276,14 @@ internal object WordBoundsRefiner {
         }
     }
 
+    /** The line's ink from top to bottom with a small margin, as fractions of its height, or null when unclear. */
+    fun inkRows(planar: FloatArray, width: Int, contentWidth: Int, height: Int, scratch: WordBoundsScratch): ClosedFloatingPointRange<Double>? {
+        val steps = (width / 8).coerceAtLeast(1)
+        val whole = refine(planar, width, contentWidth, height, steps, listOf(DecodedWord("-", 0, steps)), scratch).single()
+        if (whole.vStart == FALLBACK_V_START && whole.vEnd == FALLBACK_V_END) return null
+        return whole.vStart..whole.vEnd
+    }
+
     private fun fallback(
         n: Int,
         pL: DoubleArray,

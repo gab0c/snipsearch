@@ -17,6 +17,7 @@ import android.view.ViewTreeObserver
 import android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
 import android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
 import android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
+import android.view.accessibility.AccessibilityManager
 import android.webkit.WebView
 import android.widget.TextView
 import android.widget.Toast
@@ -24,6 +25,7 @@ import android.window.BackEvent
 import android.window.OnBackAnimationCallback
 import android.window.OnBackInvokedDispatcher
 import androidx.annotation.VisibleForTesting
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
@@ -41,6 +43,7 @@ import com.snipsearch.ui.overlay.OverlayBackGesture
 import com.snipsearch.ui.overlay.OverlayMotion
 import com.snipsearch.ui.overlay.OverlayMotionHost
 import com.snipsearch.ui.overlay.OverlayScreen
+import com.snipsearch.ui.settings.CaptureTimeoutHelp
 import com.snipsearch.ui.settings.ScreenAccessHelp
 import com.snipsearch.ui.settings.launchSettings
 import com.snipsearch.ui.theme.SnipTheme
@@ -75,6 +78,7 @@ class SnipVoiceInteractionSession @VisibleForTesting internal constructor(
         memory = memory,
         beforeScrub = ::clearOverlay,
         policy = policy,
+        noticeVisibleMs = ::protectedNoticeMillis,
     )
     private val timeoutRunnable = Runnable { apply(controller.onCaptureTimeout(), showGeneration) }
     private val hideRunnable = Runnable { hide() }
@@ -286,6 +290,7 @@ class SnipVoiceInteractionSession @VisibleForTesting internal constructor(
             }
             SessionController.Ui.OVERLAY -> showOverlay()
             SessionController.Ui.NOTICE_SCREEN_ACCESS_OFF,
+            SessionController.Ui.NOTICE_CAPTURE_TIMEOUT,
             SessionController.Ui.NOTICE_SECURE_WINDOW,
             -> {
                 clearAssist()
@@ -354,9 +359,10 @@ class SnipVoiceInteractionSession @VisibleForTesting internal constructor(
                     ),
             )
         } catch (e: RuntimeException) {
-            // Nothing could show the capture, so let it go.
+            // Nothing could show the capture, so let it go, and say so without any screen content.
             Log.i(TAG, "Overlay activity did not start: ${e.javaClass.simpleName}")
             pendingLaunch = 0
+            Toast.makeText(context, R.string.session_open_failed, Toast.LENGTH_LONG).show()
             hide()
         }
     }
@@ -367,6 +373,7 @@ class SnipVoiceInteractionSession @VisibleForTesting internal constructor(
             SessionController.Ui.WAITING -> showWaiting()
             SessionController.Ui.OVERLAY -> renderOverlay()
             SessionController.Ui.NOTICE_SCREEN_ACCESS_OFF -> showScreenAccessHelp()
+            SessionController.Ui.NOTICE_CAPTURE_TIMEOUT -> showCaptureTimeout()
             SessionController.Ui.NOTICE_SECURE_WINDOW -> showNotice(R.string.notice_secure_window)
             SessionController.Ui.HIDDEN,
             SessionController.Ui.UNCHANGED,
@@ -382,13 +389,15 @@ class SnipVoiceInteractionSession @VisibleForTesting internal constructor(
 
     /**
      * The live status bar draws over this session's screens. Over a capture, its icons match the
-     * captured app's; over the dark screen access help they are light. Before a capture is
+     * captured app's; over the dark backdrop of a help card they are light. Before a capture is
      * measured, they follow the system theme, as most apps do.
      */
     private fun applyStatusBarTone() {
         val insets = activity?.window?.insetsController ?: return
         val light = when (screen) {
-            SessionController.Ui.NOTICE_SCREEN_ACCESS_OFF -> false
+            SessionController.Ui.NOTICE_SCREEN_ACCESS_OFF,
+            SessionController.Ui.NOTICE_CAPTURE_TIMEOUT,
+            -> false
             else -> lightStatusBar ?: !context.resources.configuration.isNightModeActive
         }
         insets.setSystemBarsAppearance(if (light) APPEARANCE_LIGHT_STATUS_BARS else 0, APPEARANCE_LIGHT_STATUS_BARS)
@@ -436,7 +445,34 @@ class SnipVoiceInteractionSession @VisibleForTesting internal constructor(
     }
 
     /** Pictures the way to "Use screen and app data" until the user closes it or opens settings. */
-    private fun showScreenAccessHelp() {
+    private fun showScreenAccessHelp() = showHelpCard { onOpenAssistantSettings ->
+        ScreenAccessHelp(onOpenAssistantSettings, onClose = ::hide)
+    }
+
+    /** Says that no capture came in time and offers another attempt. */
+    private fun showCaptureTimeout() = showHelpCard { onOpenAssistantSettings ->
+        CaptureTimeoutHelp(onRetry = ::retryCapture, onOpenAssistantSettings, onClose = ::hide)
+    }
+
+    /**
+     * Opens SnipSearch again the way the tile does: a session may only ask for a screenshot while
+     * the app is in the foreground. The card goes first, so it is not in the new capture.
+     */
+    private fun retryCapture() {
+        composeView?.visibility = View.GONE
+        val retry = Intent(context, TileCaptureActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+        try {
+            startAssistantActivity(retry)
+        } catch (e: RuntimeException) {
+            Log.i(TAG, "Capture retry did not start: ${e.javaClass.simpleName}")
+            Toast.makeText(context, R.string.session_open_failed, Toast.LENGTH_LONG).show()
+            hide()
+        }
+    }
+
+    /** Shows a help card; its settings button hides the session once the page opens. */
+    private fun showHelpCard(card: @Composable (onOpenAssistantSettings: () -> Unit) -> Unit) {
         titleView?.visibility = View.GONE
         noticeView?.text = ""
         noticeView?.visibility = View.GONE
@@ -445,15 +481,12 @@ class SnipVoiceInteractionSession @VisibleForTesting internal constructor(
         view.setContent {
             val launchContext = remember(view.context) { SessionActivityContext(view.context, ::hide) }
             SnipTheme {
-                ScreenAccessHelp(
-                    // A launch hides the session; a refused one keeps the steps up and says where to go.
-                    onOpenAssistantSettings = {
-                        if (!launchSettings { launchContext.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }) {
-                            Toast.makeText(context, R.string.settings_assistant_unavailable, Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    onClose = ::hide,
-                )
+                card {
+                    // A refused launch keeps the card up and says where to go.
+                    if (!launchSettings { launchContext.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }) {
+                        Toast.makeText(context, R.string.settings_assistant_unavailable, Toast.LENGTH_SHORT).show()
+                    }
+                }
             }
         }
     }
@@ -493,6 +526,15 @@ class SnipVoiceInteractionSession @VisibleForTesting internal constructor(
     private fun unregisterBack() {
         backDispatcher?.unregisterOnBackInvokedCallback(backCallback)
         backDispatcher = null
+    }
+
+    /** How long this user needs to read the protected-screen notice. The capture is already gone. */
+    @VisibleForTesting
+    internal fun protectedNoticeMillis(): Long {
+        val base = SessionController.NOTICE_VISIBLE_MS
+        val recommended = context.getSystemService(AccessibilityManager::class.java)
+            ?.getRecommendedTimeoutMillis(base.toInt(), AccessibilityManager.FLAG_CONTENT_TEXT)?.toLong() ?: base
+        return recommended.coerceIn(base, SessionController.NOTICE_VISIBLE_MAX_MS)
     }
 
     private fun showNotice(message: Int) {

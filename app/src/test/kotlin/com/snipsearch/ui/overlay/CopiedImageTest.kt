@@ -33,12 +33,12 @@ class CopiedImageTest {
 
     @Test fun theStoreKeepsOneImageAndZeroesWhatItDrops() {
         val first = byteArrayOf(1, 2, 3)
-        val token = CopiedImageStore.put(context, first, now = 0L)
+        val token = requireNotNull(CopiedImageStore.put(context, first, now = 0L))
         assertArrayEquals(byteArrayOf(1, 2, 3), CopiedImageStore.read(token, now = 1L))
         assertNull("a guessed token reads nothing", CopiedImageStore.read("0".repeat(32), now = 1L))
 
         val second = byteArrayOf(4, 5)
-        val next = CopiedImageStore.put(context, second, now = 2L)
+        val next = requireNotNull(CopiedImageStore.put(context, second, now = 2L))
         assertArrayEquals("the replaced image is zeroed", byteArrayOf(0, 0, 0), first)
         assertNull(CopiedImageStore.read(token, now = 3L))
         assertEquals(2, CopiedImageStore.size(next, now = 3L))
@@ -56,6 +56,18 @@ class CopiedImageTest {
         CopiedImageStore.put(context, fourth)
         CopiedImageStore.clear()
         assertArrayEquals(byteArrayOf(0), fourth)
+    }
+
+    @Test fun aRefusedCopyDropsTheNewImageAndKeepsTheOneStillOnTheClipboard() {
+        val first = byteArrayOf(1, 2)
+        val token = requireNotNull(CopiedImageStore.put(context, first))
+        val refused = byteArrayOf(3, 4)
+        assertNull(CopiedImageStore.put(context, refused) { staged ->
+            assertArrayEquals("readable while it is published", refused, CopiedImageStore.read(staged))
+            false
+        })
+        assertArrayEquals(byteArrayOf(0, 0), refused)
+        assertArrayEquals(first, CopiedImageStore.read(token))
     }
 
     @Test fun copyingPutsAFreshPngOnTheClipboardWithoutWritingFiles() {

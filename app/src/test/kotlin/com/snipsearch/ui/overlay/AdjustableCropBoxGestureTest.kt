@@ -12,6 +12,8 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -19,10 +21,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import com.snipsearch.R
 import com.snipsearch.extraction.PixelRegion
 import com.snipsearch.search.ScreenTranslator
@@ -134,6 +139,34 @@ class AdjustableCropBoxGestureTest {
         send(MotionEvent.ACTION_UP, last)
     }
 
+    /**
+     * Presses [button], holds until its choices open, slides to [to] and lifts. The layer may not
+     * recompose in a stalled Robolectric frame clock, so [fallback] places the choices when it didn't.
+     */
+    private fun hold(view: View, host: HoldChoicesHost, button: Offset, fallback: List<Rect>, to: () -> Offset) {
+        val down = android.os.SystemClock.uptimeMillis()
+        fun send(action: Int, at: Offset) {
+            val event = MotionEvent.obtain(down, android.os.SystemClock.uptimeMillis(), action, at.x, at.y, 0)
+            view.dispatchTouchEvent(event)
+            event.recycle()
+            frames()
+        }
+        send(MotionEvent.ACTION_DOWN, button)
+        // Compose times a long press on the real clock, in two steps that each resume on the looper.
+        repeat(30) {
+            if (host.open == null) {
+                Thread.sleep(40)
+                frames()
+            }
+        }
+        val open = requireNotNull(host.open) { "choices open" }
+        if (open.rects.isEmpty()) open.rects = fallback
+        val target = to()
+        for (i in 1..6) send(MotionEvent.ACTION_MOVE, button + (target - button) * (i / 6f))
+        send(MotionEvent.ACTION_UP, target)
+        assertEquals("choices close", null, host.open)
+    }
+
     /** Sends one multi-pointer event; [pointers] lists (pointer id, position) in index order. */
     private fun touch(m: Mounted, down: Long, action: Int, pointers: List<Pair<Int, Offset>>) {
         val props = pointers.map { (id, _) ->
@@ -202,6 +235,134 @@ class AdjustableCropBoxGestureTest {
         secondFingerTakingOverBeforeOrAfterSlopContinuesWithoutAJump()
         theBoxClaimsItsOwnTouchesAndLeavesTheRestToTheLayerBelow()
         theLanguageBarDragsByItsButtonsAndLeavesOtherTouchesToTheScreen()
+        aTextSelectionStaysUntilSomethingReplacesOrClearsIt()
+        holdingAButtonPicksWhereTheFingerLifts()
+        dragStartedElsewherePassesOverCornerButtonWhileDirectTapClicksIt()
+    }
+
+    private fun aTextSelectionStaysUntilSomethingReplacesOrClearsIt() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
+        try {
+            val activity = controller.get()
+            val d = activity.resources.displayMetrics.density
+            fun word(left: Int, top: Int) = PixelRegion((left * d).roundToInt(), (top * d).roundToInt(), ((left + 60) * d).roundToInt(), ((top + 18) * d).roundToInt())
+            val words = listOf(word(40, 60), word(110, 60), word(40, 90), word(110, 90)).mapIndexed { i, box -> SelectableWord(i / 2, 0..3, box, false) }
+            var selection by mutableStateOf<IntRange?>(null)
+            var image by mutableStateOf<PixelRegion?>(null)
+            val drags = mutableListOf<Boolean>()
+            var canvas by mutableStateOf(IntSize.Zero)
+            activity.setContent {
+                Box(Modifier.fillMaxSize().onSizeChanged { canvas = it }) {
+                    val viewport = remember(canvas) { CropViewport(IntSize(canvas.width.coerceAtLeast(1), canvas.height.coerceAtLeast(1)), canvas) }
+                    if (canvas != IntSize.Zero) {
+                        SelectableTextLayer(
+                            words, viewport, viewport.imageBounds, selection, { selection = it }, Modifier.fillMaxSize(),
+                            onSuggestCrop = { image = it }, imageSelected = image != null, onClearImage = { image = null },
+                            onDragging = { drags += it },
+                        )
+                    }
+                }
+            }
+            frames()
+            val view = descendants(activity.window.decorView).filterIsInstance<ComposeView>().single()
+            val blank = Offset(80 * d, 260 * d)
+            drag(view, Offset(70 * d, 69 * d), emptyList())
+            assertEquals(0..0, selection)
+            // A steep stroke over nothing could be text or an image, so it changes nothing.
+            drag(view, blank, listOf(blank + Offset(90 * d, 110 * d)))
+            assertEquals(0..0, selection)
+            assertEquals(null, image)
+            assertEquals(listOf(true, false), drags)
+            // The first blank tap only clears; the next one starts an image selection; the next clears that.
+            drag(view, blank, emptyList())
+            assertEquals(null, selection)
+            assertEquals(null, image)
+            drag(view, blank, emptyList())
+            assertNotNull(image)
+            drag(view, blank, emptyList())
+            assertEquals(null, image)
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    private fun holdingAButtonPicksWhereTheFingerLifts() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
+        try {
+            val activity = controller.get()
+            val d = activity.resources.displayMetrics.density
+            val picked = mutableListOf<String>()
+            val host = HoldChoicesHost()
+            activity.setContent {
+                SnipTheme {
+                    CompositionLocalProvider(LocalHoldChoices provides host) {
+                        Box(Modifier.fillMaxSize()) {
+                            HoldButton(
+                                { picked += "tap" }, listOf("a", "b", "c").map { HoldChoice(it, it, {}) { picked += it } },
+                                Modifier.padding(start = 140.dp, top = 240.dp),
+                            ) {}
+                            HoldChoicesLayer(host)
+                        }
+                    }
+                }
+            }
+            frames()
+            val view = descendants(activity.window.decorView).filterIsInstance<ComposeView>().single()
+            val button = Offset(164 * d, 264 * d)
+            drag(view, button, emptyList())
+            assertEquals(listOf("tap"), picked)
+
+            fun hold(to: () -> Offset) = hold(
+                view, host, button, List(3) { i -> Rect(button + Offset(-120 * d, (i - 1) * 80 * d - 35 * d), Size(80 * d, 70 * d)) }, to,
+            )
+            hold { requireNotNull(host.open).rects[1].center }
+            assertEquals(listOf("tap", "b"), picked)
+            // Lifting on the button, or away from every choice, picks nothing and is no tap either.
+            hold { button + Offset(6 * d, 6 * d) }
+            hold { button + Offset(0f, 170 * d) }
+            assertEquals(listOf("tap", "b"), picked)
+        } finally { controller.pause().stop().destroy() }
+    }
+
+    private fun dragStartedElsewherePassesOverCornerButtonWhileDirectTapClicksIt() {
+        val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
+        try {
+            val activity = controller.get()
+            val d = activity.resources.displayMetrics.density
+            fun word(left: Int, top: Int) = PixelRegion((left * d).roundToInt(), (top * d).roundToInt(), ((left + 56) * d).roundToInt(), ((top + 20) * d).roundToInt())
+            // Word 0 sits directly underneath a top-left corner button; word 1 sits below it.
+            val words = listOf(word(16, 16), word(16, 120)).mapIndexed { i, box -> SelectableWord(i, 0..3, box, false) }
+            var selection by mutableStateOf<IntRange?>(null)
+            var cornerClicks = 0
+            val drags = mutableListOf<Boolean>()
+            var canvas by mutableStateOf(IntSize.Zero)
+            activity.setContent {
+                SnipTheme {
+                    Box(Modifier.fillMaxSize().onSizeChanged { canvas = it }) {
+                        val viewport = remember(canvas) { CropViewport(IntSize(canvas.width.coerceAtLeast(1), canvas.height.coerceAtLeast(1)), canvas) }
+                        if (canvas != IntSize.Zero) {
+                            SelectableTextLayer(
+                                words, viewport, viewport.imageBounds, selection, { selection = it }, Modifier.fillMaxSize(),
+                                onDragging = { drags += it },
+                            )
+                        }
+                        HoldButton(
+                            onClick = { cornerClicks++ },
+                            choices = emptyList(),
+                            modifier = Modifier.padding(start = 16.dp, top = 16.dp),
+                        ) {}
+                    }
+                }
+            }
+            frames()
+            val view = descendants(activity.window.decorView).filterIsInstance<ComposeView>().single()
+            // Drag from word 1 up across the corner button onto word 0: selects both words, reports drag, does not click corner.
+            drag(view, Offset(40 * d, 130 * d), listOf(Offset(40 * d, 26 * d)))
+            assertEquals(0..1, selection)
+            assertEquals(0, cornerClicks)
+            assertEquals(listOf(true, false), drags)
+            // Tapping the corner button directly still invokes it.
+            drag(view, Offset(40 * d, 40 * d), emptyList())
+            assertEquals(1, cornerClicks)
+        } finally { controller.pause().stop().destroy() }
     }
 
     private fun theLanguageBarDragsByItsButtonsAndLeavesOtherTouchesToTheScreen() {
@@ -211,16 +372,20 @@ class AdjustableCropBoxGestureTest {
             val activity = controller.get()
             val translator = object : ScreenTranslator {
                 override fun submit(request: TranslationRequest, callback: (TranslationResult) -> Unit) =
-                    callback(TranslationResult.Success(request.texts, null))
+                    callback(TranslationResult.Success(request.texts))
                 override fun close() = Unit
             }
             val provider = TranslationProvider("fake", R.string.translate_screen, false, listOf("en"), listOf("de")) { _, _ -> translator }
             val state = ScreenTranslation(activity, CoroutineScope(Dispatchers.Unconfined), listOf(provider)) { false }
             state.open(listOf(TranslationBlock("Travel notes", PixelRegion(20, 40, 180, 70))))
+            val host = HoldChoicesHost()
             activity.setContent {
                 SnipTheme {
-                    Box(Modifier.fillMaxSize().pointerInput(Unit) { awaitEachGesture { awaitFirstDown(); unclaimedDowns++ } }) {
-                        TranslationControls(state)
+                    CompositionLocalProvider(LocalHoldChoices provides host) {
+                        Box(Modifier.fillMaxSize().pointerInput(Unit) { awaitEachGesture { awaitFirstDown(); unclaimedDowns++ } }) {
+                            TranslationControls(state)
+                            HoldChoicesLayer(host)
+                        }
                     }
                 }
             }
@@ -233,6 +398,13 @@ class AdjustableCropBoxGestureTest {
             assertEquals(1f, state.controlsPosition)
             // The source language button, at the left of the bar's bottom row.
             val button = Offset(80 * d, view.height - 48 * d)
+            // Held first, the finger belongs to the choices: the bar stays, and lifting on one picks it.
+            val above = Rect(button - Offset(50 * d, 110 * d), Size(100 * d, 48 * d))
+            hold(view, host, button, listOf(above)) { button + Offset(0f, 8 * d) }
+            assertEquals("auto", state.source)
+            hold(view, host, button, listOf(above)) { requireNotNull(host.open).rects[0].center }
+            assertEquals("en", state.source)
+            assertEquals(1f, state.controlsPosition)
             drag(view, button, listOf(button - Offset(0f, 120 * d)))
             assertEquals(1, unclaimedDowns)
             assertTrue("moved to ${state.controlsPosition}", state.controlsPosition in 0.01f..0.99f)

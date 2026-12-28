@@ -1,6 +1,6 @@
 # Cookie sessions
 
-Open **SnipSearch**, then **Cookies and site data** from its main Settings screen. Under
+Open **SnipSearch**, then **Cookies and site data** under **Privacy**. Under
 **Between searches**, choose **Keep for a while** (Smart Retention, the default: a 30 minute
 idle timeout, configurable from 1 minute to 24 hours) or **Clear every time** (Strict
 Ephemeral mode). These controls share the nonsecret
@@ -10,12 +10,14 @@ credential is stored there.
 The screen has no Save button:
 
 - The **Between searches** choice is saved and applied as soon as it changes.
-  **Clear every time** hides the idle timeout, which it does not use.
+  **Clear every time** hides the idle timeout, which it does not use. Switching either way
+  also clears cookies and site data; the screen says so beforehand and confirms it.
 - The idle timeout sits under **Keep for a while**. It is a draft while you type; no
   keystroke changes the policy. The checkmark beside it applies a valid, changed value
   (1–1440 minutes) once, as does the keyboard's Done key. The field then reads "Saved"
-  with the applied minutes. An empty or out-of-range draft disables the checkmark but
-  never blocks switching modes.
+  with the applied minutes. The draft keeps exactly what was typed or pasted, and digits of
+  any script count. An empty or out-of-range draft, or one that is not a whole number,
+  disables the checkmark but never blocks switching modes.
 - Switching modes discards any unapplied draft. Returning to **Keep for a while** shows the
   last applied timeout.
 - **Clear now** has **Clear cookies and site data**, with the same broom icon and label as

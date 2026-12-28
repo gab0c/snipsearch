@@ -113,7 +113,7 @@ class SelectionSearchQueryTest {
         assertEquals(listOf("Thirty-six Views of Mount Fuji"), submitted)
 
         val context = RuntimeEnvironment.getApplication()
-        copySelection(context, "label", selected)
+        assertTrue(context.copyText(selected))
         val clip = context.getSystemService(ClipboardManager::class.java).primaryClip
         assertEquals(selected, clip?.getItemAt(0)?.text?.toString())
     }

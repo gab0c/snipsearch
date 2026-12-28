@@ -34,6 +34,13 @@ internal enum class FixtureCategory {
     LANDSCAPE_LARGE_SCREEN,
     OCCLUDED_CROPPED,
     CYRILLIC_SCRIPT,
+    JAPANESE_SCRIPT,
+    KOREAN_SCRIPT,
+    ARABIC_SCRIPT,
+    HEBREW_SCRIPT,
+    DEVANAGARI_SCRIPT,
+    THAI_SCRIPT,
+    MIXED_SCRIPT,
 }
 
 internal enum class RegionRole {

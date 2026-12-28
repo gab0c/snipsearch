@@ -1,11 +1,22 @@
 package com.snipsearch.assistant
 
-import android.app.Activity
+import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS
 import android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.annotation.VisibleForTesting
+import com.snipsearch.ui.settings.AssistantNotReadyHelp
+import com.snipsearch.ui.settings.SetupActivity
+import com.snipsearch.ui.settings.isAssistantRoleHeld
+import com.snipsearch.ui.settings.openAssistantSettingsOrExplain
+import com.snipsearch.ui.theme.SnipTheme
 
 /**
  * Puts SnipSearch in the foreground long enough for a tile capture.
@@ -17,14 +28,15 @@ import androidx.annotation.VisibleForTesting
  * activity from the user's tap. [TileCaptureGate] holds the request until the
  * shade has collapsed, so the screenshot shows the app underneath. The activity
  * then shows the session with capture flags and finishes, so the previous screen
- * is what comes back when the session hides.
+ * is what comes back when the session hides. When Android has not started the assistant
+ * service there is no session to show; the activity then stays to say so and offer setup.
  *
  * The manifest gives this activity an empty `taskAffinity`. Without it, a
  * `FLAG_ACTIVITY_NEW_TASK` launch joins an existing SnipSearch task and brings that
  * task's activities (such as settings) to the front, and Android withholds assist
  * data about the assistant's own app.
  */
-class TileCaptureActivity : Activity() {
+class TileCaptureActivity : ComponentActivity() {
     private val gate = TileCaptureGate()
     private val handler = Handler(Looper.getMainLooper())
     private val deadline = Runnable { apply(gate.onDeadline()) }
@@ -74,12 +86,36 @@ class TileCaptureActivity : Activity() {
             }
             TileCaptureGate.Step.SHOW -> {
                 handler.removeCallbacks(deadline)
-                showOverlay()
-                finish()
+                if (showOverlay()) finish() else showNotReady()
             }
             TileCaptureGate.Step.ABANDON -> {
                 handler.removeCallbacks(deadline)
                 finish()
+            }
+        }
+    }
+
+    private fun showNotReady() {
+        window.attributes = window.attributes.apply {
+            alpha = 1f
+            flags = flags and FLAG_NOT_FOCUSABLE.inv()
+        }
+        // This theme draws black system bars; let the card's backdrop run under them instead.
+        val bars = SystemBarStyle.dark(Color.TRANSPARENT)
+        window.addFlags(FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+        enableEdgeToEdge(bars, bars)
+        val roleHeld = isAssistantRoleHeld()
+        setContent {
+            SnipTheme {
+                AssistantNotReadyHelp(
+                    roleHeld = roleHeld,
+                    onSetUp = {
+                        if (roleHeld) openAssistantSettingsOrExplain()
+                        else startActivity(Intent(this, SetupActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        finish()
+                    },
+                    onClose = ::finish,
+                )
             }
         }
     }

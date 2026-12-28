@@ -1,8 +1,11 @@
 package com.snipsearch.ui.overlay
 
+import android.graphics.Bitmap
+import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Path as AndroidPath
 import android.graphics.RectF
 import android.view.RoundedCorner
+import org.robolectric.RuntimeEnvironment
 import android.view.RoundedCorner.POSITION_BOTTOM_LEFT
 import android.view.RoundedCorner.POSITION_BOTTOM_RIGHT
 import android.view.RoundedCorner.POSITION_TOP_LEFT
@@ -218,5 +221,25 @@ class OverlayFrameRenderTest {
         assertTrue(pixels[18, 2].red > 0.85f)
         assertTrue(pixels[12, 2].red < 0.2f)
         assertEquals(0f, pixels[12, 12].alpha)
+    }
+
+    @Test
+    fun allEngineIconsRenderVisiblePixelsAtFanAndBadgeSizes() {
+        val app = RuntimeEnvironment.getApplication()
+        for (engine in SearchEngine.entries) {
+            for (px in listOf(72, 36)) {
+                val drawable = requireNotNull(app.getDrawable(engine.icon)) { "${engine.name} drawable" }
+                val bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
+                val canvas = AndroidCanvas(bmp)
+                drawable.setBounds(0, 0, px, px)
+                drawable.draw(canvas)
+                var opaque = 0
+                for (y in 0 until px) for (x in 0 until px) {
+                    if (android.graphics.Color.alpha(bmp.getPixel(x, y)) > 128) opaque++
+                }
+                assertTrue("${engine.name} at ${px}px drew too few pixels ($opaque)", opaque >= px * px / 8)
+                bmp.recycle()
+            }
+        }
     }
 }
