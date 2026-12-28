@@ -148,10 +148,10 @@ On both test phones, the Pixel 7 Pro and the Pixel 6 Pro (GrapheneOS, Android 17
 
 - [ ] Uninstall the debug or dogfood build, install `snipsearch-<version>-arm64-v8a.apk` fresh, and go through setup: digital assistant, **Use screen and app data**, and the Quick Settings tile.
 - [ ] Open SnipSearch all three ways: the bottom-corner swipe in gesture navigation, touch and hold Home in 3-button navigation, and the Quick Settings tile. On a phone that opens the assistant with the power button, hold that too. The last setup step shows the shortcut that matches the phone's settings.
-- [ ] Search selected text with Google, DuckDuckGo, Brave Search and Startpage. Try the link, email and phone chips, and **Copy text**.
+- [ ] Search selected text with Google, DuckDuckGo, Brave Search and Startpage. Try the link, email, phone, address and date chips, and **Copy text**. Hold **Search** to use another engine once, and hold **Copy** to join lines or keep them.
 - [ ] Select image areas by lasso and by tap. Search them with Google Lens, Bing Visual Search and Yandex Images. Try **Back to crop**, **Copy image** (paste the image in another app) and **Open in browser**.
-- [ ] Open a QR code's link chip and copy a code that isn't a link.
-- [ ] Translate with Google Translate. Download a language in Settings, translate on the phone, then delete the language. Select and translate text on a Cyrillic screen.
+- [ ] Tap a QR code's link to open it, hold it to copy it, and tap a code that isn't a link to copy it. Try a screen with several codes close together.
+- [ ] Translate with Google Translate. Download one language from the language bar and another in Settings, translate on the phone, then delete both. Hold a language and hold the translate button. Select and translate text on a Cyrillic and a Japanese screen.
 - [ ] Turn off SnipSearch's Network permission: text selection, Copy, QR codes and on-device translation work, text search opens the browser, and image search says it needs network access. Turn it back on and search again.
 - [ ] Open SnipSearch over a `FLAG_SECURE` screen: it says the screen is protected and closes.
 - [ ] Try each cookie mode under **Cookies and site data**: Smart (**Keep for a while**), Strict (**Clear every time**), and Clear Session from the results header.
